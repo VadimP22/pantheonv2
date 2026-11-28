@@ -23,20 +23,20 @@ var (
 	ErrInvalidInput = errors.New("stockpiles: invalid input")
 )
 
-// Service обеспечивает CRUD-операции над складскими позициями с валидацией.
+// StockpilesService обеспечивает CRUD-операции над складскими позициями с валидацией.
 // Методы не принимают context.Context для согласованности с текущим репозиторием.
-type Service struct {
-	repo *repo.Repository
+type StockpilesService struct {
+	repo *repo.StockpilesRepository
 }
 
-// New возвращает новый Service, работающий поверх предоставленного репозитория.
-func New(r *repo.Repository) *Service {
-	return &Service{repo: r}
+// New возвращает новый StockpilesService, работающий поверх предоставленного репозитория.
+func New(r *repo.StockpilesRepository) *StockpilesService {
+	return &StockpilesService{repo: r}
 }
 
 // Create создаёт новую складскую позицию и возвращает её с заполненным ID.
 // Поле ID во входной структуре игнорируется (присваивается БД).
-func (s *Service) Create(in model.Stockpile) (model.Stockpile, error) {
+func (s *StockpilesService) Create(in model.Stockpile) (model.Stockpile, error) {
 	if err := validateRequired(in); err != nil {
 		return model.Stockpile{}, err
 	}
@@ -59,7 +59,7 @@ func (s *Service) Create(in model.Stockpile) (model.Stockpile, error) {
 
 // GetByID возвращает складскую позицию по идентификатору.
 // Если запись не найдена, возвращается ErrNotFound.
-func (s *Service) GetByID(id int64) (model.Stockpile, error) {
+func (s *StockpilesService) GetByID(id int64) (model.Stockpile, error) {
 	res, err := s.repo.GetByID(id)
 	switch {
 	case err == nil:
@@ -73,25 +73,25 @@ func (s *Service) GetByID(id int64) (model.Stockpile, error) {
 
 // List возвращает все складские позиции, упорядоченные по id.
 // При пустой таблице возвращается пустой не-nil слайс.
-func (s *Service) List() ([]model.Stockpile, error) {
+func (s *StockpilesService) List() ([]model.Stockpile, error) {
 	return s.repo.List()
 }
 
 // ListPaged возвращает страницу складских позиций: не более limit записей,
 // начиная со смещения offset. При пустой странице возвращается пустой не-nil слайс.
-func (s *Service) ListPaged(limit, offset int) ([]model.Stockpile, error) {
+func (s *StockpilesService) ListPaged(limit, offset int) ([]model.Stockpile, error) {
 	return s.repo.ListPaged(limit, offset)
 }
 
 // Count возвращает общее количество складских позиций.
-func (s *Service) Count() (int64, error) {
+func (s *StockpilesService) Count() (int64, error) {
 	return s.repo.Count()
 }
 
 // Update обновляет у складской позиции id только те поля input, которые не nil,
 // и возвращает обновлённую запись. Если в input нет ни одного не-nil поля,
 // возвращается ErrInvalidInput; если запись не найдена — ErrNotFound.
-func (s *Service) Update(id int64, in model.UpdateStockpileInput) (model.Stockpile, error) {
+func (s *StockpilesService) Update(id int64, in model.UpdateStockpileInput) (model.Stockpile, error) {
 	if !hasUpdateFields(in) {
 		return model.Stockpile{}, ErrInvalidInput
 	}
@@ -114,7 +114,7 @@ func (s *Service) Update(id int64, in model.UpdateStockpileInput) (model.Stockpi
 
 // Delete удаляет складскую позицию по идентификатору.
 // Возвращает ошибку только при проблемах БД; отсутствие записи не является ошибкой.
-func (s *Service) Delete(id int64) error {
+func (s *StockpilesService) Delete(id int64) error {
 	return s.repo.Delete(id)
 }
 

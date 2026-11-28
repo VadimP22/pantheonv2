@@ -24,18 +24,18 @@ const (
 	tasksDeletePattern  = "DELETE /api/tasks/{id}"
 )
 
-// Controller обрабатывает HTTP-запросы к ресурсу tasks.
-type Controller struct {
-	svc *svc.Service
+// TasksController обрабатывает HTTP-запросы к ресурсу tasks.
+type TasksController struct {
+	svc *svc.TasksService
 }
 
-// New возвращает новый Controller поверх предоставленного сервиса.
-func New(s *svc.Service) *Controller {
-	return &Controller{svc: s}
+// New возвращает новый TasksController поверх предоставленного сервиса.
+func New(s *svc.TasksService) *TasksController {
+	return &TasksController{svc: s}
 }
 
 // Register регистрирует маршруты контроллера на переданном mux.
-func (c *Controller) Register(mux *http.ServeMux) {
+func (c *TasksController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(tasksListPattern, c.handleList)
 	mux.HandleFunc(tasksCreatePattern, c.handleCreate)
 	mux.HandleFunc(tasksGetPattern, c.handleGetByID)
@@ -45,7 +45,7 @@ func (c *Controller) Register(mux *http.ServeMux) {
 }
 
 // handleCreate обрабатывает POST /api/tasks — создание записи.
-func (c *Controller) handleCreate(w http.ResponseWriter, r *http.Request) {
+func (c *TasksController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var in dto.CreateTaskInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -67,7 +67,7 @@ func (c *Controller) handleCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleList обрабатывает GET /api/tasks — страница задач (без фильтров).
-func (c *Controller) handleList(w http.ResponseWriter, r *http.Request) {
+func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 	query, err := lib.ParseListQuery(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -102,7 +102,7 @@ func (c *Controller) handleList(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleGetByID обрабатывает GET /api/tasks/{id}.
-func (c *Controller) handleGetByID(w http.ResponseWriter, r *http.Request) {
+func (c *TasksController) handleGetByID(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -174,7 +174,7 @@ func toUpdateModel(in dto.UpdateTaskInputDTO) model.UpdateTaskInput {
 }
 
 // handleUpdate обрабатывает PUT /api/tasks/{id} — частичное обновление.
-func (c *Controller) handleUpdate(w http.ResponseWriter, r *http.Request) {
+func (c *TasksController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -196,7 +196,7 @@ func (c *Controller) handleUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDeposit обрабатывает POST /api/tasks/{id}/deposit — пополнение ресурсной задачи.
-func (c *Controller) handleDeposit(w http.ResponseWriter, r *http.Request) {
+func (c *TasksController) handleDeposit(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -218,7 +218,7 @@ func (c *Controller) handleDeposit(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDelete обрабатывает DELETE /api/tasks/{id} — мягкое удаление задачи.
-func (c *Controller) handleDelete(w http.ResponseWriter, r *http.Request) {
+func (c *TasksController) handleDelete(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)

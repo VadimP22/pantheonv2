@@ -15,6 +15,7 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	_ "modernc.org/sqlite"
 
+	ctrlcompletions "backend/controller/item_completions"
 	ctrlreg "backend/controller/item_registry"
 	ctrlresources "backend/controller/stockpile_resources"
 	ctrlstockpiles "backend/controller/stockpiles"
@@ -24,6 +25,7 @@ import (
 	reporesources "backend/repository/stockpile_resources"
 	repostockpiles "backend/repository/stockpiles"
 	repostasks "backend/repository/tasks"
+	svccompletions "backend/services/item_completions"
 	svcreg "backend/services/item_registry"
 	svcresources "backend/services/stockpile_resources"
 	svcstockpiles "backend/services/stockpiles"
@@ -99,6 +101,9 @@ func run() error {
 	svcReg := svcreg.New(repoReg)
 	ctrlReg := ctrlreg.New(svcReg)
 
+	svcCompletions := svccompletions.New(repoReg)
+	ctrlCompletions := ctrlcompletions.New(svcCompletions)
+
 	repoResources := reporesources.New(db)
 	svcResources := svcresources.New(repoResources, repo, repoReg)
 	ctrlResources := ctrlresources.New(svcResources)
@@ -111,6 +116,7 @@ func run() error {
 	ctrl.Register(mux)
 	ctrlResources.Register(mux)
 	ctrlReg.Register(mux)
+	ctrlCompletions.Register(mux)
 	ctrlTasks.Register(mux)
 
 	addr := os.Getenv("HTTP_ADDR")

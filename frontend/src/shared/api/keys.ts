@@ -1,5 +1,6 @@
 import type { ListStockpilesParams } from './stockpile.ts'
 import type { ListTasksParams } from './tasks.ts'
+import type { ItemCompletionsParams } from './itemCompletions.ts'
 
 /** Ключи TanStack Query для запросов к складам. */
 export const stockpileKeys = {
@@ -26,4 +27,10 @@ export const taskKeys = {
 export const itemLocalizationKeys = {
   all: ['itemLocalizations'] as const,
   detail: (lang: string, itemId: string) => ['itemLocalizations', 'detail', lang, itemId] as const,
+}
+
+/** Ключи TanStack Query для автодополнения названий предметов (substring search). */
+export const itemCompletionKeys = {
+  all: ['itemCompletions'] as const,
+  list: (params: ItemCompletionsParams) => ['itemCompletions', 'list', params] as const,
 }

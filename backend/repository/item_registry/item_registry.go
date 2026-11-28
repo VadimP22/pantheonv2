@@ -26,21 +26,48 @@ var listColumns = []string{
 	colItemName,
 }
 
-// Repository обеспечивает операции чтения над таблицей item_localizations.
+// ItemRegistryRepository обеспечивает операции чтения над таблицей item_localizations.
 // Запись данных выполняется через langseed, поэтому методов изменения нет.
-type Repository struct {
+type ItemRegistryRepository struct {
 	db *sql.DB
 }
 
-// New возвращает новый Repository, работающий через предоставленное соединение с БД.
-func New(db *sql.DB) *Repository {
-	return &Repository{db: db}
+// New возвращает новый ItemRegistryRepository, работающий через предоставленное соединение с БД.
+func New(db *sql.DB) *ItemRegistryRepository {
+	return &ItemRegistryRepository{db: db}
+}
+
+// AllLocalizations возвращает все записи таблицы item_localizations,
+// упорядоченные по item_id, затем по lang. При пустой таблице возвращается
+// пустой не-nil слайс. Запись данных выполняется через langseed, поэтому
+// метод read-only.
+func (r *ItemRegistryRepository) AllLocalizations() ([]model.ItemLocalization, error) {
+	query := buildSelect("ORDER BY " + colItemID + ", " + colLang)
+
+	rows, err := r.db.Query(query)
+	if err != nil {
+		return nil, fmt.Errorf("list item localizations: %w", err)
+	}
+	defer rows.Close()
+
+	var out []model.ItemLocalization
+	for rows.Next() {
+		var m model.ItemLocalization
+		if err := rows.Scan(&m.ID, &m.Lang, &m.ItemID, &m.ItemName); err != nil {
+			return nil, fmt.Errorf("scan item localization: %w", err)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate item localizations: %w", err)
+	}
+	return out, nil
 }
 
 // GetByItemID возвращает локализацию по паре «язык + предмет».
 // Если запись не найдена, возвращается ошибка, оборачивающая sql.ErrNoRows —
 // вызов решает, как её обработать.
-func (r *Repository) GetByItemID(lang, itemID string) (*model.ItemLocalization, error) {
+func (r *ItemRegistryRepository) GetByItemID(lang, itemID string) (*model.ItemLocalization, error) {
 	query := buildSelect("WHERE " + colLang + " = ? AND " + colItemID + " = ?")
 
 	var rec model.ItemLocalization
@@ -54,7 +81,7 @@ func (r *Repository) GetByItemID(lang, itemID string) (*model.ItemLocalization, 
 
 // ExistsByItemID проверяет, что предмет с указанным id присутствует
 // в реестре (на любом языке).
-func (r *Repository) ExistsByItemID(itemID string) (bool, error) {
+func (r *ItemRegistryRepository) ExistsByItemID(itemID string) (bool, error) {
 	const query = `SELECT EXISTS (SELECT 1 FROM item_localizations WHERE item_id = ?)`
 
 	var exists bool

@@ -39,11 +39,11 @@ Guidelines for AI agents (and humans) working in this repository.
 ```
 backend/   — Go-сервис (SQLite + HTTP)
 frontend/  — React SPA (Vite + TypeScript)
-.gitignore — только артефакты инструментов (.codesearch.db, .serena)
 ```
 
-Замечание: корневой `.gitignore` не покрывает `backend/backend.db` (файл БД) —
-новые артефакты БД/сборки стоит игнорировать.
+Корневой `.gitignore` покрывает артефакты инструментов и сборки: `.codesearch.db`,
+`.serena`, `backend/*.db`, `backend/backend.exe` и сгенерированные типы
+`frontend/src/shared/generated/`. Новые артефакты БД/сборки тоже стоит добавлять туда.
 
 ## Backend конвенции (Go)
 
@@ -81,9 +81,16 @@ frontend/  — React SPA (Vite + TypeScript)
   (`GET /stockpiles`, `POST /stockpiles`, `PUT /stockpiles/{id}` …).
 - Все HTTP-маршруты начинаются со служебного префикса `/api`:
   `GET /api/stockpiles`, `POST /api/stockpiles`, `PUT /api/stockpiles/{id}` ….
+- Паттерны маршрутов объявляются именованными константами в контроллере
+  (`tasksGetPattern = "GET /api/tasks/{id}"`) и регистрируются в `Register(mux)`.
 - Path-переменные — через `r.PathValue("id")`.
 - Ошибки сервиса сопоставляются с HTTP-статусами в `writeServiceError`
   (`ErrNotFound` → 404, `ErrInvalidInput` → 400).
+- Общие HTTP-хелперы — в пакете `backend/lib`: `WriteJSON`, `WriteError`,
+  `DecodeJSON`, `ParseID`, `ParseListQuery` и константы пагинации. Контроллеры
+  используют их вместо собственных реализаций. Сидирование справочных таблиц
+  при старте — `backend/lib/langseed` (идемпотентно, данные встроены через
+  `//go:embed`).
 
 ### Стиль кода и обработка ошибок
 
@@ -100,7 +107,9 @@ frontend/  — React SPA (Vite + TypeScript)
 
 ### Структура (Feature-Sliced Design)
 
-Код под `src/` разбит по слоям FSD: `entities/`, `pages/`, `shared/`, `widgets/`.
+Код под `src/` разбит по слоям FSD: `entities/`, `features/`, `pages/`, `shared/`,
+`widgets/`. Слой/фича, содержащая UI-код, называется в PascalCase (`FeatureName`):
+`features/Task`, `widgets/TasksList`; без UI-кода — в camelCase (`featureName`).
 Внутри слоя/фичи — подпапки:
 
 - **UI** → `<Name>/ui` (см. правило именования файлов);
@@ -125,15 +134,21 @@ frontend/  — React SPA (Vite + TypeScript)
 - CSS-модули лежат рядом (`<Name>.module.css`), классы — camelCase
   (`root`, `topEdge`, `mainPane`).
 - Глобальные токены — CSS-переменные в `src/index.css` (`--bg`, `--text`,
-  `--border`, `--accent`) с тёмной темой через `prefers-color-scheme`.
+  `--border`, `--accent`). Тёмная тема — через атрибут `[data-theme='dark']`
+  на `<html>`; выбранная тема хранится в localStorage (`pantheonv2.theme`) и
+  применяется синхронно до первого рендера — см.
+  `features/theme/store/themeStore.ts`.
 - Типы импортируются через `import type` (`verbatimModuleSyntax`); импорты
   локальных `.tsx`-модулей с явным расширением.
 
-### Работа с API *(целевое)*
+### Работа с API
 
-- Обёртки `fetch` для запросов к бэкенду — в **`src/shared/api/<feature>`**
-  (директория/файл на фичу).
-- Ключи TanStack Query — централизованно в **`src/shared/api/keys.ts`**.
+- Обёртки `fetch` для запросов к бэкенду — плоские файлы в **`src/shared/api/`**,
+  один файл на фичу (`tasks.ts`, `stockpile.ts`, `itemCompletions.ts` …); рядом
+  общий хелпер `request<T>` в `http.ts` и единственный экземпляр `QueryClient`
+  в `queryClient.ts`.
+- Ключи TanStack Query — централизованно в **`src/shared/api/keys.ts`** (фабрики
+  вида `{ all, list(params), detail(id) }`).
 
 ## Команды
 

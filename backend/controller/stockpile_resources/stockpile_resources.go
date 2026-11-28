@@ -21,18 +21,18 @@ const (
 	resourcesWithdrawPattern = "POST /api/stockpiles/{id}/resources/withdraw"
 )
 
-// Controller обрабатывает HTTP-запросы к ресурсам склада.
-type Controller struct {
-	svc *svc.Service
+// StockpileResourcesController обрабатывает HTTP-запросы к ресурсам склада.
+type StockpileResourcesController struct {
+	svc *svc.StockpileResourcesService
 }
 
-// New возвращает новый Controller поверх предоставленного сервиса.
-func New(s *svc.Service) *Controller {
-	return &Controller{svc: s}
+// New возвращает новый StockpileResourcesController поверх предоставленного сервиса.
+func New(s *svc.StockpileResourcesService) *StockpileResourcesController {
+	return &StockpileResourcesController{svc: s}
 }
 
 // Register регистрирует маршруты контроллера на переданном mux.
-func (c *Controller) Register(mux *http.ServeMux) {
+func (c *StockpileResourcesController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(resourcesListPattern, c.handleList)
 	mux.HandleFunc(resourcesDepositPattern, c.handleDeposit)
 	mux.HandleFunc(resourcesWithdrawPattern, c.handleWithdraw)
@@ -40,7 +40,7 @@ func (c *Controller) Register(mux *http.ServeMux) {
 
 // handleList обрабатывает GET /api/stockpiles/{id}/resources — ресурсы склада,
 // отсортированные по убыванию количества.
-func (c *Controller) handleList(w http.ResponseWriter, r *http.Request) {
+func (c *StockpileResourcesController) handleList(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -58,7 +58,7 @@ func (c *Controller) handleList(w http.ResponseWriter, r *http.Request) {
 
 // handleDeposit обрабатывает POST /api/stockpiles/{id}/resources/deposit —
 // пополнение ресурса. Возвращает актуальное состояние записи.
-func (c *Controller) handleDeposit(w http.ResponseWriter, r *http.Request) {
+func (c *StockpileResourcesController) handleDeposit(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -82,7 +82,7 @@ func (c *Controller) handleDeposit(w http.ResponseWriter, r *http.Request) {
 // handleWithdraw обрабатывает POST /api/stockpiles/{id}/resources/withdraw —
 // списание ресурса. При нехватке ресурса сервис возвращает ErrInsufficient,
 // который маппится в 409 Conflict.
-func (c *Controller) handleWithdraw(w http.ResponseWriter, r *http.Request) {
+func (c *StockpileResourcesController) handleWithdraw(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)

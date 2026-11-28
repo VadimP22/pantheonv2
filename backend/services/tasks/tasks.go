@@ -25,22 +25,22 @@ var (
 	ErrInvalidInput = errors.New("tasks: invalid input")
 )
 
-// Service обеспечивает операции над задачами с валидацией.
-type Service struct {
-	repo      *repo.Repository
-	resources *svcresources.Service
-	reg       *regrepo.Repository
+// TasksService обеспечивает операции над задачами с валидацией.
+type TasksService struct {
+	repo      *repo.TasksRepository
+	resources *svcresources.StockpileResourcesService
+	reg       *regrepo.ItemRegistryRepository
 }
 
-// New возвращает новый Service, работающий поверх предоставленного репозитория,
+// New возвращает новый TasksService, работающий поверх предоставленного репозитория,
 // сервиса stockpile_resources и реестра предметов.
-func New(r *repo.Repository, resources *svcresources.Service, reg *regrepo.Repository) *Service {
-	return &Service{repo: r, resources: resources, reg: reg}
+func New(r *repo.TasksRepository, resources *svcresources.StockpileResourcesService, reg *regrepo.ItemRegistryRepository) *TasksService {
+	return &TasksService{repo: r, resources: resources, reg: reg}
 }
 
 // ensureItemExists проверяет, что предмет itemID присутствует в реестре
 // предметов (таблица item_localizations); иначе — ErrInvalidInput («unknown item»).
-func (s *Service) ensureItemExists(itemID string) error {
+func (s *TasksService) ensureItemExists(itemID string) error {
 	exists, err := s.reg.ExistsByItemID(itemID)
 	if err != nil {
 		return fmt.Errorf("check item %q: %w", itemID, err)
@@ -62,7 +62,7 @@ func (s *Service) ensureItemExists(itemID string) error {
 //     в локализациях предметов; item_id и количества не требуются.
 //
 // stockpile_id опционален в обоих случаях (nil — целевой склад не задан).
-func (s *Service) Create(in model.CreateTaskInput) (int64, error) {
+func (s *TasksService) Create(in model.CreateTaskInput) (int64, error) {
 	if strings.TrimSpace(in.Name) == "" {
 		return 0, fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
@@ -95,7 +95,7 @@ func (s *Service) Create(in model.CreateTaskInput) (int64, error) {
 
 // GetByID возвращает задачу по идентификатору.
 // Если запись не найдена, возвращается ErrNotFound.
-func (s *Service) GetByID(id int64) (model.Task, error) {
+func (s *TasksService) GetByID(id int64) (model.Task, error) {
 	res, err := s.repo.GetByID(id)
 	switch {
 	case err == nil:
@@ -109,18 +109,18 @@ func (s *Service) GetByID(id int64) (model.Task, error) {
 
 // ListPaged возвращает страницу задач: не более limit записей,
 // начиная со смещения offset. При пустой странице — пустой не-nil слайс.
-func (s *Service) ListPaged(limit, offset int) ([]model.Task, error) {
+func (s *TasksService) ListPaged(limit, offset int) ([]model.Task, error) {
 	return s.repo.ListPaged(limit, offset)
 }
 
 // Count возвращает общее количество задач.
-func (s *Service) Count() (int64, error) {
+func (s *TasksService) Count() (int64, error) {
 	return s.repo.Count()
 }
 
 // Delete помечает задачу удалённой (soft-delete).
 // Возвращает ErrNotFound, если задача с таким id не существует.
-func (s *Service) Delete(id int64) error {
+func (s *TasksService) Delete(id int64) error {
 	ok, err := s.repo.Delete(id)
 	if err != nil {
 		return fmt.Errorf("tasks: delete %d: %w", id, err)
@@ -132,7 +132,7 @@ func (s *Service) Delete(id int64) error {
 }
 
 // Deposit пополняет запас задачи: upsert в stockpile_resources и рост item_count.
-func (s *Service) Deposit(id int64, count int64) (model.Task, error) {
+func (s *TasksService) Deposit(id int64, count int64) (model.Task, error) {
 	if count < 1 {
 		return model.Task{}, fmt.Errorf("tasks: deposit count %d: %w", count, ErrInvalidInput)
 	}
@@ -171,7 +171,7 @@ func (s *Service) Deposit(id int64, count int64) (model.Task, error) {
 // Update обновляет у задачи id только те поля input, которые не nil,
 // и возвращает обновлённую запись. Если в input нет ни одного не-nil поля,
 // возвращается ErrInvalidInput; если запись не найдена — ErrNotFound.
-func (s *Service) Update(id int64, in model.UpdateTaskInput) (model.Task, error) {
+func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, error) {
 	if !hasUpdateFields(in) {
 		return model.Task{}, ErrInvalidInput
 	}

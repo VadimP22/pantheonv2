@@ -24,11 +24,11 @@ var (
 
 // ItemRegistryService обеспечивает чтение реестра предметов.
 type ItemRegistryService struct {
-	repo *repo.Repository
+	repo *repo.ItemRegistryRepository
 }
 
 // New возвращает новый ItemRegistryService поверх предоставленного репозитория.
-func New(r *repo.Repository) *ItemRegistryService {
+func New(r *repo.ItemRegistryRepository) *ItemRegistryService {
 	return &ItemRegistryService{repo: r}
 }
 

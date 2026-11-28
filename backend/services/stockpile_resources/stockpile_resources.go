@@ -28,25 +28,25 @@ var (
 	ErrInsufficient = errors.New("stockpile_resources: insufficient amount")
 )
 
-// Service обеспечивает операции пополнения/списания ресурсов склада.
-type Service struct {
-	resources  *repo.Repository
-	stockpiles *stockpilesrepo.Repository
-	reg        *regrepo.Repository
+// StockpileResourcesService обеспечивает операции пополнения/списания ресурсов склада.
+type StockpileResourcesService struct {
+	resources  *repo.StockpileResourcesRepository
+	stockpiles *stockpilesrepo.StockpilesRepository
+	reg        *regrepo.ItemRegistryRepository
 	// mu сериализует операции mutate/read, чтобы deposit/withdraw не гонялись
 	// между чтением текущего количества и записью нового.
 	mu sync.Mutex
 }
 
-// New возвращает новый Service поверх репозиториев ресурсов, складов и реестра предметов.
-func New(resources *repo.Repository, stockpiles *stockpilesrepo.Repository, reg *regrepo.Repository) *Service {
-	return &Service{resources: resources, stockpiles: stockpiles, reg: reg}
+// New возвращает новый StockpileResourcesService поверх репозиториев ресурсов, складов и реестра предметов.
+func New(resources *repo.StockpileResourcesRepository, stockpiles *stockpilesrepo.StockpilesRepository, reg *regrepo.ItemRegistryRepository) *StockpileResourcesService {
+	return &StockpileResourcesService{resources: resources, stockpiles: stockpiles, reg: reg}
 }
 
 // Deposit вносит count единиц ресурса itemID на склад stockpileID.
 // Если записи для пары «склад + ресурс» нет, она создаётся; если есть —
 // количество увеличивается. Возвращает актуальное состояние записи.
-func (s *Service) Deposit(stockpileID int64, itemID string, count int64) (model.StockpileResource, error) {
+func (s *StockpileResourcesService) Deposit(stockpileID int64, itemID string, count int64) (model.StockpileResource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -103,7 +103,7 @@ func (s *Service) Deposit(stockpileID int64, itemID string, count int64) (model.
 // Withdraw списывает count единиц ресурса itemID со склада stockpileID.
 // Если ресурса не хватает, возвращается ErrInsufficient; если после списания
 // количество становится нулевым, запись удаляется.
-func (s *Service) Withdraw(stockpileID int64, itemID string, count int64) error {
+func (s *StockpileResourcesService) Withdraw(stockpileID int64, itemID string, count int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -150,7 +150,7 @@ func (s *Service) Withdraw(stockpileID int64, itemID string, count int64) error 
 
 // ListByStockpile возвращает ресурсы склада, упорядоченные по убыванию количества.
 // Неизвестный склад — ErrNotFound; при пустом складе — пустой не-nil слайс.
-func (s *Service) ListByStockpile(stockpileID int64) ([]model.StockpileResource, error) {
+func (s *StockpileResourcesService) ListByStockpile(stockpileID int64) ([]model.StockpileResource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -179,7 +179,7 @@ func (s *Service) ListByStockpile(stockpileID int64) ([]model.StockpileResource,
 }
 
 // validate проверяет аргументы операции и возвращает нормализованный itemID.
-func (s *Service) validate(stockpileID int64, itemID string, count int64) (string, error) {
+func (s *StockpileResourcesService) validate(stockpileID int64, itemID string, count int64) (string, error) {
 	if stockpileID < 1 {
 		return "", fmt.Errorf("%w: stockpile id must be positive", ErrInvalidInput)
 	}
@@ -197,7 +197,7 @@ func (s *Service) validate(stockpileID int64, itemID string, count int64) (strin
 }
 
 // ensureStockpile проверяет существование склада с указанным id.
-func (s *Service) ensureStockpile(id int64) error {
+func (s *StockpileResourcesService) ensureStockpile(id int64) error {
 	_, err := s.stockpiles.GetByID(id)
 	switch {
 	case err == nil:
@@ -210,7 +210,7 @@ func (s *Service) ensureStockpile(id int64) error {
 }
 
 // find ищет запись по паре «склад + предмет». Возвращает nil, nil при отсутствии.
-func (s *Service) find(stockpileID int64, itemID string) (*model.StockpileResource, error) {
+func (s *StockpileResourcesService) find(stockpileID int64, itemID string) (*model.StockpileResource, error) {
 	rec, err := s.resources.GetByStockpileAndItem(stockpileID, itemID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

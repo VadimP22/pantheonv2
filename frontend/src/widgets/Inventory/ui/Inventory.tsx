@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import AppCard from '../../../shared/AppCard/ui/AppCard.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
+import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import AppTitle from '../../../shared/AppTitle/ui/AppTitle.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
@@ -42,6 +43,10 @@ export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: 
     itemId: resource.item_id,
     count: resource.item_count,
   }))
+  const itemTypeCount = items.length
+  const itemTotalCount = items.reduce((sum, item) => sum + item.count, 0)
+  const countsLabel = `${itemTypeCount} видов · ${itemTotalCount.toLocaleString('ru-RU')} предметов`
+
   const totalPages = Math.max(1, Math.ceil(items.length / pageSize))
   const currentPage = Math.min(page, totalPages)
   const start = (currentPage - 1) * pageSize
@@ -62,6 +67,17 @@ export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: 
   return (
     <div className={wrapperClassName}>
       <AppCard secondary className={styles.root}>
+        <div className={styles.header}>
+          <div className={styles.titleBlock}>
+            <AppTitle level={2} className={styles.title}>{'Инвентарь'}</AppTitle>
+            <AppText className={styles.counts}>{countsLabel}</AppText>
+          </div>
+          <AppTextInput
+            className={styles.search}
+            placeholder="⌕  Название ресурса..."
+            aria-label="Поиск предмета"
+          />
+        </div>
         <div className={styles.grid}>
           {Array.from({ length: pageSize }, (_, index) => {
             const item = pageItems[index]

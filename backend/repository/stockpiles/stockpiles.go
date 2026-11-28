@@ -44,19 +44,19 @@ var listColumns = []string{
 	colItemTypeCount,
 }
 
-// Repository обеспечивает CRUD-операции над таблицей stockpiles.
-type Repository struct {
+// StockpilesRepository обеспечивает CRUD-операции над таблицей stockpiles.
+type StockpilesRepository struct {
 	db *sql.DB
 }
 
-// New возвращает новый Repository, работающий через предоставленное соединение с БД.
-func New(db *sql.DB) *Repository {
-	return &Repository{db: db}
+// New возвращает новый StockpilesRepository, работающий через предоставленное соединение с БД.
+func New(db *sql.DB) *StockpilesRepository {
+	return &StockpilesRepository{db: db}
 }
 
 // Create вставляет новую запись и заполняет поле ID переданной структуры.
 // Поле ID на входе игнорируется (присваивается БД).
-func (r *Repository) Create(s *model.Stockpile) error {
+func (r *StockpilesRepository) Create(s *model.Stockpile) error {
 	const query = `INSERT INTO stockpiles (name, dimension, icon_name, x, y, z, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`
 
@@ -81,7 +81,7 @@ func (r *Repository) Create(s *model.Stockpile) error {
 
 // GetByID возвращает запись по идентификатору.
 // Если запись не найдена, возвращается sql.ErrNoRows — вызов решает, как обработать.
-func (r *Repository) GetByID(id int64) (*model.Stockpile, error) {
+func (r *StockpilesRepository) GetByID(id int64) (*model.Stockpile, error) {
 	query := buildSelect("WHERE " + colID + " = ?")
 
 	s, err := scanStockpile(r.db.QueryRow(query, id))
@@ -94,7 +94,7 @@ func (r *Repository) GetByID(id int64) (*model.Stockpile, error) {
 
 // List возвращает все записи, упорядоченные по id.
 // При пустой таблице возвращается пустой не-nil слайс.
-func (r *Repository) List() ([]model.Stockpile, error) {
+func (r *StockpilesRepository) List() ([]model.Stockpile, error) {
 	query := buildSelect("ORDER BY " + colID)
 
 	rows, err := r.db.Query(query)
@@ -119,7 +119,7 @@ func (r *Repository) List() ([]model.Stockpile, error) {
 }
 
 // Count возвращает общее количество записей в таблице stockpiles.
-func (r *Repository) Count() (int64, error) {
+func (r *StockpilesRepository) Count() (int64, error) {
 	const query = `SELECT COUNT(*) FROM stockpiles`
 
 	var n int64
@@ -131,7 +131,7 @@ func (r *Repository) Count() (int64, error) {
 
 // ListPaged возвращает страницу записей, упорядоченных по id, начиная с offset,
 // в количестве не более limit. При пустой странице возвращается пустой не-nil слайс.
-func (r *Repository) ListPaged(limit, offset int) ([]model.Stockpile, error) {
+func (r *StockpilesRepository) ListPaged(limit, offset int) ([]model.Stockpile, error) {
 	query := buildSelect("ORDER BY " + colID + " LIMIT ? OFFSET ?")
 
 	rows, err := r.db.Query(query, limit, offset)
@@ -164,7 +164,7 @@ var ErrNoUpdateFields = errors.New("stockpiles: no fields to update")
 // Возвращает true, если запись существовала и была изменена, false — если записи
 // не было (SQLite RowsAffected = 0).
 // Если в input нет ни одного не-nil поля, возвращается ErrNoUpdateFields.
-func (r *Repository) Update(id int64, in model.UpdateStockpileInput) (bool, error) {
+func (r *StockpilesRepository) Update(id int64, in model.UpdateStockpileInput) (bool, error) {
 	sets := make([]string, 0, 7)
 	args := make([]any, 0, 8)
 
@@ -219,7 +219,7 @@ func (r *Repository) Update(id int64, in model.UpdateStockpileInput) (bool, erro
 
 // Touch обновляет время последнего изменения записи.
 // Отсутствие записи не является ошибкой.
-func (r *Repository) Touch(id int64) error {
+func (r *StockpilesRepository) Touch(id int64) error {
 	const query = `UPDATE stockpiles SET ` + colUpdatedAt + ` = ? WHERE id = ?`
 
 	if _, err := r.db.Exec(query, formatTime(time.Now()), id); err != nil {
@@ -230,7 +230,7 @@ func (r *Repository) Touch(id int64) error {
 
 // Delete удаляет запись по идентификатору.
 // Возвращает ошибку только при проблемах с БД; отсутствие записи не является ошибкой.
-func (r *Repository) Delete(id int64) error {
+func (r *StockpilesRepository) Delete(id int64) error {
 	const query = `DELETE FROM stockpiles WHERE id = ?`
 
 	res, err := r.db.Exec(query, id)

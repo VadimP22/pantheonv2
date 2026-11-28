@@ -84,3 +84,51 @@
   font-size: 14px;
   color: var(--accent);
 }
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 18px;
+}
+
+.titleBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.title {
+  font-size: 27px;
+  font-weight: 500;
+  line-height: 1.2;
+  margin: 0;
+}
+
+.counts {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.search.search {
+  width: 340px;
+  flex-shrink: 0;
+  background: #e5e7dc;         /* референс 2:1991: rgb(0.898, 0.906, 0.863) */
+  border-color: #929986;       /* референс: #929986 — совпадает со светлым --border */
+}
+
+.search.search input::placeholder {
+  color: #666d5e;              /* референс: #666d5e — совпадает со светлым --text-secondary */
+}
+
+[data-theme='dark'] .search.search {
+  background: #261d41;         /* утопленное поле: светлее карточки --bg-card-secondary (#150c27) */
+  border-color: var(--border); /* #2f2154 */
+}
+
+[data-theme='dark'] .search.search input::placeholder {
+  color: var(--text-secondary); /* #a99fc4 */
+}

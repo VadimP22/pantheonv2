@@ -41,20 +41,20 @@ var listColumns = []string{
 	colDeleted,
 }
 
-// Repository обеспечивает операции чтения над таблицей tasks.
-type Repository struct {
+// TasksRepository обеспечивает операции чтения над таблицей tasks.
+type TasksRepository struct {
 	db *sql.DB
 }
 
-// New возвращает новый Repository, работающий через предоставленное соединение с БД.
-func New(db *sql.DB) *Repository {
-	return &Repository{db: db}
+// New возвращает новый TasksRepository, работающий через предоставленное соединение с БД.
+func New(db *sql.DB) *TasksRepository {
+	return &TasksRepository{db: db}
 }
 
 // Create вставляет новую запись в таблицу tasks и возвращает присвоенный id.
 // Поле is_checkbox хранится как 0/1 (SQLite INTEGER); драйвер конвертирует bool.
 // stockpile_id может быть nil — в БД запишется NULL.
-func (r *Repository) Create(name, description, iconItemName string, isCheckbox bool, done bool, itemID string, itemCount, targetItemCount int64, stockpileID *int64) (int64, error) {
+func (r *TasksRepository) Create(name, description, iconItemName string, isCheckbox bool, done bool, itemID string, itemCount, targetItemCount int64, stockpileID *int64) (int64, error) {
 	const query = `INSERT INTO tasks (name, description, icon_item_name, is_checkbox, done, item_id, item_count, target_item_count, stockpile_id, deleted)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0) RETURNING id`
 
@@ -67,7 +67,7 @@ func (r *Repository) Create(name, description, iconItemName string, isCheckbox b
 
 // GetByID возвращает запись по идентификатору.
 // Если запись не найдена, возвращается sql.ErrNoRows — вызов решает, как обработать.
-func (r *Repository) GetByID(id int64) (*model.Task, error) {
+func (r *TasksRepository) GetByID(id int64) (*model.Task, error) {
 	query := buildSelect("WHERE " + colDeleted + " = 0 AND " + colID + " = ?")
 
 	t, err := scanTask(r.db.QueryRow(query, id))
@@ -80,7 +80,7 @@ func (r *Repository) GetByID(id int64) (*model.Task, error) {
 
 // List возвращает все записи, упорядоченные по id.
 // При пустой таблице возвращается пустой не-nil слайс.
-func (r *Repository) List() ([]model.Task, error) {
+func (r *TasksRepository) List() ([]model.Task, error) {
 	query := buildSelect("WHERE " + colDeleted + " = 0 ORDER BY " + colID)
 
 	rows, err := r.db.Query(query)
@@ -105,7 +105,7 @@ func (r *Repository) List() ([]model.Task, error) {
 }
 
 // Count возвращает общее количество записей в таблице tasks.
-func (r *Repository) Count() (int64, error) {
+func (r *TasksRepository) Count() (int64, error) {
 	const query = `SELECT COUNT(*) FROM tasks WHERE ` + colDeleted + ` = 0`
 
 	var n int64
@@ -117,7 +117,7 @@ func (r *Repository) Count() (int64, error) {
 
 // Delete помечает запись удалённой (soft-delete: deleted = 1).
 // Возвращает false, если запись с таким id не найдена.
-func (r *Repository) Delete(id int64) (bool, error) {
+func (r *TasksRepository) Delete(id int64) (bool, error) {
 	res, err := r.db.Exec("UPDATE tasks SET "+colDeleted+" = 1 WHERE "+colID+" = ? AND "+colDeleted+" = 0", id)
 	if err != nil {
 		return false, fmt.Errorf("tasks: delete %d: %w", id, err)
@@ -131,7 +131,7 @@ func (r *Repository) Delete(id int64) (bool, error) {
 
 // AddItemCount прибавляет delta к item_count задачи id.
 // Возвращает false, если задача не найдена.
-func (r *Repository) AddItemCount(id int64, delta int64) (bool, error) {
+func (r *TasksRepository) AddItemCount(id int64, delta int64) (bool, error) {
 	res, err := r.db.Exec("UPDATE tasks SET "+colItemCount+" = "+colItemCount+" + ? WHERE "+colID+" = ? AND "+colDeleted+" = 0", delta, id)
 	if err != nil {
 		return false, fmt.Errorf("tasks: add item count: %w", err)
@@ -153,7 +153,7 @@ var ErrNoUpdateFields = errors.New("tasks: no fields to update")
 // Возвращает true, если запись существовала и была изменена, false — если записи
 // не было (SQLite RowsAffected = 0).
 // Если в input нет ни одного не-nil поля, возвращается ErrNoUpdateFields.
-func (r *Repository) Update(id int64, in model.UpdateTaskInput) (bool, error) {
+func (r *TasksRepository) Update(id int64, in model.UpdateTaskInput) (bool, error) {
 	sets := make([]string, 0, 9)
 	args := make([]any, 0, 10)
 
@@ -216,7 +216,7 @@ func (r *Repository) Update(id int64, in model.UpdateTaskInput) (bool, error) {
 
 // ListPaged возвращает страницу записей, упорядоченных по id, начиная с offset,
 // в количестве не более limit. При пустой странице возвращается пустой не-nil слайс.
-func (r *Repository) ListPaged(limit, offset int) ([]model.Task, error) {
+func (r *TasksRepository) ListPaged(limit, offset int) ([]model.Task, error) {
 	query := buildSelect("WHERE " + colDeleted + " = 0 ORDER BY " + colID + " LIMIT ? OFFSET ?")
 
 	rows, err := r.db.Query(query, limit, offset)

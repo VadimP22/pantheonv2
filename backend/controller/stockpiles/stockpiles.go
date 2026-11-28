@@ -25,18 +25,18 @@ const (
 	stockpilesDeletePattern = "DELETE /api/stockpiles/{id}"
 )
 
-// Controller обрабатывает HTTP-запросы к ресурсу stockpiles.
-type Controller struct {
-	svc *svc.Service
+// StockpilesController обрабатывает HTTP-запросы к ресурсу stockpiles.
+type StockpilesController struct {
+	svc *svc.StockpilesService
 }
 
-// New возвращает новый Controller поверх предоставленного сервиса.
-func New(s *svc.Service) *Controller {
-	return &Controller{svc: s}
+// New возвращает новый StockpilesController поверх предоставленного сервиса.
+func New(s *svc.StockpilesService) *StockpilesController {
+	return &StockpilesController{svc: s}
 }
 
 // Register регистрирует маршруты контроллера на переданном mux.
-func (c *Controller) Register(mux *http.ServeMux) {
+func (c *StockpilesController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(stockpilesListPattern, c.handleList)
 	mux.HandleFunc(stockpilesCreatePattern, c.handleCreate)
 	mux.HandleFunc(stockpilesGetPattern, c.handleGetByID)
@@ -45,7 +45,7 @@ func (c *Controller) Register(mux *http.ServeMux) {
 }
 
 // handleList обрабатывает GET /api/stockpiles — страница записей (без фильтров).
-func (c *Controller) handleList(w http.ResponseWriter, r *http.Request) {
+func (c *StockpilesController) handleList(w http.ResponseWriter, r *http.Request) {
 	query, err := lib.ParseListQuery(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -80,7 +80,7 @@ func (c *Controller) handleList(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleCreate обрабатывает POST /api/stockpiles — создание записи.
-func (c *Controller) handleCreate(w http.ResponseWriter, r *http.Request) {
+func (c *StockpilesController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var in dto.CreateStockpileInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -103,7 +103,7 @@ func (c *Controller) handleCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleGetByID обрабатывает GET /api/stockpiles/{id}.
-func (c *Controller) handleGetByID(w http.ResponseWriter, r *http.Request) {
+func (c *StockpilesController) handleGetByID(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -119,7 +119,7 @@ func (c *Controller) handleGetByID(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleUpdate обрабатывает PUT /api/stockpiles/{id} — частичное обновление.
-func (c *Controller) handleUpdate(w http.ResponseWriter, r *http.Request) {
+func (c *StockpilesController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
@@ -142,7 +142,7 @@ func (c *Controller) handleUpdate(w http.ResponseWriter, r *http.Request) {
 
 // handleDelete обрабатывает DELETE /api/stockpiles/{id}. Удаление идемпотентно:
 // отсутствие записи не является ошибкой.
-func (c *Controller) handleDelete(w http.ResponseWriter, r *http.Request) {
+func (c *StockpilesController) handleDelete(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
