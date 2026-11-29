@@ -1,0 +1,54 @@
+.root {
+  position: relative;
+  display: block;
+}
+
+.dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  max-height: 320px;
+  overflow-y: auto;
+  z-index: 1000;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-top: none;
+  box-sizing: border-box;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.item:hover {
+  background: var(--accent);
+}
+
+.itemHighlighted {
+  background: var(--accent);
+}
+
+.itemIcon {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
+.itemName {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statusLine {
+  padding: 6px 8px;
+  color: var(--text-placeholder);
+  cursor: default;
+}

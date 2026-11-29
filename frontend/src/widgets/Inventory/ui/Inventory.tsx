@@ -7,7 +7,9 @@ import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
 import InventorySlotWithItem from '../../../entities/InventoryComponents/ui/InventorySlotWithItem.tsx'
 import { useStockpileResources } from '../../../features/Stockpile/hooks/useStockpileResources.ts'
+import { useDebounce } from '../../../shared/lib/useDebounce.ts'
 import { useItemLocalization } from '../../../features/localization/hooks/useItemLocalization.ts'
+import type { StockpileResourceDTO } from '../../../shared/generated/dto.ts'
 import styles from './Inventory.module.css'
 
 /** Размер одного стака в штуках (стандарт Minecraft). */
@@ -33,19 +35,42 @@ export interface InventoryProps {
 /**
  * Виджет инвентаря: карточка 9×3 слота с пагинацией снизу.
  * Ресурсы склада подгружаются с сервера по stockpileId через useStockpileResources.
+ * Поисковое поле в шапке выполняет серверный поиск (debounce 200 мс) по названию/ID
+ * предмета; счётчик шапки всегда отражает весь склад.
  */
 export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: InventoryProps) {
-  const { data } = useStockpileResources(stockpileId)
+  const { data: fullData } = useStockpileResources(stockpileId)
+  const [searchInput, setSearchInput] = useState('')
   const [page, setPage] = useState(1)
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
+  const debouncedQuery = useDebounce(searchInput, 200)
+  const trimmedQuery = debouncedQuery.trim()
+  const { data: searchData } = useStockpileResources(stockpileId, trimmedQuery)
 
-  const items: InventoryItem[] = (data ?? []).map((resource) => ({
+  // Сброс страницы при смене поискового запроса: паттерн «adjusting state during
+  // render» — по debounced-значению, не каждому нажатию клавиши.
+  const [prevTrimmedQuery, setPrevTrimmedQuery] = useState(trimmedQuery)
+  if (prevTrimmedQuery !== trimmedQuery) {
+    setPrevTrimmedQuery(trimmedQuery)
+    setPage(1)
+  }
+
+  const displayedResources: StockpileResourceDTO[] =
+    trimmedQuery ? (searchData ?? []) : (fullData ?? [])
+  const items: InventoryItem[] = displayedResources.map((resource) => ({
     itemId: resource.item_id,
     count: resource.item_count,
   }))
-  const itemTypeCount = items.length
-  const itemTotalCount = items.reduce((sum, item) => sum + item.count, 0)
+  const fullItems: StockpileResourceDTO[] = fullData ?? []
+  const itemTypeCount = fullItems.length
+  const itemTotalCount = fullItems.reduce((sum, resource) => sum + resource.item_count, 0)
   const countsLabel = `${itemTypeCount} видов · ${itemTotalCount.toLocaleString('ru-RU')} предметов`
+
+  // Снятие выделения, если выбранный предмет исчез из отображаемого списка:
+  // тот же паттерн «adjusting state during render», guard обязателен.
+  if (selectedItemId !== null && !items.some((item) => item.itemId === selectedItemId)) {
+    setSelectedItemId(null)
+  }
 
   const totalPages = Math.max(1, Math.ceil(items.length / pageSize))
   const currentPage = Math.min(page, totalPages)
@@ -76,6 +101,8 @@ export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: 
             className={styles.search}
             placeholder="⌕  Название ресурса..."
             aria-label="Поиск предмета"
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
           />
         </div>
         <div className={styles.grid}>

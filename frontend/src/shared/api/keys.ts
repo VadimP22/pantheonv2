@@ -12,7 +12,15 @@ export const stockpileKeys = {
 /** Ключи TanStack Query для запросов ресурсов складов. */
 export const stockpileResourceKeys = {
   all: ['stockpileResources'] as const,
-  list: (stockpileId: number) => ['stockpileResources', 'list', stockpileId] as const,
+  /**
+   * Ключ списка ресурсов склада. Без query — 3-элементный ключ (полный список),
+   * с непустым trimmed query — 4-элементный (поиск). Префикс `list(stockpileId)`
+   * покрывает оба варианта при инвалидации мутациями депозита/вывода.
+   */
+  list: (stockpileId: number, query?: string) =>
+    query
+      ? (['stockpileResources', 'list', stockpileId, query] as const)
+      : (['stockpileResources', 'list', stockpileId] as const),
 }
 
 /** Ключи TanStack Query для запросов задач. */

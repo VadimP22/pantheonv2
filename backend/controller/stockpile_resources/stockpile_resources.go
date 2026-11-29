@@ -39,7 +39,9 @@ func (c *StockpileResourcesController) Register(mux *http.ServeMux) {
 }
 
 // handleList обрабатывает GET /api/stockpiles/{id}/resources — ресурсы склада,
-// отсортированные по убыванию количества.
+// отсортированные по убыванию количества. Опциональный query-параметр query
+// включает серверный подстрочный поиск (по имени на любом языке или по item_id);
+// отсутствующий/пустой параметр означает полный список.
 func (c *StockpileResourcesController) handleList(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r)
 	if err != nil {
@@ -47,7 +49,7 @@ func (c *StockpileResourcesController) handleList(w http.ResponseWriter, r *http
 		return
 	}
 
-	items, err := c.svc.ListByStockpile(id)
+	items, err := c.svc.ListByStockpile(id, r.URL.Query().Get("query"))
 	if err != nil {
 		writeServiceError(w, err)
 		return

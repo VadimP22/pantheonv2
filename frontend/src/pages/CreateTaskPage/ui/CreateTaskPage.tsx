@@ -5,6 +5,7 @@ import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
 import AppCard from '../../../shared/AppCard/ui/AppCard.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
+import ItemPicker from '../../../features/itemCompletions/ui/ItemPicker.tsx'
 import AppNumericInput from '../../../shared/AppNumericInput/ui/AppNumericInput.tsx'
 import AppDropDown from '../../../shared/AppDropDown/ui/AppDropDown.tsx'
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
@@ -132,10 +133,10 @@ export function CreateTaskPage() {
         {fields.isCheckbox !== 'true' && (
           <div className={styles.field}>
             <AppText className={styles.label}>{'ID предмета'}</AppText>
-            <AppTextInput
-              value={fields.itemId}
+            <ItemPicker
+              value={fields.itemId || null}
+              onChange={(next) => setField('itemId')(next ?? '')}
               placeholder="minecraft:iron_ingot"
-              onChange={(e) => setField('itemId')(e.target.value)}
             />
           </div>
         )}

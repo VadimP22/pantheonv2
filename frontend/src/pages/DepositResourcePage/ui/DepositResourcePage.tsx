@@ -4,10 +4,11 @@ import { useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
 import AppCard from '../../../shared/AppCard/ui/AppCard.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
-import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
+// AppTextInput removed — replaced by ItemPicker
 import AppNumericInput from '../../../shared/AppNumericInput/ui/AppNumericInput.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import InventorySlotWithItem from '../../../entities/InventoryComponents/ui/InventorySlotWithItem.tsx'
+import ItemPicker from '../../../features/itemCompletions/ui/ItemPicker.tsx'
 import { useStockpile } from '../../../features/Stockpile/hooks/useStockpile.ts'
 import { useDepositStockpileResource } from '../../../features/Stockpile/hooks/useDepositStockpileResource.ts'
 import styles from './DepositResourcePage.module.css'
@@ -65,11 +66,11 @@ export function DepositResourcePage() {
             <InventorySlotWithItem itemId={itemId || undefined} count={count} selected={!!itemId} />
           </div>
           <div className={styles.field}>
-            <AppText className={styles.label}>{'Идентификатор предмета'}</AppText>
-            <AppTextInput
-              value={itemId}
-              placeholder="diamond"
-              onChange={(e) => setItemId(e.target.value)}
+            <AppText className={styles.label}>{'Предмет'}</AppText>
+            <ItemPicker
+              value={itemId || null}
+              onChange={(next) => setItemId(next ?? '')}
+              placeholder="Название предмета…"
             />
           </div>
           <div className={styles.field}>

@@ -149,8 +149,13 @@ func (s *StockpileResourcesService) Withdraw(stockpileID int64, itemID string, c
 }
 
 // ListByStockpile возвращает ресурсы склада, упорядоченные по убыванию количества.
-// Неизвестный склад — ErrNotFound; при пустом складе — пустой не-nil слайс.
-func (s *StockpileResourcesService) ListByStockpile(stockpileID int64) ([]model.StockpileResource, error) {
+// Если query (после трима) непуст, список фильтруется: ресурс остаётся, если
+// item_name хотя бы одной его локализации (любой язык) содержит query, или его
+// item_id содержит query; сопоставление регистронезависимое, выполняется в Go.
+// При пустом или whitespace-only query реестр локализаций не читается —
+// поведение в точности как без поиска. Неизвестный склад — ErrNotFound;
+// не-положительный id — ErrInvalidInput; пустой результат — пустой не-nil слайс.
+func (s *StockpileResourcesService) ListByStockpile(stockpileID int64, query string) ([]model.StockpileResource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -166,6 +171,13 @@ func (s *StockpileResourcesService) ListByStockpile(stockpileID int64) ([]model.
 		return nil, err
 	}
 
+	if ql := strings.ToLower(strings.TrimSpace(query)); ql != "" {
+		items, err = s.filterByQuery(items, ql)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	sort.SliceStable(items, func(i, j int) bool {
 		if items[i].ItemCount != items[j].ItemCount {
 			return items[i].ItemCount > items[j].ItemCount
@@ -176,6 +188,31 @@ func (s *StockpileResourcesService) ListByStockpile(stockpileID int64) ([]model.
 		return items[i].ID < items[j].ID
 	})
 	return items, nil
+}
+
+// filterByQuery оставляет только ресурсы, совпавшие с запросом: по item_name
+// любой локализации (любой язык, дедуп по item_id) или по item_id самой строки —
+// независимо от реестра. ql — уже приведённый к нижнему регистру непустой запрос.
+func (s *StockpileResourcesService) filterByQuery(items []model.StockpileResource, ql string) ([]model.StockpileResource, error) {
+	candidates, err := s.reg.AllLocalizations()
+	if err != nil {
+		return nil, fmt.Errorf("list candidates: %w", err)
+	}
+
+	nameMatches := make(map[string]struct{})
+	for _, c := range candidates {
+		if strings.Contains(strings.ToLower(c.ItemName), ql) {
+			nameMatches[c.ItemID] = struct{}{}
+		}
+	}
+
+	filtered := make([]model.StockpileResource, 0, len(items))
+	for _, it := range items {
+		if _, ok := nameMatches[it.ItemID]; ok || strings.Contains(strings.ToLower(it.ItemID), ql) {
+			filtered = append(filtered, it)
+		}
+	}
+	return filtered, nil
 }
 
 // validate проверяет аргументы операции и возвращает нормализованный itemID.
