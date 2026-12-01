@@ -6,6 +6,7 @@
 }
 
 .sidebar {
+  display: flex;
   flex-shrink: 0;
   width: 240px;
   background: var(--bg-sidebar);

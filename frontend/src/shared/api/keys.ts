@@ -42,3 +42,22 @@ export const itemCompletionKeys = {
   all: ['itemCompletions'] as const,
   list: (params: ItemCompletionsParams) => ['itemCompletions', 'list', params] as const,
 }
+
+/** Ключи TanStack Query для запросов проектов. */
+export const projectKeys = {
+  all: ['projects'] as const,
+  list: (params: { page?: number; pageSize?: number }) => ['projects', 'list', params] as const,
+  detail: (id: number) => ['projects', 'detail', id] as const,
+}
+
+/** Ключи TanStack Query для аутентификации. */
+export const authKeys = {
+  all: ['auth'] as const,
+  me: () => ['auth', 'me'] as const,
+}
+
+/** Ключи TanStack Query для запросов пользователей. */
+export const userKeys = {
+  all: ['users'] as const,
+  count: () => ['users', 'count'] as const,
+}

@@ -1,0 +1,29 @@
+.root {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.nizkiy {
+  background-color: #e6f4ea;
+  color: #1e7e34;
+  border: 1px solid #a5d6a7;
+}
+
+.sredniy {
+  background-color: #fff8e1;
+  color: #b26a00;
+  border: 1px solid #ffe082;
+}
+
+.vysokiy {
+  background-color: #fdecea;
+  color: #b71c1c;
+  border: 1px solid #ef9a9a;
+}

@@ -12,6 +12,7 @@ type CreateTaskInput struct {
 	ItemCount       int64
 	TargetItemCount int64
 	StockpileID     *int64
+	ProjectID       *int64
 }
 
 // UpdateTaskInput описывает данные для обновления задачи.
@@ -48,4 +49,6 @@ type Task struct {
 	StockpileID *int64
 	// Deleted — признак мягкого удаления (0/1 в БД, bool в модели).
 	Deleted bool
+	// ProjectID — идентификатор проекта задачи; nil означает, что проект не задан.
+	ProjectID *int64
 }

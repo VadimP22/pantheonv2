@@ -13,6 +13,7 @@ import (
 	model "backend/model/tasks"
 	regrepo "backend/repository/item_registry"
 	repo "backend/repository/tasks"
+	svcprojects "backend/services/projects"
 	svcresources "backend/services/stockpile_resources"
 )
 
@@ -30,12 +31,13 @@ type TasksService struct {
 	repo      *repo.TasksRepository
 	resources *svcresources.StockpileResourcesService
 	reg       *regrepo.ItemRegistryRepository
+	projects  *svcprojects.ProjectsService
 }
 
 // New возвращает новый TasksService, работающий поверх предоставленного репозитория,
 // сервиса stockpile_resources и реестра предметов.
-func New(r *repo.TasksRepository, resources *svcresources.StockpileResourcesService, reg *regrepo.ItemRegistryRepository) *TasksService {
-	return &TasksService{repo: r, resources: resources, reg: reg}
+func New(r *repo.TasksRepository, resources *svcresources.StockpileResourcesService, reg *regrepo.ItemRegistryRepository, projects *svcprojects.ProjectsService) *TasksService {
+	return &TasksService{repo: r, resources: resources, reg: reg, projects: projects}
 }
 
 // ensureItemExists проверяет, что предмет itemID присутствует в реестре
@@ -67,6 +69,15 @@ func (s *TasksService) Create(in model.CreateTaskInput) (int64, error) {
 		return 0, fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
 
+	if in.ProjectID != nil && *in.ProjectID != 0 {
+		if _, err := s.projects.GetByID(*in.ProjectID); err != nil {
+			if errors.Is(err, svcprojects.ErrNotFound) {
+				return 0, fmt.Errorf("%w: unknown project %d", ErrInvalidInput, *in.ProjectID)
+			}
+			return 0, fmt.Errorf("check project %d: %w", *in.ProjectID, err)
+		}
+	}
+
 	iconItemName := in.IconItemName
 	if !in.IsCheckbox {
 		if strings.TrimSpace(in.ItemID) == "" {
@@ -88,6 +99,12 @@ func (s *TasksService) Create(in model.CreateTaskInput) (int64, error) {
 	id, err := s.repo.Create(in.Name, in.Description, iconItemName, in.IsCheckbox, false, in.ItemID, in.ItemCount, in.TargetItemCount, in.StockpileID)
 	if err != nil {
 		return 0, fmt.Errorf("create task: %w", err)
+	}
+
+	if in.ProjectID != nil && *in.ProjectID != 0 {
+		if err := s.projects.LinkTask(*in.ProjectID, id); err != nil {
+			return 0, fmt.Errorf("link task %d to project %d: %w", id, *in.ProjectID, err)
+		}
 	}
 
 	return id, nil

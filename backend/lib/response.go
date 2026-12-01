@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-
-	"backend/dto"
 )
 
 // Константы пагинации по умолчанию.
@@ -24,7 +22,7 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// WriteError записывает сообщение об ошибке в виде {"error":"..."}.
+// WriteError записывает ошибку в виде {"error":"..."}.
 func WriteError(w http.ResponseWriter, status int, err error) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
@@ -39,33 +37,34 @@ func DecodeJSON(r *http.Request, v any) error {
 	return nil
 }
 
-// ParseID извлекает и валидирует id из path-переменной {id}.
-func ParseID(r *http.Request) (int64, error) {
-	s := r.PathValue("id")
+// ParseID извлекает и валидирует id из path-переменной с заданным именем.
+func ParseID(r *http.Request, name string) (int64, error) {
+	s := r.PathValue(name)
 	id, err := strconv.ParseInt(s, 10, 64)
 	if err != nil || id < 1 {
-		return 0, fmt.Errorf("invalid id: %q", s)
+		return 0, fmt.Errorf("invalid %s: %q", name, s)
 	}
 	return id, nil
 }
 
 // ParseListQuery разбирает параметры пагинации page и page_size из query-строки.
-func ParseListQuery(r *http.Request) (dto.ListQueryDTO, error) {
-	q := dto.ListQueryDTO{Page: DefaultPage, PageSize: DefaultPageSize}
+func ParseListQuery(r *http.Request, defaultPage, defaultPageSize, maxPageSize int) (page, pageSize int, err error) {
+	page = defaultPage
+	pageSize = defaultPageSize
 
 	if v := r.URL.Query().Get("page"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			return q, fmt.Errorf("invalid page: %q", v)
+		n, e := strconv.Atoi(v)
+		if e != nil || n < 1 {
+			return 0, 0, fmt.Errorf("invalid page: %q", v)
 		}
-		q.Page = n
+		page = n
 	}
 	if v := r.URL.Query().Get("page_size"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > MaxPageSize {
-			return q, fmt.Errorf("invalid page_size: %q", v)
+		n, e := strconv.Atoi(v)
+		if e != nil || n < 1 || n > maxPageSize {
+			return 0, 0, fmt.Errorf("invalid page_size: %q", v)
 		}
-		q.PageSize = n
+		pageSize = n
 	}
-	return q, nil
+	return page, pageSize, nil
 }

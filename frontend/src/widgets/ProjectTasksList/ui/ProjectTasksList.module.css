@@ -1,0 +1,26 @@
+.root {
+  width: 100%;
+}
+
+.heading {
+  margin-bottom: 16px;
+  font-size: 23px;
+  line-height: 1.2;
+}
+
+/* Та же сетка колонок, что у TaskRow: задача / шкала(216px) / маркер(24px). */
+.headers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 216px 24px;
+  gap: 16px;
+  padding-bottom: 8px;
+}
+
+.column {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.empty {
+  margin-top: 16px;
+}

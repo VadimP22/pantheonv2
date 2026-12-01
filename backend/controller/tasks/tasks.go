@@ -68,14 +68,14 @@ func (c *TasksController) handleCreate(w http.ResponseWriter, r *http.Request) {
 
 // handleList обрабатывает GET /api/tasks — страница задач (без фильтров).
 func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
-	query, err := lib.ParseListQuery(r)
+	page, pageSize, err := lib.ParseListQuery(r, lib.DefaultPage, lib.DefaultPageSize, lib.MaxPageSize)
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("list tasks: %w", err))
 		return
 	}
 
-	offset := (query.Page - 1) * query.PageSize
-	items, err := c.svc.ListPaged(query.PageSize, offset)
+	offset := (page - 1) * pageSize
+	items, err := c.svc.ListPaged(pageSize, offset)
 	if err != nil {
 		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("list tasks: %w", err))
 		return
@@ -88,22 +88,22 @@ func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 
 	totalPages := 0
 	if total > 0 {
-		totalPages = int((total + int64(query.PageSize) - 1) / int64(query.PageSize))
+		totalPages = int((total + int64(pageSize) - 1) / int64(pageSize))
 	}
 
-	page := dto.TaskPageDTO{
+	resp := dto.TaskPageDTO{
 		Items:      toDTOList(items),
 		Total:      total,
-		Page:       query.Page,
-		PageSize:   query.PageSize,
+		Page:       page,
+		PageSize:   pageSize,
 		TotalPages: totalPages,
 	}
-	lib.WriteJSON(w, http.StatusOK, page)
+	lib.WriteJSON(w, http.StatusOK, resp)
 }
 
 // handleGetByID обрабатывает GET /api/tasks/{id}.
 func (c *TasksController) handleGetByID(w http.ResponseWriter, r *http.Request) {
-	id, err := lib.ParseID(r)
+	id, err := lib.ParseID(r, "id")
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return
@@ -131,6 +131,7 @@ func toDTO(m model.Task) dto.TaskDTO {
 		ItemCount:       m.ItemCount,
 		TargetItemCount: m.TargetItemCount,
 		StockpileID:     m.StockpileID,
+		ProjectID:       m.ProjectID,
 	}
 }
 
@@ -155,6 +156,7 @@ func toCreateModel(in dto.CreateTaskInputDTO) model.CreateTaskInput {
 		ItemCount:       in.ItemCount,
 		TargetItemCount: in.TargetItemCount,
 		StockpileID:     in.StockpileID,
+		ProjectID:       in.ProjectID,
 	}
 }
 
@@ -175,7 +177,7 @@ func toUpdateModel(in dto.UpdateTaskInputDTO) model.UpdateTaskInput {
 
 // handleUpdate обрабатывает PUT /api/tasks/{id} — частичное обновление.
 func (c *TasksController) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	id, err := lib.ParseID(r)
+	id, err := lib.ParseID(r, "id")
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return
@@ -197,7 +199,7 @@ func (c *TasksController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 
 // handleDeposit обрабатывает POST /api/tasks/{id}/deposit — пополнение ресурсной задачи.
 func (c *TasksController) handleDeposit(w http.ResponseWriter, r *http.Request) {
-	id, err := lib.ParseID(r)
+	id, err := lib.ParseID(r, "id")
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return
@@ -219,7 +221,7 @@ func (c *TasksController) handleDeposit(w http.ResponseWriter, r *http.Request) 
 
 // handleDelete обрабатывает DELETE /api/tasks/{id} — мягкое удаление задачи.
 func (c *TasksController) handleDelete(w http.ResponseWriter, r *http.Request) {
-	id, err := lib.ParseID(r)
+	id, err := lib.ParseID(r, "id")
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return

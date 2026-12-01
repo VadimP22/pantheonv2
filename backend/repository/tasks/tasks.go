@@ -23,10 +23,12 @@ const (
 	colTargetItemCount = "target_item_count"
 	colStockpileID     = "stockpile_id"
 	colDeleted         = "deleted"
+	colProjectID       = "project_id"
 )
 
-// listColumns перечисляет все колонки, сканируемые при чтении записи.
-// Порядок обязан совпадать с порядком выбора в buildSelect.
+// listColumns перечисляет колонки, сканируемые при чтении записи.
+// Последняя запись (project_id) — вычисляемая: первый проект задачи,
+// см. buildSelect. Порядок обязан совпадать с порядком сканирования в scanTask.
 var listColumns = []string{
 	colID,
 	colName,
@@ -39,6 +41,7 @@ var listColumns = []string{
 	colTargetItemCount,
 	colStockpileID,
 	colDeleted,
+	colProjectID,
 }
 
 // TasksRepository обеспечивает операции чтения над таблицей tasks.
@@ -241,10 +244,16 @@ func (r *TasksRepository) ListPaged(limit, offset int) ([]model.Task, error) {
 }
 
 // buildSelect собирает SELECT-запрос со списком всех колонок и опциональным
-// хвостом (WHERE/ORDER BY). Порядок колонок обязан совпадать с порядком
-// в listColumns.
+// хвостом (WHERE/ORDER BY). Обычные колонки перечисляются по имени, а
+// project_id — коррелированным подзапросом: первый проект задачи по возрастанию
+// project_id (детерминированно, даже если связей окажется несколько).
+// Порядок колонок обязан совпадать с порядком в listColumns.
 func buildSelect(tail string) string {
-	base := "SELECT " + join(listColumns) + " FROM tasks"
+	base := "SELECT " + join(listColumns[:len(listColumns)-1]) +
+		", (SELECT pt." + colProjectID + " FROM project_tasks pt" +
+		" WHERE pt.task_id = tasks." + colID +
+		" ORDER BY pt.project_id LIMIT 1) AS " + colProjectID +
+		" FROM tasks"
 	if tail == "" {
 		return base
 	}
@@ -265,21 +274,27 @@ func join(cols []string) string {
 
 // scanTask читает одну строку выборки tasks. Признак is_checkbox хранится
 // в БД как 0/1 и сканируется в bool; stockpile_id может быть NULL
-// (целевой склад не задан) и читается через sql.NullInt64.
+// (целевой склад не задан) и читается через sql.NullInt64; project_id —
+// вычисляемая колонка (первый проект задачи), тоже читается через sql.NullInt64.
 func scanTask(scanner interface{ Scan(dest ...any) error }) (model.Task, error) {
 	var (
-		t       model.Task
-		stockID sql.NullInt64
+		t         model.Task
+		stockID   sql.NullInt64
+		projectID sql.NullInt64
 	)
 	if err := scanner.Scan(
 		&t.ID, &t.Name, &t.Description, &t.IconItemName, &t.IsCheckbox, &t.Done,
-		&t.ItemID, &t.ItemCount, &t.TargetItemCount, &stockID, &t.Deleted,
+		&t.ItemID, &t.ItemCount, &t.TargetItemCount, &stockID, &t.Deleted, &projectID,
 	); err != nil {
 		return model.Task{}, fmt.Errorf("scan task: %w", err)
 	}
 	if stockID.Valid {
 		v := stockID.Int64
 		t.StockpileID = &v
+	}
+	if projectID.Valid {
+		v := projectID.Int64
+		t.ProjectID = &v
 	}
 	return t, nil
 }

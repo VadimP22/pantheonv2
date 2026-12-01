@@ -54,6 +54,7 @@ export function TasksList({ className }: TasksListProps) {
             targetItemCount={task.target_item_count}
             done={task.done}
             stockpileId={task.stockpile_id ?? undefined}
+            taskId={task.id}
             onDepositClick={
               !task.is_checkbox && task.stockpile_id != null
                 ? () => navigate('/tasks/' + task.id + '/deposit')

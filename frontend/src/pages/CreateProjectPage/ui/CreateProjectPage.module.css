@@ -1,0 +1,14 @@
+.section {
+  padding: 24px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 480px;
+}
+
+.error {
+  color: #b71c1c;
+}

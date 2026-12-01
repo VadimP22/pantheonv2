@@ -1,0 +1,62 @@
+/* Колонки согласованы с заголовками списка: задача / шкала / маркер. */
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 216px 24px;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0;
+}
+
+.main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stockpile {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Количество / статус: моноширинный, как в референсе. */
+.count {
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.bar {
+  width: 100%;
+}
+
+/* Неинтерактивный маркер: стрелка или галочка акцентного цвета. */
+.marker {
+  font-size: 20px;
+  line-height: 1;
+  text-align: center;
+  color: var(--accent);
+}

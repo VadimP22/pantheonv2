@@ -29,6 +29,9 @@
   --border-card: #878f7a;
   --border-divider: #cdd2c1;
 
+  /* Разделитель карточки пользователя в сайдбаре */
+  --sidebar-divider: #46503d;
+
   /* Текст */
   --text: #293123;
   --text-secondary: #666d5e;
@@ -87,6 +90,9 @@
   --border: #2f2154;
   --border-card: #3a2a5f;
   --border-divider: #3a2a5f;
+
+  /* Разделитель карточки пользователя в сайдбаре */
+  --sidebar-divider: #2a1b48;
 
   /* Текст */
   --text: #e8e2f5;

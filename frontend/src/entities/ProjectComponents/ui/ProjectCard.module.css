@@ -1,0 +1,77 @@
+.root {
+  width: 360px;
+  height: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+/* Внутренний контейнер AppCard (.content): растягиваем на высоту карточки
+   и делаем flex-колонкой, чтобы .bottomRow прижимался к низу. */
+.root > div {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 12px;
+}
+
+.headerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* Обёртка заголовка: одна строка, обрезка переполнения.
+   Маска (затухание) включается отдельным классом .nameOverflow только
+   при реальном переполнении — см. ProjectCard.tsx. */
+.name {
+  white-space: nowrap; /* одна строка, без переносов */
+  overflow: hidden; /* обрезаем выходящий за карточку текст */
+}
+
+/* h2 внутри обёртки: ширина по тексту, чтобы scrollWidth обёртки
+   отражал реальное переполнение текста. */
+.nameText {
+  display: inline-block;
+}
+
+/* Плавное затухание правого края ~40px — только при переполнении. */
+.nameOverflow {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+}
+
+.description {
+  flex: 1;
+}
+
+.progressRow {
+  width: 100%;
+}
+
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.divider {
+  height: 1px;
+  background-color: var(--border);
+  margin: 8px 0;
+}
+
+.bottomRow {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.metaLeft {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

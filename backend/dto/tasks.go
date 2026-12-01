@@ -17,6 +17,8 @@ type TaskDTO struct {
 	TargetItemCount int64  `json:"target_item_count"`
 	// StockpileID — идентификатор целевого запаса; null, если не задан.
 	StockpileID *int64 `json:"stockpile_id"`
+	// ProjectID — идентификатор проекта задачи; null, если проект не задан.
+	ProjectID *int64 `json:"project_id"`
 }
 
 // TaskPageDTO — страница результатов со счётчиками пагинации.
@@ -59,6 +61,7 @@ type CreateTaskInputDTO struct {
 	ItemCount       int64  `json:"item_count"`
 	TargetItemCount int64  `json:"target_item_count"`
 	StockpileID     *int64 `json:"stockpile_id"`
+	ProjectID       *int64 `json:"project_id"`
 }
 
 // DepositTaskInputDTO — запрос пополнения ресурсной задачи.

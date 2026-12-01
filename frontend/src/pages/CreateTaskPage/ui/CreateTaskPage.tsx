@@ -7,12 +7,15 @@ import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import ItemPicker from '../../../features/itemCompletions/ui/ItemPicker.tsx'
 import AppNumericInput from '../../../shared/AppNumericInput/ui/AppNumericInput.tsx'
+import TabSelector from '../../../shared/TabSelector/ui/TabSelector.tsx'
 import AppDropDown from '../../../shared/AppDropDown/ui/AppDropDown.tsx'
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import { useCreateTask } from '../hooks/useCreateTask.ts'
 import { useStockpileOptions } from '../../../widgets/StockpileList/hooks/useStockpileOptions.ts'
+import { useProjectsOptions } from '../../../widgets/ProjectsList/hooks/useProjectsOptions.ts'
 import type { StockpileDTO } from '../../../shared/generated/dto.ts'
+import type { ProjectDTO } from '../../../shared/generated/dto.ts'
 import styles from './CreateTaskPage.module.css'
 
 /** Идентификатор формы, чтобы кнопка «Создать» из слота хэдера могла её сабмитить. */
@@ -28,6 +31,7 @@ const initialFields = {
   itemCount: '',
   targetItemCount: '',
   stockpileId: '',
+  projectId: '',
 }
 type Fields = typeof initialFields
 
@@ -36,7 +40,9 @@ export function CreateTaskPage() {
   const navigate = useNavigate()
   const { mutate, isPending, isError, error } = useCreateTask()
   const { data: stockpileData, isPending: stockpilesLoading } = useStockpileOptions()
+  const { data: projectsData, isPending: projectsLoading } = useProjectsOptions()
   const stockpiles: StockpileDTO[] = stockpileData?.items ?? []
+  const projects: ProjectDTO[] = projectsData?.items ?? []
   const [fields, setFields] = useState<Fields>(initialFields)
 
   const setField = (key: keyof Fields) => (value: string) =>
@@ -65,6 +71,7 @@ export function CreateTaskPage() {
         item_count: isCheckbox ? 0 : Number(fields.itemCount),
         target_item_count: isCheckbox ? 0 : Number(fields.targetItemCount),
         stockpile_id: fields.stockpileId === '' ? undefined : Number(fields.stockpileId),
+        project_id: fields.projectId === '' ? undefined : Number(fields.projectId),
       },
       { onSuccess: () => navigate('/tasks') },
     )
@@ -90,13 +97,14 @@ export function CreateTaskPage() {
         <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit}>
           <div className={styles.field}>
             <AppText className={styles.label}>{('Тип задачи')}</AppText>
-            <AppDropDown
+            <TabSelector
+              tabs={[
+                { label: 'Ресурсы', value: 'false' },
+                { label: 'Чекбокс', value: 'true' },
+              ]}
               value={fields.isCheckbox}
-              onChange={(e) => setField('isCheckbox')(e.target.value)}
-            >
-              <option value="false">{'ресурсы'}</option>
-              <option value="true">{'чекбокс'}</option>
-            </AppDropDown>
+              onChange={setField('isCheckbox')}
+            />
           </div>
 
           <AppHorizontalLine />
@@ -166,12 +174,27 @@ export function CreateTaskPage() {
             <AppDropDown
               placeholder={stockpilesLoading ? 'Загрузка складов…' : 'Выберите склад…'}
               value={fields.stockpileId}
-              onChange={(e) => setField('stockpileId')(e.target.value)}
+              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setField('stockpileId')(e.target.value)}
               disabled={stockpilesLoading}
             >
               <option value="">{'—'}</option>
               {stockpiles.map((s) => (
                 <option key={s.id} value={String(s.id)}>{s.name}</option>
+              ))}
+            </AppDropDown>
+          </div>
+
+          <div className={styles.field}>
+            <AppText className={styles.label}>Проект</AppText>
+            <AppDropDown
+              placeholder={projectsLoading ? 'Загрузка проектов…' : 'Выберите проект…'}
+              value={fields.projectId}
+              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setField('projectId')(e.target.value)}
+              disabled={projectsLoading}
+            >
+              <option value="">{'—'}</option>
+              {projects.map((p) => (
+                <option key={p.id} value={String(p.id)}>{p.name}</option>
               ))}
             </AppDropDown>
           </div>

@@ -2,6 +2,9 @@ import { Route, Routes } from 'react-router-dom'
 import AppLayout from './shared/AppLayout/ui/AppLayout.tsx'
 import Sidebar from './widgets/Sidebar/ui/Sidebar.tsx'
 import OverviewPage from './pages/Overview/ui/OverviewPage.tsx'
+import ProjectsPage from './pages/ProjectsPage/ui/ProjectsPage.tsx'
+import CreateProjectPage from './pages/CreateProjectPage/ui/CreateProjectPage.tsx'
+import ProjectOverviewPage from './pages/ProjectOverviewPage/ui/ProjectOverviewPage.tsx'
 import StockpilesPage from './pages/StockpilesPage/ui/StockpilesPage.tsx'
 import TasksPage from './pages/TasksPage/ui/TasksPage.tsx'
 import CreateStockpilePage from './pages/CreateStockpilePage/ui/CreateStockpilePage.tsx'
@@ -10,23 +13,33 @@ import DepositResourcePage from './pages/DepositResourcePage/ui/DepositResourceP
 import DepositSpecifiedResourcePage from './pages/DepositSpecifiedResourcePage/ui/DepositSpecifiedResourcePage.tsx'
 import CreateTaskPage from './pages/CreateTaskPage/ui/CreateTaskPage.tsx'
 import TaskDepositPage from './pages/TaskDepositPage/ui/TaskDepositPage.tsx'
+import TaskOverviewPage from './pages/TaskOverviewPage/ui/TaskOverviewPage.tsx'
+import LoginPage from './pages/LoginPage/ui/LoginPage.tsx'
+import AuthGate from './features/Auth/ui/AuthGate.tsx'
 
 function App() {
   return (
     <Routes>
-      <Route element={<AppLayout sidebar={<Sidebar />} />}>
-        <Route index element={<OverviewPage />} />
-        <Route path="stockpiles" element={<StockpilesPage />} />
-        <Route path="tasks" element={<TasksPage />} />
-        <Route path="tasks/create" element={<CreateTaskPage />} />
-        <Route path="tasks/:id/deposit" element={<TaskDepositPage />} />
-        <Route path="stockpiles/create" element={<CreateStockpilePage />} />
-        <Route path="stockpiles/:id" element={<StockpileOverviewPage />} />
-        <Route path="stockpiles/:id/deposit" element={<DepositResourcePage />} />
-        <Route
-          path="stockpiles/:id/deposit/:item_id"
-          element={<DepositSpecifiedResourcePage />}
-        />
+      <Route path="login" element={<LoginPage />} />
+      <Route element={<AuthGate />}>
+        <Route element={<AppLayout sidebar={<Sidebar />} />}>
+          <Route index element={<OverviewPage />} />
+          <Route path="projects" element={<ProjectsPage />} />
+          <Route path="projects/create" element={<CreateProjectPage />} />
+          <Route path="projects/:id" element={<ProjectOverviewPage />} />
+          <Route path="stockpiles" element={<StockpilesPage />} />
+          <Route path="tasks" element={<TasksPage />} />
+          <Route path="tasks/create" element={<CreateTaskPage />} />
+          <Route path="tasks/:id" element={<TaskOverviewPage />} />
+          <Route path="tasks/:id/deposit" element={<TaskDepositPage />} />
+          <Route path="stockpiles/create" element={<CreateStockpilePage />} />
+          <Route path="stockpiles/:id" element={<StockpileOverviewPage />} />
+          <Route path="stockpiles/:id/deposit" element={<DepositResourcePage />} />
+          <Route
+            path="stockpiles/:id/deposit/:item_id"
+            element={<DepositSpecifiedResourcePage />}
+          />
+        </Route>
       </Route>
     </Routes>
   )

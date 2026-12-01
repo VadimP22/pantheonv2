@@ -2,29 +2,34 @@ import { Icon } from '@imumd/mcicons/react'
 import type { IconDefinition } from '@imumd/mcicons/svg'
 import { useLocation, useNavigate } from 'react-router-dom'
 import emerald from '@imumd/mcicons/definitions/emerald'
+import ironPickaxe from '@imumd/mcicons/definitions/iron-pickaxe'
 import chestMinecart from '@imumd/mcicons/definitions/chest-minecart'
 import writableBook from '@imumd/mcicons/definitions/writable-book'
 import { SidebarButton } from '../../../entities/SidebarComponents/ui/sidebarButton.tsx'
 import AppThemeSwitcher from '../../../features/theme/ui/AppThemeSwitcher.tsx'
 import SidebarSectionLabel from './SidebarSectionLabel.tsx'
+import SidebarUserCard from './SidebarUserCard.tsx'
 import styles from './Sidebar.module.css'
 
-export type SidebarSection = 'overview' | 'stockpiles' | 'tasks'
+export type SidebarSection = 'overview' | 'projects' | 'tasks' | 'stockpiles'
 
 const sections: { id: SidebarSection; to: string; label: string; icon: IconDefinition }[] = [
   { id: 'overview', to: '/', label: 'Обзор', icon: emerald },
-  { id: 'stockpiles', to: '/stockpiles', label: 'Склады', icon: chestMinecart },
+  { id: 'projects', to: '/projects', label: 'Проекты', icon: ironPickaxe },
   { id: 'tasks', to: '/tasks', label: 'Задачи', icon: writableBook },
+  { id: 'stockpiles', to: '/stockpiles', label: 'Склады', icon: chestMinecart },
 ]
 
 export function Sidebar() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const active: SidebarSection = pathname.startsWith('/stockpiles')
-    ? 'stockpiles'
-    : pathname.startsWith('/tasks')
-      ? 'tasks'
-      : 'overview'
+  const active: SidebarSection = pathname.startsWith('/projects')
+    ? 'projects'
+    : pathname.startsWith('/stockpiles')
+      ? 'stockpiles'
+      : pathname.startsWith('/tasks')
+        ? 'tasks'
+        : 'overview'
 
   return (
     <nav className={styles.sidebar} aria-label="Навигация">
@@ -47,6 +52,10 @@ export function Sidebar() {
       <SidebarSectionLabel>Система</SidebarSectionLabel>
       <div className={styles.systemGroup}>
         <AppThemeSwitcher />
+      </div>
+      <div className={styles.userArea}>
+        <div className={styles.divider} />
+        <SidebarUserCard />
       </div>
     </nav>
   )

@@ -1,0 +1,28 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, 360px);
+  gap: 16px;
+}
+
+@media (max-width: 1200px) {
+  .grid {
+    grid-template-columns: repeat(2, 280px);
+  }
+}
+
+.loading,
+.error,
+.empty {
+  grid-column: 1 / -1;
+  text-align: center;
+}
+
+.paginator {
+  align-self: center;
+}

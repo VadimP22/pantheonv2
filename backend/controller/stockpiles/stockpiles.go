@@ -46,14 +46,14 @@ func (c *StockpilesController) Register(mux *http.ServeMux) {
 
 // handleList обрабатывает GET /api/stockpiles — страница записей (без фильтров).
 func (c *StockpilesController) handleList(w http.ResponseWriter, r *http.Request) {
-	query, err := lib.ParseListQuery(r)
+	page, pageSize, err := lib.ParseListQuery(r, lib.DefaultPage, lib.DefaultPageSize, lib.MaxPageSize)
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("list stockpiles: %w", err))
 		return
 	}
 
-	offset := (query.Page - 1) * query.PageSize
-	items, err := c.svc.ListPaged(query.PageSize, offset)
+	offset := (page - 1) * pageSize
+	items, err := c.svc.ListPaged(pageSize, offset)
 	if err != nil {
 		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("list stockpiles: %w", err))
 		return
@@ -66,17 +66,17 @@ func (c *StockpilesController) handleList(w http.ResponseWriter, r *http.Request
 
 	totalPages := 0
 	if total > 0 {
-		totalPages = int((total + int64(query.PageSize) - 1) / int64(query.PageSize))
+		totalPages = int((total + int64(pageSize) - 1) / int64(pageSize))
 	}
 
-	page := dto.StockpilePageDTO{
+	resp := dto.StockpilePageDTO{
 		Items:      toDTOList(items),
 		Total:      total,
-		Page:       query.Page,
-		PageSize:   query.PageSize,
+		Page:       page,
+		PageSize:   pageSize,
 		TotalPages: totalPages,
 	}
-	lib.WriteJSON(w, http.StatusOK, page)
+	lib.WriteJSON(w, http.StatusOK, resp)
 }
 
 // handleCreate обрабатывает POST /api/stockpiles — создание записи.
@@ -104,7 +104,7 @@ func (c *StockpilesController) handleCreate(w http.ResponseWriter, r *http.Reque
 
 // handleGetByID обрабатывает GET /api/stockpiles/{id}.
 func (c *StockpilesController) handleGetByID(w http.ResponseWriter, r *http.Request) {
-	id, err := lib.ParseID(r)
+	id, err := lib.ParseID(r, "id")
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return
@@ -120,7 +120,7 @@ func (c *StockpilesController) handleGetByID(w http.ResponseWriter, r *http.Requ
 
 // handleUpdate обрабатывает PUT /api/stockpiles/{id} — частичное обновление.
 func (c *StockpilesController) handleUpdate(w http.ResponseWriter, r *http.Request) {
-	id, err := lib.ParseID(r)
+	id, err := lib.ParseID(r, "id")
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return
@@ -143,7 +143,7 @@ func (c *StockpilesController) handleUpdate(w http.ResponseWriter, r *http.Reque
 // handleDelete обрабатывает DELETE /api/stockpiles/{id}. Удаление идемпотентно:
 // отсутствие записи не является ошибкой.
 func (c *StockpilesController) handleDelete(w http.ResponseWriter, r *http.Request) {
-	id, err := lib.ParseID(r)
+	id, err := lib.ParseID(r, "id")
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return

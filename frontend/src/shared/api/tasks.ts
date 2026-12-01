@@ -33,6 +33,8 @@ export async function depositTask(id: number, input: DepositTaskInputDTO): Promi
 /**
  * Создаёт новую задачу.
  * POST /api/tasks
+ * project_id включается в тело только когда input.project_id определён (number);
+ * при undefined ключ опускается JSON.stringify автоматически.
  */
 export async function createTask(input: CreateTaskInputDTO): Promise<TaskDTO> {
   return request<TaskDTO>('/api/tasks', {

@@ -45,3 +45,16 @@
   flex-direction: column;
   margin-top: 16px; /* метка → переключатель темы */
 }
+
+.userArea {
+  display: flex;
+  flex-direction: column;
+  gap: 24px; /* разделитель → карточка */
+  margin-top: auto; /* прижать к низу flex-колонки */
+}
+
+.divider {
+  height: 1px;
+  margin: 0 4px; /* sidebar padding 12px + 4px = врез 16px, как в мокапе */
+  background: var(--sidebar-divider);
+}

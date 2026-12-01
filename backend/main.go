@@ -15,21 +15,30 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	_ "modernc.org/sqlite"
 
+	ctrlauth "backend/controller/auth"
 	ctrlcompletions "backend/controller/item_completions"
 	ctrlreg "backend/controller/item_registry"
+	ctrlprojects "backend/controller/projects"
 	ctrlresources "backend/controller/stockpile_resources"
 	ctrlstockpiles "backend/controller/stockpiles"
 	ctrltasks "backend/controller/tasks"
+	ctrlusers "backend/controller/users"
+	"backend/lib/adminseed"
 	"backend/lib/langseed"
+	repoauth "backend/repository/auth"
 	reporeg "backend/repository/item_registry"
+	repoprojects "backend/repository/projects"
 	reporesources "backend/repository/stockpile_resources"
 	repostockpiles "backend/repository/stockpiles"
 	repostasks "backend/repository/tasks"
+	svcauth "backend/services/auth"
 	svccompletions "backend/services/item_completions"
 	svcreg "backend/services/item_registry"
+	svcprojects "backend/services/projects"
 	svcresources "backend/services/stockpile_resources"
 	svcstockpiles "backend/services/stockpiles"
 	svctasks "backend/services/tasks"
+	svcusers "backend/services/users"
 )
 
 func main() {
@@ -92,6 +101,11 @@ func run() error {
 		return fmt.Errorf("seed data: %w", err)
 	}
 
+	// Сидирование администратора при первом старте.
+	if err := adminseed.Run(db); err != nil {
+		return fmt.Errorf("seed admin: %w", err)
+	}
+
 	// HTTP-сервер: репозиторий -> сервис -> контроллер.
 	repo := repostockpiles.New(db)
 	svc := svcstockpiles.New(repo)
@@ -109,15 +123,28 @@ func run() error {
 	ctrlResources := ctrlresources.New(svcResources)
 
 	repoTasks := repostasks.New(db)
-	svcTasks := svctasks.New(repoTasks, svcResources, repoReg)
+	repoProjects := repoprojects.New(db)
+	svcProjects := svcprojects.New(repoProjects)
+	ctrlProjects := ctrlprojects.New(svcProjects)
+	svcTasks := svctasks.New(repoTasks, svcResources, repoReg, svcProjects)
 	ctrlTasks := ctrltasks.New(svcTasks)
 
+	repoAuth := repoauth.New(db)
+	svcAuth := svcauth.New(repoAuth)
+	ctrlAuth := ctrlauth.New(svcAuth)
+
+	svcUsers := svcusers.New(repoAuth)
+	ctrlUsers := ctrlusers.New(svcUsers)
+
 	mux := http.NewServeMux()
+	ctrlProjects.Register(mux)
 	ctrl.Register(mux)
 	ctrlResources.Register(mux)
 	ctrlReg.Register(mux)
 	ctrlCompletions.Register(mux)
 	ctrlTasks.Register(mux)
+	ctrlAuth.Register(mux)
+	ctrlUsers.Register(mux)
 
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {

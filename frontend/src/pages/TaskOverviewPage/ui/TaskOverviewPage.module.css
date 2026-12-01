@@ -1,0 +1,122 @@
+.layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+  margin-top: 24px;
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.aside {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 368px;
+  flex-shrink: 0;
+}
+
+.blockTitle {
+  margin-bottom: 12px;
+}
+
+.goal {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.goalInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.itemName {
+  margin: 0;
+}
+
+.goalCount {
+  font-size: 20px;
+}
+
+.goalCaption {
+  font-size: 12pt;
+  color: var(--text-secondary);
+}
+
+.statusDone {
+  font-size: 12pt;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.statusPending {
+  font-size: 12pt;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.preview {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.label {
+  color: var(--text);
+}
+
+.quickAdd {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.caption {
+  font-size: 12pt;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+}
+
+.hint {
+  color: var(--text-secondary);
+}
+
+.refMeta {
+  color: var(--text-secondary);
+}
+
+.projectHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.error {
+  margin: 8px 0 0;
+  color: var(--error);
+  font-size: 13px;
+}

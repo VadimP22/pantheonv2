@@ -27,6 +27,8 @@ export interface TaskCardProps {
   className?: string
   /** Идентификатор целевого склада; undefined — склад не задан. */
   stockpileId?: number
+  /** Идентификатор задачи; при отсутствии карточка некликабельна. */
+  taskId?: number
   /** Обработчик нажатия на кнопку «Внести»; undefined — кнопка не рендерится */
   onDepositClick?: () => void
   /** Обработчик нажатия на кнопку «Завершить»; undefined — кнопка не рендерится */
@@ -47,11 +49,13 @@ export function TaskCard({
   done,
   className,
   stockpileId,
+  taskId,
   onDepositClick,
   onCompleteClick,
 }: TaskCardProps) {
-  const rootClassName = className ? `${styles.root} ${className}` : styles.root
   const navigate = useNavigate()
+  const clickable = taskId != null && taskId > 0
+  const rootClassName = className ? `${styles.root} ${className}` : styles.root
   const targetStockpileId = stockpileId ?? 0
   const { data: stockpile } = useTaskStockpile(targetStockpileId)
   const progress = targetItemCount && targetItemCount > 0
@@ -72,7 +76,9 @@ export function TaskCard({
               </AppTextButton>
             )}
             {onDepositClick && (
-              <AppTextButton onClick={onDepositClick}>{'Внести'}</AppTextButton>
+              <AppTextButton onClick={onDepositClick}>
+                {'Внести'}
+              </AppTextButton>
             )}
           </div>
         ) : null}
@@ -105,6 +111,11 @@ export function TaskCard({
           </AppTextButton>
         ) : (
           <AppText className={styles.noStockpile}>{'Нет склада'}</AppText>
+        )}
+        {clickable && (
+          <AppTextButton onClick={() => navigate(`/tasks/${taskId}`)}>
+            {'Открыть'}
+          </AppTextButton>
         )}
       </div>
     </AppCard>

@@ -43,7 +43,7 @@ func (c *StockpileResourcesController) Register(mux *http.ServeMux) {
 // включает серверный подстрочный поиск (по имени на любом языке или по item_id);
 // отсутствующий/пустой параметр означает полный список.
 func (c *StockpileResourcesController) handleList(w http.ResponseWriter, r *http.Request) {
-	id, err := lib.ParseID(r)
+	id, err := lib.ParseID(r, "id")
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return
@@ -61,7 +61,7 @@ func (c *StockpileResourcesController) handleList(w http.ResponseWriter, r *http
 // handleDeposit обрабатывает POST /api/stockpiles/{id}/resources/deposit —
 // пополнение ресурса. Возвращает актуальное состояние записи.
 func (c *StockpileResourcesController) handleDeposit(w http.ResponseWriter, r *http.Request) {
-	id, err := lib.ParseID(r)
+	id, err := lib.ParseID(r, "id")
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return
@@ -85,7 +85,7 @@ func (c *StockpileResourcesController) handleDeposit(w http.ResponseWriter, r *h
 // списание ресурса. При нехватке ресурса сервис возвращает ErrInsufficient,
 // который маппится в 409 Conflict.
 func (c *StockpileResourcesController) handleWithdraw(w http.ResponseWriter, r *http.Request) {
-	id, err := lib.ParseID(r)
+	id, err := lib.ParseID(r, "id")
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return
