@@ -1,14 +1,14 @@
 import { Icon } from '@imumd/mcicons/react'
 import type { IconDefinition } from '@imumd/mcicons/svg'
-import sunflower from '@imumd/mcicons/definitions/sunflower'
-import torch from '@imumd/mcicons/definitions/torch'
+import enderEye from '@imumd/mcicons/definitions/ender-eye'
+import enderPearl from '@imumd/mcicons/definitions/ender-pearl'
 import { useThemeStore } from '../store/themeStore.ts'
 import styles from './AppThemeSwitcher.module.css'
 
 /** Набор (иконка, текст) для каждого режима: показываем, куда переключаемся. */
 const options: Record<'light' | 'dark', { icon: IconDefinition; label: string }> = {
-  light: { icon: torch, label: 'Тёмная тема' },
-  dark: { icon: sunflower, label: 'Светлая тема' },
+  light: { icon: enderEye, label: 'Тёмная тема' },
+  dark: { icon: enderPearl, label: 'Светлая тема' },
 }
 
 /** Переключатель светлой/тёмной темы; ставится в нижней части сайдбара. */

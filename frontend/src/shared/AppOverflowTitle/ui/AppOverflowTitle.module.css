@@ -1,0 +1,18 @@
+/* Обёртка заголовка: одна строка, обрезка переполнения. */
+.root {
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 100%;
+}
+
+/* Внутренний заголовок: ширина по тексту, чтобы scrollWidth обёртки
+   отражал реальное переполнение. */
+.text {
+  display: inline-block;
+}
+
+/* Затухание правого края ~40px — только при реальном переполнении. */
+.fade {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+}

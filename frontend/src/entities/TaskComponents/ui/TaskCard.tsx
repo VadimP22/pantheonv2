@@ -1,10 +1,11 @@
 import { useNavigate } from 'react-router-dom'
 import { AppCard } from '../../../shared/AppCard/ui/AppCard.tsx'
-import { AppTitle } from '../../../shared/AppTitle/ui/AppTitle.tsx'
+import { AppOverflowTitle } from '../../../shared/AppOverflowTitle/ui/AppOverflowTitle.tsx'
 import { AppText } from '../../../shared/AppText/ui/AppText.tsx'
 import { AppProgressBar } from '../../../shared/AppProgressBar/ui/AppProgressBar.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
 import AppTextButton from '../../../shared/AppTextButton/ui/AppTextButton.tsx'
+import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
 import { useTaskStockpile } from '../hooks/useTaskStockpile.ts'
 import styles from './TaskCard.module.css'
 
@@ -83,10 +84,11 @@ export function TaskCard({
           </div>
         ) : null}
       </div>
-      <AppTitle level={2} className={styles.title}>
+      <AppOverflowTitle level={2} className={styles.title}>
         {name}
-      </AppTitle>
+      </AppOverflowTitle>
       {description && <AppText className={styles.description}>{description}</AppText>}
+      <AppHorizontalLine className={styles.divider} />
       <div className={styles.statusRow}>
         {isCheckbox ? (
           <AppText className={done ? styles.statusDone : styles.statusPending}>

@@ -8,7 +8,7 @@
   --login-placeholder: #a7af99;
 }
 
-.card {
+:global([data-theme='light']) .card {
   --accent: #527b35;
   --accent-hover: #5d8a41;
   --accent-edge-top: #7b9e57;
@@ -23,7 +23,20 @@
   --text-placeholder: var(--login-placeholder);
 }
 
+/* Тёмная тема: локальные переменные карточки берут значения из глобальных тёмных токенов,
+   а перекрытия глобальных имён снимаются — они наследуются из :root[data-theme='dark']. */
+:global([data-theme='dark']) .card {
+  --login-card-bg: var(--bg-card);
+  --login-card-border: var(--border-card);
+  --login-card-bevel-top: var(--edge-top);
+  --login-card-bevel-bottom: var(--edge-bottom);
+  --login-text: var(--text);
+  --login-text-secondary: var(--text-secondary);
+  --login-placeholder: var(--text-placeholder);
+}
+
 .root { display:flex; align-items:center; justify-content:center; min-height:100vh; background:var(--bg-sidebar); position:relative; }
+.themeSwitcher { position:absolute; top:24px; right:32px; width:200px; z-index:2; }
 .columns { display:flex; flex-direction:row; gap:64px; align-items:center; justify-content:center; flex-wrap:wrap; max-width:1120px; width:100%; padding:0 32px; }
 .headline { flex:0 0 auto; max-width:505px; text-align:left; order:1; }
 .card { flex:0 0 484px; width:484px; position:relative; background:var(--login-card-bg); border:1px solid var(--login-card-border); order:2; padding:32px; box-sizing:border-box; }
@@ -32,7 +45,7 @@
 .cardBevelBottom { bottom:0; background:var(--login-card-bevel-bottom); }
 .bottomBar { position:absolute; left:64px; right:64px; bottom:40px; display:flex; justify-content:space-between; z-index:2; }
 @media (max-width:1023px) {
-  .columns { flex-direction:column; }
+  .columns { flex-direction:column; padding-top:72px; }
   .headline { order:2; }
   .card { order:1; width:100%; max-width:484px; }
   .bottomBar { position:static; margin-top:48px; }
@@ -47,11 +60,11 @@
 .tagline { font-family:'Pixelify Sans',sans-serif; font-size:62px; font-weight:500; color:var(--text-on-dark); }
 .support { font-family:'Golos Text',sans-serif; font-size:18px; color:var(--text-on-dark); opacity:0.85; }
 .welcome { font-family:'Roboto Mono',monospace; font-size:10px; color:var(--login-text-secondary); }
-.enter { font-family:'Pixelify Sans',sans-serif; font-size:34px; font-weight:500; color:var(--login-text); }
-.hint { font-family:'Golos Text',sans-serif; font-size:14px; color:var(--login-text-secondary); }
-.fieldLabel { font-family:'Golos Text',sans-serif; font-size:12px; font-weight:500; color:var(--login-text-secondary); display:block; }
+.enter { font-family:'Pixelify Sans',sans-serif; font-size:34px; font-weight:500; color:var(--login-text); margin-top:24px; }
+.hint { font-family:'Golos Text',sans-serif; font-size:14px; color:var(--login-text-secondary); margin-top:12px; }
 .remember { font-family:'Golos Text',sans-serif; font-size:13px; color:var(--login-text); display:flex; align-items:center; gap:8px; }
-.form { display:contents; }
+.form { display:flex; flex-direction:column; gap:16px; margin-top:32px; }
 .error { font-family:'Golos Text',sans-serif; font-size:13px; color:#b3261e; }
-.footerNote { font-family:'Golos Text',sans-serif; font-size:12px; color:var(--login-text-secondary); margin-top:16px; white-space:pre-line; }
+:global([data-theme='dark']) .error { color:var(--error); }
+.footerNote { font-family:'Golos Text',sans-serif; font-size:12px; color:var(--login-text-secondary); margin-top:32px; white-space:pre-line; }
 .bottomBar { font-family:'Roboto Mono',monospace; } .bottomBar > span:first-child { font-size:11px; color:var(--text-on-dark); opacity:0.8; } .bottomBar > span:last-child { font-size:12px; color:var(--text-on-dark); }

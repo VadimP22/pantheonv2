@@ -46,6 +46,11 @@
   color: var(--text-secondary);
 }
 
+.divider {
+  margin-top: 12px;
+  margin-bottom: 12px;
+}
+
 .bottom {
   margin-top: auto;
   display: flex;

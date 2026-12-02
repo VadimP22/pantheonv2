@@ -3,7 +3,6 @@
   align-items: stretch;
   gap: 24px;
   width: fit-content;
-  margin-top: 32px;
 }
 
 .detail {
@@ -27,16 +26,6 @@
 .detailTitle {
   margin-top: 10px; /* icon → title 10px */
   font-size: 24pt; /* название предмета */
-  white-space: nowrap; /* одна строка, без переносов */
-  overflow: hidden; /* обрезка выходящего за блок текста */
-  max-width: 100%; /* не вылезать за границы карточки */
-  -webkit-mask-image: linear-gradient(
-    to right,
-    #000 0%,
-    #000 78%,
-    transparent 100%
-  );
-  mask-image: linear-gradient(to right, #000 0%, #000 78%, transparent 100%);
 }
 
 .detailId {

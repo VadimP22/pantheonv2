@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
+import AppThemeSwitcher from '../../../features/theme/ui/AppThemeSwitcher.tsx'
 import { useLogin } from '../hooks/useLogin.ts'
 import styles from './LoginPage.module.css'
 
@@ -22,6 +23,9 @@ export function LoginPage() {
 
   return (
     <div className={styles.root}>
+      <div className={styles.themeSwitcher}>
+        <AppThemeSwitcher />
+      </div>
       <div className={styles.columns}>
         <div className={styles.headline}>
           <div className={styles.brand}>PANTHEON</div>
@@ -36,9 +40,7 @@ export function LoginPage() {
             <div className={styles.enter}>Войти в штаб</div>
             <div className={styles.hint}>Ваш клан уже что-то задумал.</div>
             <form className={styles.form} onSubmit={handleSubmit}>
-              <label className={styles.fieldLabel}>Никнейм</label>
               <AppTextInput type="text" placeholder="Никнейм" value={nickname} onChange={(e) => setNickname(e.target.value)} className={styles.fieldInput} />
-              <label className={styles.fieldLabel}>Пароль</label>
               <AppTextInput type="password" placeholder="Пароль" value={password} onChange={(e) => setPassword(e.target.value)} className={styles.fieldInput} />
               <label className={styles.remember}><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Запомнить меня</label>
               {loginMutation.error && <div className={styles.error}>{loginMutation.error.message}</div>}

@@ -3,6 +3,7 @@ import AppCard from '../../../shared/AppCard/ui/AppCard.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import AppTitle from '../../../shared/AppTitle/ui/AppTitle.tsx'
+import AppOverflowTitle from '../../../shared/AppOverflowTitle/ui/AppOverflowTitle.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
 import InventorySlotWithItem from '../../../entities/InventoryComponents/ui/InventorySlotWithItem.tsx'
@@ -149,7 +150,7 @@ export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: 
               <AppMinecraftIcon name={selectedItem.itemId} size={48} />
             </div>
 
-            <AppTitle className={styles.detailTitle}>{selectedItemName}</AppTitle>
+            <AppOverflowTitle className={styles.detailTitle}>{selectedItemName}</AppOverflowTitle>
             <AppText className={styles.detailId}>{selectedItem.itemId}</AppText>
 
             <AppTitle className={styles.detailQty}>{selectedItem.count}</AppTitle>

@@ -17,6 +17,9 @@
   --bg-input: #fbfaf3;
   --bg-banner: #d8e4c9;
   --text-banner: #475c35;
+  --edge-top-banner: #ffffff;
+  --edge-bottom-banner: #a7af99;
+  --outline-banner: #929986;
 
   /* Слоты инвентаря */
   --bg-slot: #8e9781;
@@ -79,6 +82,9 @@
   --bg-input: #140b26;
   --bg-banner: #1d2b47;
   --text-banner: #c7d4ea;
+  --edge-top-banner: #4d6699;
+  --edge-bottom-banner: #121b2e;
+  --outline-banner: #6d82ab;
 
   /* Слоты инвентаря */
   --bg-slot: #0f0a1f;

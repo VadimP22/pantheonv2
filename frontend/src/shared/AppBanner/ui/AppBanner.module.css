@@ -1,7 +1,7 @@
 .root {
   position: relative;
   background: var(--bg-banner);
-  border: 1px solid var(--border);
+  border: 1px solid var(--outline-banner);
 }
 
 .topEdge {
@@ -10,7 +10,7 @@
   left: 0;
   right: 0;
   height: 3px;
-  background: var(--edge-top);
+  background: var(--edge-top-banner);
 }
 
 .bottomEdge {
@@ -19,7 +19,7 @@
   left: 0;
   right: 0;
   height: 3px;
-  background: var(--edge-bottom);
+  background: var(--edge-bottom-banner);
 }
 
 .content {

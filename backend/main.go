@@ -25,6 +25,7 @@ import (
 	ctrlusers "backend/controller/users"
 	"backend/lib/adminseed"
 	"backend/lib/langseed"
+	"backend/middleware/authguard"
 	repoauth "backend/repository/auth"
 	reporeg "backend/repository/item_registry"
 	repoprojects "backend/repository/projects"
@@ -153,7 +154,7 @@ func run() error {
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           mux,
+		Handler:           authguard.New(svcAuth)(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

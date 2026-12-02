@@ -22,24 +22,10 @@
   justify-content: space-between;
 }
 
-/* Обёртка заголовка: одна строка, обрезка переполнения.
-   Маска (затухание) включается отдельным классом .nameOverflow только
-   при реальном переполнении — см. ProjectCard.tsx. */
-.name {
-  white-space: nowrap; /* одна строка, без переносов */
-  overflow: hidden; /* обрезаем выходящий за карточку текст */
-}
-
-/* h2 внутри обёртки: ширина по тексту, чтобы scrollWidth обёртки
-   отражал реальное переполнение текста. */
+/* Заголовок: одна строка + обрезка с затуханием — общий AppOverflowTitle. */
 .nameText {
-  display: inline-block;
-}
-
-/* Плавное затухание правого края ~40px — только при переполнении. */
-.nameOverflow {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  font-size: 23px;
+  line-height: 1.2;
 }
 
 .description {
@@ -48,6 +34,7 @@
 
 .progressRow {
   width: 100%;
+  margin-top: 12px;
 }
 
 .caption {
@@ -58,9 +45,7 @@
 }
 
 .divider {
-  height: 1px;
-  background-color: var(--border);
-  margin: 8px 0;
+  margin-top: 12px;
 }
 
 .bottomRow {

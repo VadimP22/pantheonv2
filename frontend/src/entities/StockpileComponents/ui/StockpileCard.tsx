@@ -2,6 +2,7 @@ import { Icon } from '@imumd/mcicons/react'
 import chestMinecart from '@imumd/mcicons/definitions/chest-minecart'
 import { AppCard } from '../../../shared/AppCard/ui/AppCard.tsx'
 import { AppTitle } from '../../../shared/AppTitle/ui/AppTitle.tsx'
+import { AppOverflowTitle } from '../../../shared/AppOverflowTitle/ui/AppOverflowTitle.tsx'
 import { AppText } from '../../../shared/AppText/ui/AppText.tsx'
 import AppTextButton from '../../../shared/AppTextButton/ui/AppTextButton.tsx'
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
@@ -46,9 +47,9 @@ export function StockpileCard({
         <Icon icon={chestMinecart} size={40} className={styles.icon} />
         <AppText className={styles.dimension}>{dimension}</AppText>
       </div>
-      <AppTitle level={2} className={styles.title}>
+      <AppOverflowTitle level={2} className={styles.title}>
         {name}
-      </AppTitle>
+      </AppOverflowTitle>
       <AppText className={styles.coordinates}>{coordinates}</AppText>
       <AppHorizontalLine className={styles.divider} />
       <div className={styles.counts}>

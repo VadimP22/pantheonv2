@@ -2,5 +2,11 @@
 .root {
   display: flex;
   flex-direction: column;
+}
+
+/* Три блока после шапки: между собой 20px, шапка отделена своим margin-bottom. */
+.body {
+  display: flex;
+  flex-direction: column;
   gap: 20px;
 }

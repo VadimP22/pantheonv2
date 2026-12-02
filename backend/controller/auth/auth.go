@@ -23,9 +23,6 @@ const (
 	authMePattern     = "GET /api/auth/me"
 )
 
-// sessionCookieName — имя cookie с токеном сессии.
-const sessionCookieName = "pantheon_session"
-
 // unauthorizedMessage — текст ошибки при неверных учётных данных.
 const unauthorizedMessage = "Неверный никнейм или пароль"
 
@@ -70,7 +67,7 @@ func (c *AuthController) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 // handleLogout обрабатывает POST /api/auth/logout (идемпотентно).
 func (c *AuthController) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(sessionCookieName); err == nil {
+	if cookie, err := r.Cookie(lib.SessionCookieName); err == nil {
 		if err := c.svc.Logout(cookie.Value); err != nil {
 			writeServiceError(w, err)
 			return
@@ -83,7 +80,7 @@ func (c *AuthController) handleLogout(w http.ResponseWriter, r *http.Request) {
 // handleMe обрабатывает GET /api/auth/me.
 func (c *AuthController) handleMe(w http.ResponseWriter, r *http.Request) {
 	token := ""
-	if cookie, err := r.Cookie(sessionCookieName); err == nil {
+	if cookie, err := r.Cookie(lib.SessionCookieName); err == nil {
 		token = cookie.Value
 	}
 	user, err := c.svc.Me(token)
@@ -97,7 +94,7 @@ func (c *AuthController) handleMe(w http.ResponseWriter, r *http.Request) {
 // sessionCookie собирает cookie сессии с общими атрибутами.
 func sessionCookie(value string, maxAge int) *http.Cookie {
 	return &http.Cookie{
-		Name:     sessionCookieName,
+		Name:     lib.SessionCookieName,
 		Value:    value,
 		Path:     "/",
 		HttpOnly: true,

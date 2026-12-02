@@ -34,7 +34,7 @@ export function ProjectOverviewPage() {
         actions={<AppButton primary>{'Редактировать'}</AppButton>}
       />
       {data && (
-        <>
+        <div className={styles.body}>
           <ProjectProgressCard iconId={data.icon_id} progressPercent={data.progress_percent} />
           <TabSelector
             tabs={[{ value: 'tasks', label: 'Задачи', count: data.task_count }]}
@@ -42,7 +42,7 @@ export function ProjectOverviewPage() {
             onChange={setTab}
           />
           <ProjectTasksList projectId={id} />
-        </>
+        </div>
       )}
     </section>
   )
