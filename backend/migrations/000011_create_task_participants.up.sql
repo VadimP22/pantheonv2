@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS task_participants (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    UNIQUE (task_id, user_id)
+);

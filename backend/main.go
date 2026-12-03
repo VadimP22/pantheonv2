@@ -15,29 +15,38 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	_ "modernc.org/sqlite"
 
+	ctrlannouncements "backend/controller/announcements"
 	ctrlauth "backend/controller/auth"
 	ctrlcompletions "backend/controller/item_completions"
 	ctrlreg "backend/controller/item_registry"
+	ctrlmarkdown "backend/controller/markdown_files"
 	ctrlprojects "backend/controller/projects"
 	ctrlresources "backend/controller/stockpile_resources"
 	ctrlstockpiles "backend/controller/stockpiles"
+	ctrltaskparticipants "backend/controller/task_participants"
 	ctrltasks "backend/controller/tasks"
 	ctrlusers "backend/controller/users"
 	"backend/lib/adminseed"
 	"backend/lib/langseed"
 	"backend/middleware/authguard"
+	repoannouncements "backend/repository/announcements"
 	repoauth "backend/repository/auth"
 	reporeg "backend/repository/item_registry"
+	repomarkdown "backend/repository/markdown_files"
 	repoprojects "backend/repository/projects"
 	reporesources "backend/repository/stockpile_resources"
 	repostockpiles "backend/repository/stockpiles"
+	repotaskparticipants "backend/repository/task_participants"
 	repostasks "backend/repository/tasks"
+	svcannouncements "backend/services/announcements"
 	svcauth "backend/services/auth"
 	svccompletions "backend/services/item_completions"
 	svcreg "backend/services/item_registry"
+	svcmarkdown "backend/services/markdown_files"
 	svcprojects "backend/services/projects"
 	svcresources "backend/services/stockpile_resources"
 	svcstockpiles "backend/services/stockpiles"
+	svctaskparticipants "backend/services/task_participants"
 	svctasks "backend/services/tasks"
 	svcusers "backend/services/users"
 )
@@ -130,12 +139,29 @@ func run() error {
 	svcTasks := svctasks.New(repoTasks, svcResources, repoReg, svcProjects)
 	ctrlTasks := ctrltasks.New(svcTasks)
 
+	repoParticipants := repotaskparticipants.New(db)
+	svcParticipants := svctaskparticipants.New(repoParticipants, svcTasks)
+	ctrlParticipants := ctrltaskparticipants.New(svcParticipants)
+
 	repoAuth := repoauth.New(db)
 	svcAuth := svcauth.New(repoAuth)
 	ctrlAuth := ctrlauth.New(svcAuth)
 
 	svcUsers := svcusers.New(repoAuth)
 	ctrlUsers := ctrlusers.New(svcUsers)
+
+	// Markdown-файлы: содержимое хранится в файлах каталога DATA_DIR.
+	dataDir := os.Getenv("DATA_DIR")
+	if dataDir == "" {
+		dataDir = ".data"
+	}
+	repoMarkdown := repomarkdown.New(db, dataDir)
+	svcMarkdown := svcmarkdown.New(repoMarkdown)
+	ctrlMarkdown := ctrlmarkdown.New(svcMarkdown)
+
+	repoAnnouncements := repoannouncements.New(db)
+	svcAnnouncements := svcannouncements.New(repoAnnouncements, repoMarkdown)
+	ctrlAnnouncements := ctrlannouncements.New(svcAnnouncements)
 
 	mux := http.NewServeMux()
 	ctrlProjects.Register(mux)
@@ -144,8 +170,11 @@ func run() error {
 	ctrlReg.Register(mux)
 	ctrlCompletions.Register(mux)
 	ctrlTasks.Register(mux)
+	ctrlParticipants.Register(mux)
 	ctrlAuth.Register(mux)
 	ctrlUsers.Register(mux)
+	ctrlMarkdown.Register(mux)
+	ctrlAnnouncements.Register(mux)
 
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {

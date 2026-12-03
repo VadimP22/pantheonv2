@@ -12,6 +12,8 @@ import StockpileOverviewPage from './pages/StockpileOverviewPage/ui/StockpileOve
 import DepositResourcePage from './pages/DepositResourcePage/ui/DepositResourcePage.tsx'
 import DepositSpecifiedResourcePage from './pages/DepositSpecifiedResourcePage/ui/DepositSpecifiedResourcePage.tsx'
 import CreateTaskPage from './pages/CreateTaskPage/ui/CreateTaskPage.tsx'
+import AnnouncementsPage from './pages/AnnouncementsPage/ui/AnnouncementsPage.tsx'
+import CreateAnnouncementPage from './pages/CreateAnnouncementPage/ui/CreateAnnouncementPage.tsx'
 import TaskDepositPage from './pages/TaskDepositPage/ui/TaskDepositPage.tsx'
 import TaskOverviewPage from './pages/TaskOverviewPage/ui/TaskOverviewPage.tsx'
 import LoginPage from './pages/LoginPage/ui/LoginPage.tsx'
@@ -32,6 +34,8 @@ function App() {
           <Route path="tasks/create" element={<CreateTaskPage />} />
           <Route path="tasks/:id" element={<TaskOverviewPage />} />
           <Route path="tasks/:id/deposit" element={<TaskDepositPage />} />
+          <Route path="announcements" element={<AnnouncementsPage />} />
+          <Route path="announcements/create" element={<CreateAnnouncementPage />} />
           <Route path="stockpiles/create" element={<CreateStockpilePage />} />
           <Route path="stockpiles/:id" element={<StockpileOverviewPage />} />
           <Route path="stockpiles/:id/deposit" element={<DepositResourcePage />} />

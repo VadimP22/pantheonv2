@@ -51,7 +51,10 @@
 .bottomRow {
   margin-top: auto;
   display: flex;
-  align-items: center;
+  /* Прижимаем содержимое к низу ряда: так низ кнопки «Открыть» совпадает
+     с низом двустрочного .metaLeft, и отступ до края карточки равен 12px,
+     как в TaskCard (.bottom) и StockpileCard (.action). */
+  align-items: flex-end;
   justify-content: space-between;
 }
 

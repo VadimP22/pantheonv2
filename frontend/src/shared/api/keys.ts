@@ -61,3 +61,23 @@ export const userKeys = {
   all: ['users'] as const,
   count: () => ['users', 'count'] as const,
 }
+
+/** Ключи TanStack Query для участников задач. */
+export const participantKeys = {
+  all: ['participants'] as const,
+  count: (taskId: number) => ['participants', 'count', taskId] as const,
+  me: (taskId: number) => ['participants', 'me', taskId] as const,
+}
+
+/** Ключи TanStack Query для markdown-файлов. */
+export const markdownFileKeys = {
+  all: ['markdownFiles'] as const,
+  detail: (id: number) => ['markdownFiles', 'detail', id] as const,
+}
+
+/** Ключи TanStack Query для объявлений. */
+export const announcementKeys = {
+  all: ['announcements'] as const,
+  list: () => ['announcements', 'list'] as const,
+  detail: (id: number) => ['announcements', 'detail', id] as const,
+}

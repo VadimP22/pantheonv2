@@ -1,0 +1,31 @@
+.root {
+  width: 100%;
+  height: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+/* Внутренний контейнер AppCard (.content): растягиваем и ограничиваем высоту. */
+.root > div {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 12px;
+}
+
+.title {
+  font-size: 23px;
+  line-height: 1.2;
+}
+
+.preview {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}

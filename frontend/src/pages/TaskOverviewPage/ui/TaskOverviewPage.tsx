@@ -14,6 +14,9 @@ import AppBadge from '../../../shared/AppBadge/ui/AppBadge.tsx'
 import InventorySlotWithItem from '../../../entities/InventoryComponents/ui/InventorySlotWithItem.tsx'
 import { useTask } from '../../../features/Task/hooks/useTask.ts'
 import { useDepositTask } from '../../../features/Task/hooks/useDepositTask.ts'
+import { useParticipantCount } from '../../../features/Task/hooks/useParticipantCount.ts'
+import { useMyParticipation } from '../../../features/Task/hooks/useMyParticipation.ts'
+import { useToggleParticipation } from '../../../features/Task/hooks/useToggleParticipation.ts'
 import { useTaskStockpile } from '../../../entities/TaskComponents/hooks/useTaskStockpile.ts'
 import { useTaskProject } from '../../../entities/TaskComponents/hooks/useTaskProject.ts'
 import { useItemLocalization } from '../../../features/localization/hooks/useItemLocalization.ts'
@@ -59,7 +62,16 @@ export function TaskOverviewPage() {
         breadcrumbs="Главная / Задачи / Обзор"
         title={task?.name ?? 'Обзор задачи'}
         description={description}
-        actions={<AppButton onClick={() => navigate('/tasks')}>{'К задачам'}</AppButton>}
+        actions={
+          isValidId && task ? (
+            <>
+              <ParticipantButton taskId={id} />
+              <AppButton onClick={() => navigate('/tasks')}>{'К задачам'}</AppButton>
+            </>
+          ) : (
+            <AppButton onClick={() => navigate('/tasks')}>{'К задачам'}</AppButton>
+          )
+        }
       />
       {task && (
         <div className={styles.layout}>
@@ -70,6 +82,7 @@ export function TaskOverviewPage() {
           <aside className={styles.aside}>
             <StockpileRefCard stockpileId={task.stockpile_id ?? undefined} />
             <ProjectRefCard projectId={task.project_id ?? undefined} />
+            <ParticipantCountCard taskId={id} />
           </aside>
         </div>
       )}
@@ -282,6 +295,53 @@ function ProjectRefCard({ projectId }: { projectId?: number }) {
       <AppTitle level={2} className={styles.blockTitle}>
         {data.name}
       </AppTitle>
+    </AppCard>
+  )
+}
+
+/** Кнопка участия в задаче: переключает статус текущего пользователя. */
+function ParticipantButton({ taskId }: { taskId: number }) {
+  const { data: status, isPending, isError: isStatusError, error: statusError } = useMyParticipation(taskId)
+  const { mutate, isPending: isToggling, isError: isToggleError, error: toggleError } = useToggleParticipation(taskId)
+  const joined = status?.is_participant ?? false
+  const errorMessage = isToggleError ? toggleError?.message : isStatusError ? statusError?.message : null
+
+  return (
+    <>
+      <AppButton
+        primary={!joined}
+        disabled={isPending || isToggling}
+        onClick={() => mutate(!joined)}
+      >
+        {joined ? 'Перестать участвовать' : 'Участвовать'}
+      </AppButton>
+      {errorMessage != null && <AppText className={styles.error}>{`Ошибка: ${errorMessage}`}</AppText>}
+    </>
+  )
+}
+
+/** Карточка числа участников задачи; лоадер и ошибка — как у соседних карточек. */
+function ParticipantCountCard({ taskId }: { taskId: number }) {
+  const { data, isPending, isError } = useParticipantCount(taskId)
+
+  if (isPending) {
+    return (
+      <AppCard>
+        <AppText>{'Загрузка участников…'}</AppText>
+      </AppCard>
+    )
+  }
+  if (isError || !data) {
+    return (
+      <AppCard secondary>
+        <AppText>{'Не удалось загрузить участников.'}</AppText>
+      </AppCard>
+    )
+  }
+  return (
+    <AppCard>
+      <AppTitle level={2} className={styles.blockTitle}>{String(data.count)}</AppTitle>
+      <AppText className={styles.refMeta}>{'Участников'}</AppText>
     </AppCard>
   )
 }

@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS markdown_files (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_hash TEXT NOT NULL DEFAULT ''
+);

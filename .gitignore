@@ -11,3 +11,4 @@ frontend/src/shared/generated/
 
 backend/backend.exe
 backend/*.db
+backend/.data/
