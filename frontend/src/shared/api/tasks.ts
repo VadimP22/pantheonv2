@@ -8,6 +8,8 @@ export interface ListTasksParams {
   page?: number
   /** Размер страницы (1..100). */
   pageSize?: number
+  /** Фильтр «только мои задачи»: true отправляет mine=true, false/undefined — нет. */
+  mine?: boolean
 }
 
 /**
@@ -49,11 +51,14 @@ export async function createTask(input: CreateTaskInputDTO): Promise<TaskDTO> {
  * GET /api/tasks
  */
 export async function listTasks(params: ListTasksParams = {}): Promise<TaskPageDTO> {
-  const { page = 1, pageSize = 6 } = params
+  const { page = 1, pageSize = 6, mine } = params
   const qs = new URLSearchParams({
     page: String(page),
     page_size: String(pageSize),
   })
+  if (mine) {
+    qs.set('mine', 'true')
+  }
   return request<TaskPageDTO>(`/api/tasks?${qs.toString()}`)
 }
 

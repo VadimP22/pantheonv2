@@ -66,7 +66,25 @@ func (c *TasksController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	lib.WriteJSON(w, http.StatusCreated, toDTO(m))
 }
 
-// handleList обрабатывает GET /api/tasks — страница задач (без фильтров).
+// parseMineFlag разбирает query-параметр mine.
+// Отсутствие параметра — режим «все задачи»; явное пустое значение — ошибка.
+func parseMineFlag(r *http.Request) (bool, error) {
+	values := r.URL.Query()
+	if !values.Has("mine") {
+		return false, nil
+	}
+	raw := values.Get("mine") // при повторных параметрах — первое значение
+	switch raw {
+	case "false", "0":
+		return false, nil
+	case "true", "1":
+		return true, nil
+	default:
+		return false, fmt.Errorf("invalid mine: %q", raw)
+	}
+}
+
+// handleList обрабатывает GET /api/tasks — страница задач с фильтром «мои задачи».
 func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 	page, pageSize, err := lib.ParseListQuery(r, lib.DefaultPage, lib.DefaultPageSize, lib.MaxPageSize)
 	if err != nil {
@@ -74,31 +92,77 @@ func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mine, err := parseMineFlag(r)
+	if err != nil {
+		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("list tasks: %w", err))
+		return
+	}
+
+	user, ok := lib.UserFromContext(r.Context())
+	if !ok {
+		lib.WriteError(w, http.StatusUnauthorized, errors.New("не авторизован"))
+		return
+	}
+
 	offset := (page - 1) * pageSize
-	items, err := c.svc.ListPaged(pageSize, offset)
+	var (
+		items       []model.Task
+		activeTotal int64
+	)
+	if mine {
+		items, err = c.svc.ListPagedByUser(pageSize, offset, user.ID)
+	} else {
+		items, err = c.svc.ListPaged(pageSize, offset)
+	}
 	if err != nil {
 		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("list tasks: %w", err))
 		return
 	}
-	total, err := c.svc.Count()
+
+	if mine {
+		activeTotal, err = c.svc.CountByUser(user.ID)
+		if err != nil {
+			lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("count my tasks: %w", err))
+			return
+		}
+		totalMine := activeTotal
+		totalAll, err := c.svc.Count()
+		if err != nil {
+			lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("count tasks: %w", err))
+			return
+		}
+		writeTaskPage(w, items, activeTotal, totalAll, totalMine, page, pageSize)
+		return
+	}
+
+	activeTotal, err = c.svc.Count()
 	if err != nil {
 		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("count tasks: %w", err))
 		return
 	}
+	totalMine, err := c.svc.CountByUser(user.ID)
+	if err != nil {
+		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("count my tasks: %w", err))
+		return
+	}
+	writeTaskPage(w, items, activeTotal, activeTotal, totalMine, page, pageSize)
+}
 
+// writeTaskPage формирует ответ страницы задач с обоими счётчиками.
+func writeTaskPage(w http.ResponseWriter, items []model.Task, total, totalAll, totalMine int64, page, pageSize int) {
 	totalPages := 0
 	if total > 0 {
 		totalPages = int((total + int64(pageSize) - 1) / int64(pageSize))
 	}
-
-	resp := dto.TaskPageDTO{
+	lib.WriteJSON(w, http.StatusOK, dto.TaskPageDTO{
 		Items:      toDTOList(items),
 		Total:      total,
+		TotalAll:   totalAll,
+		TotalMine:  totalMine,
 		Page:       page,
 		PageSize:   pageSize,
 		TotalPages: totalPages,
-	}
-	lib.WriteJSON(w, http.StatusOK, resp)
+	})
 }
 
 // handleGetByID обрабатывает GET /api/tasks/{id}.

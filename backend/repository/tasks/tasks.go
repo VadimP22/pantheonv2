@@ -24,6 +24,11 @@ const (
 	colStockpileID     = "stockpile_id"
 	colDeleted         = "deleted"
 	colProjectID       = "project_id"
+
+	// Имена таблицы и колонок связи участников задач, используемые в фильтре.
+	colParticipantsTable  = "task_participants"
+	colParticipantsTaskID = "task_id"
+	colParticipantsUserID = "user_id"
 )
 
 // listColumns перечисляет колонки, сканируемые при чтении записи.
@@ -43,6 +48,11 @@ var listColumns = []string{
 	colDeleted,
 	colProjectID,
 }
+
+// mineFilter — коррелированное условие участия пользователя в задаче.
+const mineFilter = "EXISTS (SELECT 1 FROM " + colParticipantsTable + " tp" +
+	" WHERE tp." + colParticipantsTaskID + " = tasks." + colID +
+	" AND tp." + colParticipantsUserID + " = ?)"
 
 // TasksRepository обеспечивает операции чтения над таблицей tasks.
 type TasksRepository struct {
@@ -114,6 +124,44 @@ func (r *TasksRepository) Count() (int64, error) {
 	var n int64
 	if err := r.db.QueryRow(query).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count tasks: %w", err)
+	}
+	return n, nil
+}
+
+// ListPagedByUser возвращает страницу задач пользователя userID:
+// только неудалённые задачи, упорядоченные по id, не более limit записей
+// начиная со смещения offset. При пустой странице — пустой не-nil слайс.
+func (r *TasksRepository) ListPagedByUser(limit, offset int, userID int64) ([]model.Task, error) {
+	query := buildSelect("WHERE " + colDeleted + " = 0 AND " + mineFilter +
+		" ORDER BY " + colID + " LIMIT ? OFFSET ?")
+
+	rows, err := r.db.Query(query, userID, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list tasks page by user %d: %w", userID, err)
+	}
+	defer rows.Close()
+
+	items := make([]model.Task, 0)
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tasks: %w", err)
+	}
+	return items, nil
+}
+
+// CountByUser возвращает число неудалённых задач, в которых участвует пользователь userID.
+func (r *TasksRepository) CountByUser(userID int64) (int64, error) {
+	const query = `SELECT COUNT(*) FROM tasks WHERE ` + colDeleted + ` = 0 AND ` + mineFilter
+
+	var n int64
+	if err := r.db.QueryRow(query, userID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count tasks by user %d: %w", userID, err)
 	}
 	return n, nil
 }

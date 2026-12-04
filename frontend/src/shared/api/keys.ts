@@ -1,3 +1,4 @@
+import type { ListProjectsParams } from './projects.ts'
 import type { ListStockpilesParams } from './stockpile.ts'
 import type { ListTasksParams } from './tasks.ts'
 import type { ItemCompletionsParams } from './itemCompletions.ts'
@@ -46,7 +47,7 @@ export const itemCompletionKeys = {
 /** Ключи TanStack Query для запросов проектов. */
 export const projectKeys = {
   all: ['projects'] as const,
-  list: (params: { page?: number; pageSize?: number }) => ['projects', 'list', params] as const,
+  list: (params: ListProjectsParams) => ['projects', 'list', params] as const,
   detail: (id: number) => ['projects', 'detail', id] as const,
 }
 

@@ -53,6 +53,11 @@ func (s *TasksService) ensureItemExists(itemID string) error {
 	return nil
 }
 
+// hasStockpile сообщает, что целевой склад задан: указатель не nil и id положительный.
+func hasStockpile(id *int64) bool {
+	return id != nil && *id > 0
+}
+
 // Create создаёт новую задачу и возвращает её идентификатор.
 // Поле name обязательно (непустая строка).
 //
@@ -63,7 +68,9 @@ func (s *TasksService) ensureItemExists(itemID string) error {
 //   - is_checkbox = true (чекбокс): обязателен icon_item_name, существующий
 //     в локализациях предметов; item_id и количества не требуются.
 //
-// stockpile_id опционален в обоих случаях (nil — целевой склад не задан).
+// stockpile_id обязателен для ресурсных задач (не nil и положительный);
+// для чекбоксов опционален (nil — целевой склад не задан). Наличие строки
+// склада в БД не проверяется.
 func (s *TasksService) Create(in model.CreateTaskInput) (int64, error) {
 	if strings.TrimSpace(in.Name) == "" {
 		return 0, fmt.Errorf("%w: name is required", ErrInvalidInput)
@@ -87,6 +94,9 @@ func (s *TasksService) Create(in model.CreateTaskInput) (int64, error) {
 			return 0, err
 		}
 		iconItemName = in.ItemID
+		if !hasStockpile(in.StockpileID) {
+			return 0, fmt.Errorf("%w: stockpile_id is required for resource tasks", ErrInvalidInput)
+		}
 	} else {
 		if strings.TrimSpace(in.IconItemName) == "" {
 			return 0, fmt.Errorf("%w: icon_item_name is required for checkbox tasks", ErrInvalidInput)
@@ -133,6 +143,17 @@ func (s *TasksService) ListPaged(limit, offset int) ([]model.Task, error) {
 // Count возвращает общее количество задач.
 func (s *TasksService) Count() (int64, error) {
 	return s.repo.Count()
+}
+
+// ListPagedByUser возвращает страницу задач пользователя userID
+// (не более limit записей, начиная со смещения offset).
+func (s *TasksService) ListPagedByUser(limit, offset int, userID int64) ([]model.Task, error) {
+	return s.repo.ListPagedByUser(limit, offset, userID)
+}
+
+// CountByUser возвращает количество задач, в которых участвует пользователь userID.
+func (s *TasksService) CountByUser(userID int64) (int64, error) {
+	return s.repo.CountByUser(userID)
 }
 
 // Delete помечает задачу удалённой (soft-delete).
@@ -188,6 +209,8 @@ func (s *TasksService) Deposit(id int64, count int64) (model.Task, error) {
 // Update обновляет у задачи id только те поля input, которые не nil,
 // и возвращает обновлённую запись. Если в input нет ни одного не-nil поля,
 // возвращается ErrInvalidInput; если запись не найдена — ErrNotFound.
+// Если эффективное состояние задачи ресурсное (is_checkbox = false),
+// требуется положительный stockpile_id; иначе возвращается ErrInvalidInput.
 func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, error) {
 	if !hasUpdateFields(in) {
 		return model.Task{}, ErrInvalidInput
@@ -216,6 +239,26 @@ func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, e
 	}
 	if in.Name != nil && strings.TrimSpace(*in.Name) == "" {
 		return model.Task{}, fmt.Errorf("%w: name is required", ErrInvalidInput)
+	}
+
+	current, err := s.repo.GetByID(id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return model.Task{}, ErrNotFound
+	case err != nil:
+		return model.Task{}, fmt.Errorf("get task %d: %w", id, err)
+	}
+
+	finalIsCheckbox := current.IsCheckbox
+	if in.IsCheckbox != nil {
+		finalIsCheckbox = *in.IsCheckbox
+	}
+	finalStockpileID := current.StockpileID
+	if in.StockpileID != nil {
+		finalStockpileID = in.StockpileID
+	}
+	if !finalIsCheckbox && !hasStockpile(finalStockpileID) {
+		return model.Task{}, fmt.Errorf("%w: stockpile_id is required for resource tasks", ErrInvalidInput)
 	}
 
 	updated, err := s.repo.Update(id, in)

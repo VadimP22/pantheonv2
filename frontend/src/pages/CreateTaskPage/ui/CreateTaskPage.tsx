@@ -45,6 +45,9 @@ export function CreateTaskPage() {
   const projects: ProjectDTO[] = projectsData?.items ?? []
   const [fields, setFields] = useState<Fields>(initialFields)
 
+  /** Флаг отсутствия выбранного склада при отправке ресурсной задачи. */
+  const [showStockpileError, setShowStockpileError] = useState(false)
+
   const setField = (key: keyof Fields) => (value: string) =>
     setFields((prev) => ({ ...prev, [key]: value }))
 
@@ -58,6 +61,10 @@ export function CreateTaskPage() {
     }
     if (!isCheckbox && fields.itemId.trim() === '') {
       window.alert('Укажите ID предмета')
+      return
+    }
+    if (!isCheckbox && fields.stockpileId === '') {
+      setShowStockpileError(true)
       return
     }
 
@@ -103,7 +110,12 @@ export function CreateTaskPage() {
                 { label: 'Чекбокс', value: 'true' },
               ]}
               value={fields.isCheckbox}
-              onChange={setField('isCheckbox')}
+              onChange={(value) => {
+                setField('isCheckbox')(value)
+                if (value === 'true') {
+                  setShowStockpileError(false)
+                }
+              }}
             />
           </div>
 
@@ -174,14 +186,24 @@ export function CreateTaskPage() {
             <AppDropDown
               placeholder={stockpilesLoading ? 'Загрузка складов…' : 'Выберите склад…'}
               value={fields.stockpileId}
-              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setField('stockpileId')(e.target.value)}
+              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                const value = e.target.value
+                setField('stockpileId')(value)
+                if (value !== '') {
+                  setShowStockpileError(false)
+                }
+              }}
               disabled={stockpilesLoading}
+              aria-invalid={showStockpileError && fields.isCheckbox !== 'true' ? true : undefined}
             >
               <option value="">{'—'}</option>
               {stockpiles.map((s) => (
                 <option key={s.id} value={String(s.id)}>{s.name}</option>
               ))}
             </AppDropDown>
+            {showStockpileError && fields.isCheckbox !== 'true' && (
+              <AppText className={styles.error} role="alert">{'Выберите склад для ресурсной задачи'}</AppText>
+            )}
           </div>
 
           <div className={styles.field}>

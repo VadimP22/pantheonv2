@@ -1,14 +1,11 @@
-import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import TaskCard from '../../../entities/TaskComponents/ui/TaskCard.tsx'
 import AppPaginator from '../../../shared/AppPaginator/ui/AppPaginator.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
-import { useTasks } from '../hooks/useTasks.ts'
+import { useTasksViewStore } from '../../../features/Task/store/tasksViewStore.ts'
+import { TASKS_PAGE_SIZE, useTasks } from '../hooks/useTasks.ts'
 import { useDeleteTask } from '../hooks/useDeleteTask.ts'
 import styles from './TasksList.module.css'
-
-/** Количество карточек на странице: сетка 3×2. */
-const PAGE_SIZE = 6
 
 export interface TasksListProps {
   /** Внешние классы для корневого контейнера. */
@@ -20,10 +17,14 @@ export interface TasksListProps {
  * Данные подгружаются с сервера через TanStack Query.
  */
 export function TasksList({ className }: TasksListProps) {
-  const [page, setPage] = useState(1)
+  const { tab, page, setPage } = useTasksViewStore()
   const navigate = useNavigate()
   const deleteTaskMutation = useDeleteTask()
-  const { data, isPending, isError, error } = useTasks({ page, pageSize: PAGE_SIZE })
+  const { data, isPending, isError, error } = useTasks({
+    page,
+    pageSize: TASKS_PAGE_SIZE,
+    mine: tab === 'mine',
+  })
   const rootClassName = className ? `${styles.root} ${className}` : styles.root
 
   if (isPending && !data) {

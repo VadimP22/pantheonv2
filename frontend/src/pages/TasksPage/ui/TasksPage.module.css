@@ -1,0 +1,6 @@
+/* Вертикальный стек страницы: вкладки → список (шапка отделена своим margin-bottom). */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}

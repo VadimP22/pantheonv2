@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	model "backend/model/projects"
 	repo "backend/repository/projects"
@@ -65,14 +66,19 @@ func (s *ProjectsService) GetByID(id int64) (model.Project, error) {
 	return *p, nil
 }
 
-// ListPaged возвращает страницу проектов.
-func (s *ProjectsService) ListPaged(limit, offset int) ([]*model.Project, error) {
-	return s.repo.ListPaged(limit, offset)
+// ListPaged возвращает страницу проектов; непустой query фильтрует по имени.
+func (s *ProjectsService) ListPaged(limit, offset int, query string) ([]*model.Project, error) {
+	return s.repo.ListPaged(limit, offset, normalizeQuery(query))
 }
 
-// Count возвращает общее число проектов.
-func (s *ProjectsService) Count() (int64, error) {
-	return s.repo.Count()
+// Count возвращает общее число проектов с учётом того же фильтра по имени.
+func (s *ProjectsService) Count(query string) (int64, error) {
+	return s.repo.Count(normalizeQuery(query))
+}
+
+// normalizeQuery приводит query к единому виду для ListPaged и Count.
+func normalizeQuery(query string) string {
+	return strings.TrimSpace(query)
 }
 
 // LinkTask связывает задачу с проектом.

@@ -23,15 +23,22 @@ type TaskDTO struct {
 
 // TaskPageDTO — страница результатов со счётчиками пагинации.
 type TaskPageDTO struct {
-	Items      []TaskDTO `json:"items"`
-	Total      int64     `json:"total"`
-	Page       int       `json:"page"`
-	PageSize   int       `json:"page_size"`
-	TotalPages int       `json:"total_pages"`
+	Items []TaskDTO `json:"items"`
+	Total int64     `json:"total"`
+	// TotalAll — количество всех неудалённых задач, не зависит от фильтра mine.
+	TotalAll int64 `json:"total_all"`
+	// TotalMine — количество неудалённых задач текущего пользователя.
+	TotalMine  int64 `json:"total_mine"`
+	Page       int   `json:"page"`
+	PageSize   int   `json:"page_size"`
+	TotalPages int   `json:"total_pages"`
 }
 
 // UpdateTaskInputDTO — тело запроса на обновление задачи.
 // nil-поле = не изменять; не nil = присвоить новое значение.
+// Если после применения не-nil полей задача ресурсная (is_checkbox = false),
+// итоговый stockpile_id обязан быть не nil и положительным. JSON null для
+// stockpile_id равносилен отсутствию поля — склад не сбрасывается.
 type UpdateTaskInputDTO struct {
 	Name            *string `json:"name"`
 	Description     *string `json:"description"`
@@ -47,11 +54,13 @@ type UpdateTaskInputDTO struct {
 // CreateTaskInputDTO — тело запроса на создание задачи.
 //
 // Правила по типу задачи (is_checkbox):
-//   - false (ресурс): обязателен item_id; icon_item_name игнорируется и
-//     заполняется сервисом из item_id (клиент его не собирает).
-//   - true (чекбокс): обязателен icon_item_name; item_id и количества не требуются.
+//   - false (ресурс): обязателен item_id; обязателен положительный stockpile_id;
+//     icon_item_name игнорируется и заполняется сервисом из item_id (клиент его не собирает).
+//   - true (чекбокс): обязателен icon_item_name; item_id и количества не требуются;
+//     stockpile_id опционален.
 //
-// stockpile_id опционален в обоих случаях: nil означает, что целевой склад не задан.
+// Проверяется только наличие положительного stockpile_id, а не существование
+// складской позиции в БД.
 type CreateTaskInputDTO struct {
 	Name            string `json:"name"`
 	Description     string `json:"description"`

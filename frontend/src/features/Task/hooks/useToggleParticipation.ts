@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ParticipantStatusDTO } from '../../../shared/generated/dto.ts'
 import { joinTask, leaveTask } from '../../../shared/api/participants.ts'
-import { participantKeys } from '../../../shared/api/keys.ts'
+import { participantKeys, taskKeys } from '../../../shared/api/keys.ts'
 
 /**
  * Мутация переключения участия в задаче с оптимистичным обновлением статуса.
@@ -23,6 +23,7 @@ export function useToggleParticipation(taskId: number) {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: participantKeys.all })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.all })
     },
   })
 }

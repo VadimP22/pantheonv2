@@ -2,10 +2,13 @@ package projects
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
+	"strings"
 	"time"
 
 	model "backend/model/projects"
+	"modernc.org/sqlite"
 )
 
 const (
@@ -17,7 +20,36 @@ const (
 	colUpdatedAt       = "updated_at"
 	colTaskCount       = "task_count"
 	colProgressPercent = "progress_percent"
+
+	// unicodeLowerFunc — детерминированная SQL-функция Unicode-нижнего регистра.
+	unicodeLowerFunc = "pantheonv2_lower"
+	// nameContainsWhere — условие вхождения подстроки в имя без учёта регистра.
+	// Значение передаётся отдельным bound-параметром: % и _ остаются литералами.
+	nameContainsWhere = "WHERE instr(" + unicodeLowerFunc + "(" + colName + "), " +
+		unicodeLowerFunc + "(?)) > 0"
 )
+
+// init регистрирует Unicode-вариант lower() для всех соединений, открытых
+// после загрузки пакета. Регистрация на уровне драйвера не требует правок main.go.
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction(
+		unicodeLowerFunc,
+		1,
+		func(ctx *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			if len(args) == 0 || args[0] == nil {
+				return nil, nil
+			}
+			switch v := args[0].(type) {
+			case string:
+				return strings.ToLower(v), nil
+			case []byte:
+				return strings.ToLower(string(v)), nil
+			default:
+				return nil, fmt.Errorf("pantheonv2_lower: unsupported argument type %T", args[0])
+			}
+		},
+	)
+}
 
 var listColumns = []string{
 	colID, colName, colDescription, colIconID, colPriority, colUpdatedAt,
@@ -77,9 +109,15 @@ func (r *ProjectsRepository) GetByID(id int64) (*model.Project, error) {
 	return scanProject(row)
 }
 
-// ListPaged возвращает страницу проектов.
-func (r *ProjectsRepository) ListPaged(limit, offset int) ([]*model.Project, error) {
-	rows, err := r.db.Query(buildSelect("ORDER BY id LIMIT ? OFFSET ?"), limit, offset)
+// ListPaged возвращает страницу проектов; непустой query фильтрует по имени.
+func (r *ProjectsRepository) ListPaged(limit, offset int, query string) ([]*model.Project, error) {
+	tail := "ORDER BY " + colID + " LIMIT ? OFFSET ?"
+	args := []any{limit, offset}
+	if query != "" {
+		tail = nameContainsWhere + " " + tail
+		args = append([]any{query}, args...)
+	}
+	rows, err := r.db.Query(buildSelect(tail), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
@@ -95,10 +133,16 @@ func (r *ProjectsRepository) ListPaged(limit, offset int) ([]*model.Project, err
 	return out, nil
 }
 
-// Count возвращает общее число проектов.
-func (r *ProjectsRepository) Count() (int64, error) {
+// Count возвращает общее число проектов с учётом фильтра по имени.
+func (r *ProjectsRepository) Count(query string) (int64, error) {
+	querySQL := "SELECT COUNT(*) FROM projects"
+	args := make([]any, 0, 1)
+	if query != "" {
+		querySQL += " " + nameContainsWhere
+		args = append(args, query)
+	}
 	var total int64
-	err := r.db.QueryRow("SELECT COUNT(*) FROM projects").Scan(&total)
+	err := r.db.QueryRow(querySQL, args...).Scan(&total)
 	if err != nil {
 		return 0, fmt.Errorf("count projects: %w", err)
 	}

@@ -41,8 +41,9 @@ func (c *ProjectsController) handleList(w http.ResponseWriter, r *http.Request) 
 		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid list query: %w", err))
 		return
 	}
+	query := r.URL.Query().Get("query")
 	offset := (page - 1) * pageSize
-	itemsPtr, err := c.svc.ListPaged(pageSize, offset)
+	itemsPtr, err := c.svc.ListPaged(pageSize, offset, query)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -51,7 +52,7 @@ func (c *ProjectsController) handleList(w http.ResponseWriter, r *http.Request) 
 	for i, p := range itemsPtr {
 		items[i] = *p
 	}
-	total, err := c.svc.Count()
+	total, err := c.svc.Count(query)
 	if err != nil {
 		writeServiceError(w, err)
 		return
