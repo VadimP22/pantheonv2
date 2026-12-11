@@ -1,0 +1,471 @@
+package tasks
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"backend/internal/testdb"
+	projmodel "backend/model/projects"
+	model "backend/model/tasks"
+	regrepo "backend/repository/item_registry"
+	projrepo "backend/repository/projects"
+	resrepo "backend/repository/stockpile_resources"
+	sprepo "backend/repository/stockpiles"
+	tasksrepo "backend/repository/tasks"
+	svcprojects "backend/services/projects"
+	svcresources "backend/services/stockpile_resources"
+)
+
+// ptr возвращает указатель на переданное значение.
+func ptr[T any](v T) *T { return &v }
+
+// env описывает окружение теста: сервис задач, сервис проектов и БД.
+type env struct {
+	db       *sql.DB
+	svc      *TasksService
+	projects *svcprojects.ProjectsService
+}
+
+// newEnv собирает сервис задач и его зависимости поверх тестовой БД.
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	db := testdb.New(t)
+	reg := regrepo.New(db)
+	spRepo := sprepo.New(db)
+	svcRes := svcresources.New(resrepo.New(db), spRepo, reg)
+	svcProj := svcprojects.New(projrepo.New(db))
+	svc := New(tasksrepo.New(db), svcRes, reg, svcProj)
+	return &env{db: db, svc: svc, projects: svcProj}
+}
+
+// seedItem вставляет локализацию предмета.
+func seedItem(t *testing.T, db *sql.DB, itemID string) {
+	t.Helper()
+	if _, err := db.Exec(
+		"INSERT INTO item_localizations (lang, item_id, item_name) VALUES ('ru', ?, ?)",
+		itemID, itemID,
+	); err != nil {
+		t.Fatalf("засеять предмет %q: %v", itemID, err)
+	}
+}
+
+// seedStockpile вставляет склад и возвращает его id.
+func seedStockpile(t *testing.T, db *sql.DB) int64 {
+	t.Helper()
+	res, err := db.Exec(
+		`INSERT INTO stockpiles (name, dimension, icon_name, x, y, z, updated_at)
+		 VALUES ('склад', 'minecraft:overworld', 'minecraft:chest', 0, 64, 0, ?)`,
+		time.Now().UTC().Format(time.RFC3339),
+	)
+	if err != nil {
+		t.Fatalf("засеять склад: %v", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("id склада: %v", err)
+	}
+	return id
+}
+
+// insertTaskRaw вставляет задачу прямым SQL для недостижимых через сервис состояний.
+func insertTaskRaw(t *testing.T, db *sql.DB, isCheckbox int, itemID string, stockpileID *int64, deleted int) int64 {
+	t.Helper()
+	res, err := db.Exec(
+		`INSERT INTO tasks (name, icon_item_name, is_checkbox, done, item_id, item_count, target_item_count, stockpile_id, deleted)
+		 VALUES ('t', 'minecraft:stick', ?, 0, ?, 0, 0, ?, ?)`,
+		isCheckbox, itemID, stockpileID, deleted,
+	)
+	if err != nil {
+		t.Fatalf("засеять задачу: %v", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("id задачи: %v", err)
+	}
+	return id
+}
+
+// createResource создаёт ресурсную задачу и возвращает её id.
+func createResource(t *testing.T, e *env, stockpileID int64) int64 {
+	t.Helper()
+	id, err := e.svc.Create(model.CreateTaskInput{
+		Name:        "задача",
+		ItemID:      "minecraft:stick",
+		StockpileID: ptr(stockpileID),
+	})
+	if err != nil {
+		t.Fatalf("Create ресурсной задачи: %v", err)
+	}
+	return id
+}
+
+func TestCreateValidation(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+
+	valid := func() model.CreateTaskInput {
+		return model.CreateTaskInput{Name: "задача", ItemID: "minecraft:stick", StockpileID: ptr(sp)}
+	}
+
+	tests := []struct {
+		name string
+		mut  func(in *model.CreateTaskInput)
+	}{
+		{name: "пустое имя", mut: func(in *model.CreateTaskInput) { in.Name = "" }},
+		{name: "имя из пробелов", mut: func(in *model.CreateTaskInput) { in.Name = "   " }},
+		{name: "ресурс без item_id", mut: func(in *model.CreateTaskInput) { in.ItemID = "" }},
+		{name: "ресурс с неизвестным item_id", mut: func(in *model.CreateTaskInput) { in.ItemID = "minecraft:unknown" }},
+		{name: "ресурс без склада (nil)", mut: func(in *model.CreateTaskInput) { in.StockpileID = nil }},
+		{name: "ресурс с нулевым складом", mut: func(in *model.CreateTaskInput) { in.StockpileID = ptr(int64(0)) }},
+		{name: "чекбокс без icon_item_name", mut: func(in *model.CreateTaskInput) { in.IsCheckbox = true; in.IconItemName = "" }},
+		{name: "чекбокс с неизвестным icon_item_name", mut: func(in *model.CreateTaskInput) { in.IsCheckbox = true; in.IconItemName = "minecraft:unknown" }},
+		{name: "неизвестный проект", mut: func(in *model.CreateTaskInput) { in.ProjectID = ptr(int64(999)) }},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			in := valid()
+			tc.mut(&in)
+			if _, err := e.svc.Create(in); !errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("Create: ожидалась ErrInvalidInput, получено %v", err)
+			}
+		})
+	}
+}
+
+func TestCreateResource(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+
+	in := model.CreateTaskInput{
+		Name:            "  собрать палки  ",
+		Description:     "описание",
+		ItemID:          "minecraft:stick",
+		ItemCount:       3,
+		TargetItemCount: 10,
+		StockpileID:     ptr(sp),
+	}
+	id, err := e.svc.Create(in)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if id < 1 {
+		t.Fatalf("id = %d, ожидается положительный", id)
+	}
+
+	got, err := e.svc.GetByID(id)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.IconItemName != "minecraft:stick" {
+		t.Fatalf("IconItemName = %q, ожидается minecraft:stick", got.IconItemName)
+	}
+	if got.IsCheckbox {
+		t.Fatal("IsCheckbox = true, ожидается false")
+	}
+	if got.StockpileID == nil || *got.StockpileID != sp {
+		t.Fatalf("StockpileID = %v, ожидается %d", got.StockpileID, sp)
+	}
+	if got.ItemCount != 3 || got.TargetItemCount != 10 {
+		t.Fatalf("счётчики = (%d, %d), ожидается (3, 10)", got.ItemCount, got.TargetItemCount)
+	}
+	// Фактическое поведение: имя сохраняется без тримминга.
+	if got.Name != "  собрать палки  " {
+		t.Fatalf("Name = %q, ожидается исходное значение без тримминга", got.Name)
+	}
+}
+
+func TestCreateCheckbox(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+
+	id, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "minecraft:stick"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	got, err := e.svc.GetByID(id)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if !got.IsCheckbox {
+		t.Fatal("IsCheckbox = false, ожидается true")
+	}
+	if got.IconItemName != "minecraft:stick" {
+		t.Fatalf("IconItemName = %q, ожидается minecraft:stick", got.IconItemName)
+	}
+}
+
+func TestCreateWithProject(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+
+	p, err := e.projects.Create(projmodel.CreateProjectInput{Name: "проект", Priority: 1})
+	if err != nil {
+		t.Fatalf("Create проекта: %v", err)
+	}
+
+	id, err := e.svc.Create(model.CreateTaskInput{
+		Name:        "задача",
+		ItemID:      "minecraft:stick",
+		StockpileID: ptr(sp),
+		ProjectID:   ptr(p.ID),
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	got, err := e.svc.GetByID(id)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.ProjectID == nil || *got.ProjectID != p.ID {
+		t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, p.ID)
+	}
+}
+
+func TestGetByIDNotFound(t *testing.T) {
+	e := newEnv(t)
+
+	if _, err := e.svc.GetByID(999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ожидалась ErrNotFound, получено %v", err)
+	}
+}
+
+func TestUpdateValidation(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+
+	resID := createResource(t, e, sp)
+	cbID, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "minecraft:stick"})
+	if err != nil {
+		t.Fatalf("Create чекбокса: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		id   int64
+		in   model.UpdateTaskInput
+	}{
+		{name: "нет полей", id: resID, in: model.UpdateTaskInput{}},
+		{name: "имя из пробелов", id: resID, in: model.UpdateTaskInput{Name: ptr("   ")}},
+		{name: "ресурс без item_id при смене типа", id: cbID, in: model.UpdateTaskInput{IsCheckbox: ptr(false)}},
+		{name: "пустой item_id", id: resID, in: model.UpdateTaskInput{IsCheckbox: ptr(false), ItemID: ptr("")}},
+		{name: "неизвестный item", id: resID, in: model.UpdateTaskInput{ItemID: ptr("minecraft:unknown")}},
+		{name: "ресурс без склада при смене типа", id: cbID, in: model.UpdateTaskInput{IsCheckbox: ptr(false), ItemID: ptr("minecraft:stick"), StockpileID: ptr(int64(0))}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := e.svc.Update(tc.id, tc.in); !errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+			}
+		})
+	}
+
+	t.Run("не найдено", func(t *testing.T) {
+		if _, err := e.svc.Update(999, model.UpdateTaskInput{Name: ptr("x")}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("ожидалась ErrNotFound, получено %v", err)
+		}
+	})
+}
+
+func TestUpdateHappy(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+	id := createResource(t, e, sp)
+
+	updated, err := e.svc.Update(id, model.UpdateTaskInput{
+		Name:            ptr("новое имя"),
+		Description:     ptr("d"),
+		ItemCount:       ptr(int64(5)),
+		TargetItemCount: ptr(int64(20)),
+		StockpileID:     ptr(sp),
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if updated.Name != "новое имя" || updated.Description != "d" {
+		t.Fatalf("Update = %+v, ожидается Name=новое имя Description=d", updated)
+	}
+	if updated.ItemCount != 5 || updated.TargetItemCount != 20 {
+		t.Fatalf("счётчики = (%d, %d), ожидается (5, 20)", updated.ItemCount, updated.TargetItemCount)
+	}
+}
+
+func TestDeleteSoftDelete(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+	id := createResource(t, e, sp)
+
+	if err := e.svc.Delete(id); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := e.svc.GetByID(id); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("после Delete GetByID: ожидалась ErrNotFound, получено %v", err)
+	}
+
+	var deleted int
+	if err := e.db.QueryRow("SELECT deleted FROM tasks WHERE id = ?", id).Scan(&deleted); err != nil {
+		t.Fatalf("прочитать deleted: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted = %d, ожидается 1 (строка должна остаться)", deleted)
+	}
+
+	if err := e.svc.Delete(999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Delete отсутствующего: ожидалась ErrNotFound, получено %v", err)
+	}
+}
+
+func TestDepositValidation(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+
+	resID := createResource(t, e, sp)
+	cbID, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "minecraft:stick"})
+	if err != nil {
+		t.Fatalf("Create чекбокса: %v", err)
+	}
+
+	t.Run("count < 1", func(t *testing.T) {
+		if _, err := e.svc.Deposit(resID, 0); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("count=0: ожидалась ErrInvalidInput, получено %v", err)
+		}
+		if _, err := e.svc.Deposit(resID, -1); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("count=-1: ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+
+	t.Run("чекбокс", func(t *testing.T) {
+		if _, err := e.svc.Deposit(cbID, 1); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+
+	t.Run("нет склада", func(t *testing.T) {
+		id := insertTaskRaw(t, e.db, 0, "minecraft:stick", nil, 0)
+		if _, err := e.svc.Deposit(id, 1); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+
+	t.Run("пустой item_id", func(t *testing.T) {
+		id := insertTaskRaw(t, e.db, 0, "", ptr(sp), 0)
+		if _, err := e.svc.Deposit(id, 1); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+
+	t.Run("неизвестная задача", func(t *testing.T) {
+		if _, err := e.svc.Deposit(999, 1); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("ожидалась ErrNotFound, получено %v", err)
+		}
+	})
+}
+
+func TestDepositHappy(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+	id := createResource(t, e, sp)
+
+	got, err := e.svc.Deposit(id, 7)
+	if err != nil {
+		t.Fatalf("Deposit: %v", err)
+	}
+	if got.ItemCount != 7 {
+		t.Fatalf("ItemCount = %d, ожидается 7", got.ItemCount)
+	}
+
+	got, err = e.svc.Deposit(id, 3)
+	if err != nil {
+		t.Fatalf("второй Deposit: %v", err)
+	}
+	if got.ItemCount != 10 {
+		t.Fatalf("ItemCount = %d, ожидается 10", got.ItemCount)
+	}
+
+	var count int64
+	if err := e.db.QueryRow(
+		"SELECT item_count FROM stockpile_resources WHERE stockpile_id = ? AND item_id = ?", sp, "minecraft:stick",
+	).Scan(&count); err != nil {
+		t.Fatalf("прочитать ресурс склада: %v", err)
+	}
+	if count != 10 {
+		t.Fatalf("ресурс склада = %d, ожидается 10", count)
+	}
+
+	task, err := e.svc.GetByID(id)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if task.ItemCount != 10 {
+		t.Fatalf("item_count задачи = %d, ожидается 10", task.ItemCount)
+	}
+}
+
+func TestListCountByUser(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+
+	ids := make([]int64, 0, 3)
+	for i := 0; i < 3; i++ {
+		id, err := e.svc.Create(model.CreateTaskInput{
+			Name:         fmt.Sprintf("задача %d", i),
+			IsCheckbox:   true,
+			IconItemName: "minecraft:stick",
+		})
+		if err != nil {
+			t.Fatalf("Create задачи %d: %v", i, err)
+		}
+		ids = append(ids, id)
+	}
+
+	if err := e.svc.Delete(ids[2]); err != nil {
+		t.Fatalf("Delete третьей задачи: %v", err)
+	}
+
+	for _, id := range ids {
+		if _, err := e.db.Exec("INSERT INTO task_participants (task_id, user_id) VALUES (?, ?)", id, int64(7)); err != nil {
+			t.Fatalf("вставить участника: %v", err)
+		}
+	}
+
+	if n, err := e.svc.Count(); err != nil || n != 2 {
+		t.Fatalf("Count = %d (err=%v), ожидается 2 (удалённая не считается)", n, err)
+	}
+
+	list, err := e.svc.ListPaged(10, 0)
+	if err != nil {
+		t.Fatalf("ListPaged: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("ListPaged: %d записей, ожидается 2", len(list))
+	}
+
+	mine, err := e.svc.ListPagedByUser(10, 0, 7)
+	if err != nil {
+		t.Fatalf("ListPagedByUser: %v", err)
+	}
+	if len(mine) != 2 {
+		t.Fatalf("ListPagedByUser: %d записей, ожидается 2", len(mine))
+	}
+
+	if n, err := e.svc.CountByUser(7); err != nil || n != 2 {
+		t.Fatalf("CountByUser(7) = %d (err=%v), ожидается 2", n, err)
+	}
+	if n, err := e.svc.CountByUser(8); err != nil || n != 0 {
+		t.Fatalf("CountByUser(8) = %d (err=%v), ожидается 0", n, err)
+	}
+}

@@ -1,0 +1,182 @@
+package stockpiles
+
+import (
+	"errors"
+	"testing"
+
+	"backend/internal/testdb"
+	model "backend/model/stockpiles"
+	repo "backend/repository/stockpiles"
+)
+
+// ptr возвращает указатель на переданное значение.
+func ptr[T any](v T) *T { return &v }
+
+// newService собирает сервис складов поверх тестовой БД.
+func newService(t *testing.T) *StockpilesService {
+	t.Helper()
+	return New(repo.New(testdb.New(t)))
+}
+
+// validStockpile возвращает валидную складскую позицию.
+func validStockpile() model.Stockpile {
+	return model.Stockpile{
+		Name:      "база",
+		Dimension: "minecraft:overworld",
+		IconName:  "minecraft:chest",
+		X:         1,
+		Y:         64,
+		Z:         2,
+	}
+}
+
+func TestCreateValidation(t *testing.T) {
+	svc := newService(t)
+
+	tests := []struct {
+		name string
+		in   model.Stockpile
+	}{
+		{name: "пустое имя", in: model.Stockpile{Name: "", Dimension: "minecraft:overworld"}},
+		{name: "имя из пробелов", in: model.Stockpile{Name: "   ", Dimension: "minecraft:overworld"}},
+		{name: "пустой dimension", in: model.Stockpile{Name: "база", Dimension: ""}},
+		{name: "dimension из пробелов", in: model.Stockpile{Name: "база", Dimension: "   "}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := svc.Create(tc.in); !errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("Create: ожидалась ErrInvalidInput, получено %v", err)
+			}
+		})
+	}
+}
+
+func TestCreateGetListCount(t *testing.T) {
+	svc := newService(t)
+
+	first, err := svc.Create(validStockpile())
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if first.ID < 1 {
+		t.Fatalf("ID = %d, ожидается положительный", first.ID)
+	}
+	if first.UpdatedAt.IsZero() {
+		t.Fatal("UpdatedAt пустой")
+	}
+
+	got, err := svc.GetByID(first.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.Name != first.Name || got.Dimension != first.Dimension || got.IconName != first.IconName {
+		t.Fatalf("GetByID = %+v, ожидается %+v", got, first)
+	}
+
+	second := validStockpile()
+	second.Name = "вторая"
+	if _, err := svc.Create(second); err != nil {
+		t.Fatalf("Create второго: %v", err)
+	}
+
+	list, err := svc.List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("List: %d записей, ожидается 2", len(list))
+	}
+
+	paged, err := svc.ListPaged(10, 0)
+	if err != nil {
+		t.Fatalf("ListPaged: %v", err)
+	}
+	if len(paged) != 2 {
+		t.Fatalf("ListPaged: %d записей, ожидается 2", len(paged))
+	}
+
+	if n, err := svc.Count(); err != nil || n != 2 {
+		t.Fatalf("Count = %d (err=%v), ожидается 2", n, err)
+	}
+}
+
+func TestListEmptyNonNil(t *testing.T) {
+	svc := newService(t)
+
+	list, err := svc.List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if list == nil {
+		t.Fatal("List вернул nil, ожидался пустой не-nil слайс")
+	}
+	if len(list) != 0 {
+		t.Fatalf("List: %d записей, ожидается 0", len(list))
+	}
+}
+
+func TestGetByIDNotFound(t *testing.T) {
+	svc := newService(t)
+
+	if _, err := svc.GetByID(999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetByID: ожидалась ErrNotFound, получено %v", err)
+	}
+}
+
+func TestUpdate(t *testing.T) {
+	svc := newService(t)
+
+	created, err := svc.Create(validStockpile())
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	t.Run("нет полей", func(t *testing.T) {
+		if _, err := svc.Update(created.ID, model.UpdateStockpileInput{}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+
+	t.Run("dimension из пробелов", func(t *testing.T) {
+		if _, err := svc.Update(created.ID, model.UpdateStockpileInput{Dimension: ptr("   ")}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+
+	t.Run("успешное обновление", func(t *testing.T) {
+		updated, err := svc.Update(created.ID, model.UpdateStockpileInput{Name: ptr("новое"), X: ptr(9.0)})
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if updated.Name != "новое" || updated.X != 9.0 {
+			t.Fatalf("Update = %+v, ожидается Name=новое X=9", updated)
+		}
+	})
+
+	t.Run("не найдено", func(t *testing.T) {
+		if _, err := svc.Update(999, model.UpdateStockpileInput{Name: ptr("x")}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("ожидалась ErrNotFound, получено %v", err)
+		}
+	})
+}
+
+func TestDelete(t *testing.T) {
+	svc := newService(t)
+
+	created, err := svc.Create(validStockpile())
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if err := svc.Delete(created.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := svc.GetByID(created.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("после Delete GetByID: ожидалась ErrNotFound, получено %v", err)
+	}
+
+	if err := svc.Delete(999); err != nil {
+		t.Fatalf("Delete отсутствующего вернул ошибку: %v", err)
+	}
+}

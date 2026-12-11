@@ -1,0 +1,577 @@
+package tasks
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	"backend/dto"
+	"backend/internal/testdb"
+	"backend/lib"
+	authmodel "backend/model/auth"
+	regrepo "backend/repository/item_registry"
+	projectsrepo "backend/repository/projects"
+	resourcesrepo "backend/repository/stockpile_resources"
+	stockpilesrepo "backend/repository/stockpiles"
+	tasksrepo "backend/repository/tasks"
+	projectsvc "backend/services/projects"
+	resourcesvc "backend/services/stockpile_resources"
+	svc "backend/services/tasks"
+)
+
+// newTestMux собирает полную реальную проводку задач на in-memory БД.
+func newTestMux(t *testing.T) (*http.ServeMux, *sql.DB) {
+	t.Helper()
+
+	db := testdb.New(t)
+	reg := regrepo.New(db)
+	resources := resourcesvc.New(resourcesrepo.New(db), stockpilesrepo.New(db), reg)
+	projects := projectsvc.New(projectsrepo.New(db))
+	tasksSvc := svc.New(tasksrepo.New(db), resources, reg, projects)
+
+	ctrl := New(tasksSvc)
+	mux := http.NewServeMux()
+	ctrl.Register(mux)
+	return mux, db
+}
+
+// do отправляет запрос через mux и возвращает recorder.
+func do(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// doAs отправляет запрос с аутентифицированным пользователем в контексте.
+func doAs(t *testing.T, h http.Handler, user authmodel.User, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req = req.WithContext(lib.WithUser(req.Context(), user))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// decode разбирает тело ответа в значение типа T.
+func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+
+	var v T
+	if err := json.NewDecoder(rec.Body).Decode(&v); err != nil {
+		t.Fatalf("декодировать тело: %v (body=%q)", err, rec.Body.String())
+	}
+	return v
+}
+
+// insertItem вставляет локализацию предмета в реестр.
+func insertItem(t *testing.T, db *sql.DB, itemID, name string) {
+	t.Helper()
+
+	if _, err := db.Exec(
+		`INSERT INTO item_localizations (lang, item_id, item_name) VALUES ('ru', ?, ?)`,
+		itemID, name); err != nil {
+		t.Fatalf("вставить предмет: %v", err)
+	}
+}
+
+// insertStockpile вставляет склад и возвращает его id.
+func insertStockpile(t *testing.T, db *sql.DB) int64 {
+	t.Helper()
+
+	res, err := db.Exec(
+		`INSERT INTO stockpiles (name, dimension, icon_name, x, y, z) VALUES ('Склад', 'minecraft:overworld', 'minecraft:chest', 0, 64, 0)`)
+	if err != nil {
+		t.Fatalf("вставить склад: %v", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("получить id склада: %v", err)
+	}
+	return id
+}
+
+// insertTaskRow вставляет задачу напрямую и возвращает её id.
+func insertTaskRow(t *testing.T, db *sql.DB, name string) int64 {
+	t.Helper()
+
+	res, err := db.Exec(
+		`INSERT INTO tasks (name, icon_item_name, is_checkbox) VALUES (?, '', 0)`, name)
+	if err != nil {
+		t.Fatalf("вставить задачу: %v", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("получить id задачи: %v", err)
+	}
+	return id
+}
+
+// insertParticipant добавляет пользователя в участники задачи.
+func insertParticipant(t *testing.T, db *sql.DB, taskID, userID int64) {
+	t.Helper()
+
+	if _, err := db.Exec(
+		`INSERT INTO task_participants (task_id, user_id) VALUES (?, ?)`, taskID, userID); err != nil {
+		t.Fatalf("вставить участника: %v", err)
+	}
+}
+
+// itoa переводит id в строку.
+func itoa(id int64) string {
+	return strconv.FormatInt(id, 10)
+}
+
+// createCheckbox создаёт checkbox-задачу через API и возвращает её id.
+func createCheckbox(t *testing.T, mux http.Handler, db *sql.DB) int64 {
+	t.Helper()
+
+	insertItem(t, db, "minecraft:stick", "Палка")
+	rec := do(t, mux, http.MethodPost, "/api/tasks", `{"name":"Чек","is_checkbox":true,"icon_item_name":"minecraft:stick"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("создать checkbox-задачу: статус %d", rec.Code)
+	}
+	return decode[dto.TaskDTO](t, rec).ID
+}
+
+func TestParseMineFlag(t *testing.T) {
+	tests := []struct {
+		name    string
+		query   string
+		want    bool
+		wantErr bool
+	}{
+		{"нет параметра", "", false, false},
+		{"false", "mine=false", false, false},
+		{"0", "mine=0", false, false},
+		{"true", "mine=true", true, false},
+		{"1", "mine=1", true, false},
+		{"пустое значение", "mine=", false, true},
+		{"мусор", "mine=maybe", false, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/tasks", nil)
+			if tc.query != "" {
+				req.URL.RawQuery = tc.query
+			}
+
+			got, err := parseMineFlag(req)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ожидалась ошибка, получено %v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("mine = %v, ожидается %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTasksList(t *testing.T) {
+	mux, _ := newTestMux(t)
+	user := authmodel.User{ID: 1, Nickname: "neo"}
+
+	t.Run("без пользователя", func(t *testing.T) {
+		rec := do(t, mux, http.MethodGet, "/api/tasks", "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusUnauthorized)
+		}
+	})
+
+	t.Run("с пользователем", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.TotalAll != 0 || page.TotalMine != 0 {
+			t.Fatalf("total_all=%d total_mine=%d, ожидается 0 и 0", page.TotalAll, page.TotalMine)
+		}
+		if page.Page != lib.DefaultPage || page.PageSize != lib.DefaultPageSize {
+			t.Fatalf("page=%d page_size=%d, ожидается %d и %d",
+				page.Page, page.PageSize, lib.DefaultPage, lib.DefaultPageSize)
+		}
+	})
+
+	t.Run("битая пагинация", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks?page=0", "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("битый mine", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks?mine=maybe", "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("mine без участия", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks?mine=1", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.TotalMine != 0 || len(page.Items) != 0 {
+			t.Fatalf("total_mine=%d len(items)=%d, ожидается 0 и 0", page.TotalMine, len(page.Items))
+		}
+	})
+}
+
+// TestTasksListWithData проверяет фильтр mine и счётчики на непустой БД:
+// пользователь участвует лишь в части задач, поэтому total_mine < total_all.
+func TestTasksListWithData(t *testing.T) {
+	mux, db := newTestMux(t)
+	user := authmodel.User{ID: 42, Nickname: "neo"}
+
+	ids := make([]int64, 0, 5)
+	for i := 0; i < 5; i++ {
+		ids = append(ids, insertTaskRow(t, db, "Задача "+itoa(int64(i))))
+	}
+	insertParticipant(t, db, ids[0], user.ID)
+	insertParticipant(t, db, ids[3], user.ID)
+
+	t.Run("все задачи", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.TotalAll != 5 || page.TotalMine != 2 || page.Total != 5 {
+			t.Fatalf("total_all=%d total_mine=%d total=%d, ожидается 5/2/5",
+				page.TotalAll, page.TotalMine, page.Total)
+		}
+		if len(page.Items) != 5 {
+			t.Fatalf("len(items)=%d, ожидается 5", len(page.Items))
+		}
+		if page.Page != 1 || page.PageSize != 6 || page.TotalPages != 1 {
+			t.Fatalf("page=%d page_size=%d total_pages=%d, ожидается 1/6/1",
+				page.Page, page.PageSize, page.TotalPages)
+		}
+	})
+
+	t.Run("пагинация", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks?page=2&page_size=2", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.TotalAll != 5 || page.TotalMine != 2 || page.TotalPages != 3 {
+			t.Fatalf("total_all=%d total_mine=%d total_pages=%d, ожидается 5/2/3",
+				page.TotalAll, page.TotalMine, page.TotalPages)
+		}
+		if page.Page != 2 || page.PageSize != 2 || len(page.Items) != 2 {
+			t.Fatalf("page=%d page_size=%d len(items)=%d, ожидается 2/2/2",
+				page.Page, page.PageSize, len(page.Items))
+		}
+	})
+
+	t.Run("mine", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks?mine=1", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.TotalAll != 5 || page.TotalMine != 2 || page.Total != 2 {
+			t.Fatalf("total_all=%d total_mine=%d total=%d, ожидается 5/2/2",
+				page.TotalAll, page.TotalMine, page.Total)
+		}
+		if len(page.Items) != 2 {
+			t.Fatalf("len(items)=%d, ожидается 2", len(page.Items))
+		}
+		if page.Items[0].ID != ids[0] || page.Items[1].ID != ids[3] {
+			t.Fatalf("items = [%d %d], ожидается [%d %d]",
+				page.Items[0].ID, page.Items[1].ID, ids[0], ids[3])
+		}
+	})
+
+	t.Run("mine пагинация", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks?mine=1&page_size=1&page=2", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.TotalMine != 2 || page.TotalPages != 2 || page.Page != 2 {
+			t.Fatalf("total_mine=%d total_pages=%d page=%d, ожидается 2/2/2",
+				page.TotalMine, page.TotalPages, page.Page)
+		}
+		if len(page.Items) != 1 || page.Items[0].ID != ids[3] {
+			t.Fatalf("items=%+v, ожидается одна задача id=%d", page.Items, ids[3])
+		}
+	})
+
+	t.Run("mine без участия", func(t *testing.T) {
+		other := authmodel.User{ID: 7, Nickname: "trinity"}
+		rec := doAs(t, mux, other, http.MethodGet, "/api/tasks?mine=1", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.TotalMine != 0 || page.TotalAll != 5 || len(page.Items) != 0 {
+			t.Fatalf("total_mine=%d total_all=%d len(items)=%d, ожидается 0/5/0",
+				page.TotalMine, page.TotalAll, len(page.Items))
+		}
+	})
+}
+
+func TestTasksCreate(t *testing.T) {
+	t.Run("checkbox", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		insertItem(t, db, "minecraft:stick", "Палка")
+
+		rec := do(t, mux, http.MethodPost, "/api/tasks", `{"name":"Чек","is_checkbox":true,"icon_item_name":"minecraft:stick"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusCreated)
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if got.ID == 0 || !got.IsCheckbox {
+			t.Fatalf("ответ = %+v, ожидается непустой id и is_checkbox=true", got)
+		}
+	})
+
+	t.Run("ресурсная", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		insertItem(t, db, "minecraft:stone", "Камень")
+
+		// stockpile_id=1 без строки склада в БД — намеренно: create не проверяет
+		// наличие склада (как и production-сервис), достаточно положительного id.
+		rec := do(t, mux, http.MethodPost, "/api/tasks", `{"name":"Копать","is_checkbox":false,"item_id":"minecraft:stone","stockpile_id":1}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusCreated)
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if got.ID == 0 || got.ItemID != "minecraft:stone" {
+			t.Fatalf("ответ = %+v, ожидается непустой id и item_id=minecraft:stone", got)
+		}
+	})
+
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"пустое имя", `{"name":"","is_checkbox":true,"icon_item_name":"minecraft:stick"}`},
+		{"неизвестный предмет", `{"name":"x","is_checkbox":false,"item_id":"minecraft:nope","stockpile_id":1}`},
+		{"ресурсная без склада", `{"name":"x","is_checkbox":false,"item_id":"minecraft:stone"}`},
+		{"ресурсная без предмета", `{"name":"x","is_checkbox":false,"stockpile_id":1}`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, db := newTestMux(t)
+			insertItem(t, db, "minecraft:stick", "Палка")
+			insertItem(t, db, "minecraft:stone", "Камень")
+
+			rec := do(t, mux, http.MethodPost, "/api/tasks", tc.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+			}
+		})
+	}
+
+	t.Run("битый json", func(t *testing.T) {
+		mux, _ := newTestMux(t)
+		rec := do(t, mux, http.MethodPost, "/api/tasks", `{`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+}
+
+func TestTasksGetByID(t *testing.T) {
+	mux, db := newTestMux(t)
+	id := createCheckbox(t, mux, db)
+
+	t.Run("найдена", func(t *testing.T) {
+		rec := do(t, mux, http.MethodGet, "/api/tasks/"+itoa(id), "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if got.ID != id {
+			t.Fatalf("id = %d, ожидается %d", got.ID, id)
+		}
+	})
+
+	t.Run("не найдена", func(t *testing.T) {
+		rec := do(t, mux, http.MethodGet, "/api/tasks/999", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("некорректный id", func(t *testing.T) {
+		rec := do(t, mux, http.MethodGet, "/api/tasks/abc", "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+}
+
+func TestTasksUpdate(t *testing.T) {
+	mux, db := newTestMux(t)
+	id := createCheckbox(t, mux, db)
+
+	t.Run("успешно", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/tasks/"+itoa(id), `{"name":"Новое"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if got.Name != "Новое" {
+			t.Fatalf("name = %q, ожидается Новое", got.Name)
+		}
+	})
+
+	t.Run("не найдена", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/tasks/999", `{"name":"x"}`)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("пустое тело", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/tasks/"+itoa(id), `{}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("битый json", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/tasks/"+itoa(id), `{`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+}
+
+func TestTasksDeposit(t *testing.T) {
+	mux, db := newTestMux(t)
+	stockID := insertStockpile(t, db)
+	insertItem(t, db, "minecraft:stone", "Камень")
+
+	rec := do(t, mux, http.MethodPost, "/api/tasks", `{"name":"Копать","is_checkbox":false,"item_id":"minecraft:stone","stockpile_id":`+itoa(stockID)+`}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("создать ресурсную задачу: статус %d", rec.Code)
+	}
+	id := decode[dto.TaskDTO](t, rec).ID
+	base := "/api/tasks/" + itoa(id) + "/deposit"
+
+	t.Run("пополнение", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPost, base, `{"count":5}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if got.ItemCount != 5 {
+			t.Fatalf("item_count = %d, ожидается 5", got.ItemCount)
+		}
+
+		var resourceCount int64
+		if err := db.QueryRow(
+			`SELECT item_count FROM stockpile_resources WHERE stockpile_id = ? AND item_id = ?`,
+			stockID, "minecraft:stone").Scan(&resourceCount); err != nil {
+			t.Fatalf("прочитать ресурс склада: %v", err)
+		}
+		if resourceCount != 5 {
+			t.Fatalf("ресурс склада = %d, ожидается 5", resourceCount)
+		}
+	})
+
+	t.Run("нулевое количество", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPost, base, `{"count":0}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("checkbox-задача", func(t *testing.T) {
+		checkboxID := createCheckbox(t, mux, db)
+		rec := do(t, mux, http.MethodPost, "/api/tasks/"+itoa(checkboxID)+"/deposit", `{"count":1}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("задача не найдена", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPost, "/api/tasks/999/deposit", `{"count":1}`)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("битый json", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPost, base, `{`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+}
+
+func TestTasksDelete(t *testing.T) {
+	mux, db := newTestMux(t)
+	id := createCheckbox(t, mux, db)
+
+	t.Run("удаление", func(t *testing.T) {
+		rec := do(t, mux, http.MethodDelete, "/api/tasks/"+itoa(id), "")
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNoContent)
+		}
+	})
+
+	t.Run("повторное удаление", func(t *testing.T) {
+		rec := do(t, mux, http.MethodDelete, "/api/tasks/"+itoa(id), "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("некорректный id", func(t *testing.T) {
+		rec := do(t, mux, http.MethodDelete, "/api/tasks/abc", "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+}
+
+func TestWriteServiceError(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"не найдено", svc.ErrNotFound, http.StatusNotFound},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
+		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeServiceError(rec, tc.err)
+
+			if rec.Code != tc.want {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
+			}
+			body := decode[map[string]string](t, rec)
+			if _, ok := body["error"]; !ok {
+				t.Fatalf("в теле нет ключа error: %v", body)
+			}
+		})
+	}
+}

@@ -15,8 +15,8 @@ export const stockpileResourceKeys = {
   all: ['stockpileResources'] as const,
   /**
    * Ключ списка ресурсов склада. Без query — 3-элементный ключ (полный список),
-   * с непустым trimmed query — 4-элементный (поиск). Префикс `list(stockpileId)`
-   * покрывает оба варианта при инвалидации мутациями депозита/вывода.
+   * с непустым trimmed query — 4-элементный (поиск). Мутации депозита/вывода
+   * инвалидируют `stockpileResourceKeys.all` — общий префикс обоих вариантов.
    */
   list: (stockpileId: number, query?: string) =>
     query

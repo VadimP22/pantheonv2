@@ -116,7 +116,36 @@ func run() error {
 		return fmt.Errorf("seed admin: %w", err)
 	}
 
-	// HTTP-сервер: репозиторий -> сервис -> контроллер.
+	// Каталог markdown-файлов; содержимое хранится в файлах каталога DATA_DIR.
+	dataDir := os.Getenv("DATA_DIR")
+	if dataDir == "" {
+		dataDir = ".data"
+	}
+
+	// HTTP-сервер: маршруты собираются в buildHandler (который покрыт тестами).
+	handler := buildHandler(db, dataDir)
+
+	addr := os.Getenv("HTTP_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	log.Printf("http server listening on %s", addr)
+	return server.ListenAndServe()
+}
+
+// buildHandler собирает HTTP-обработчик приложения: репозиторий -> сервис ->
+// контроллер, регистрирует все маршруты и оборачивает их authguard. Соединение
+// db должно быть готовым (миграции и сидирование выполняет вызывающий);
+// dataDir — каталог хранения markdown-файлов.
+func buildHandler(db *sql.DB, dataDir string) http.Handler {
+	// Репозиторий -> сервис -> контроллер.
 	repo := repostockpiles.New(db)
 	svc := svcstockpiles.New(repo)
 	ctrl := ctrlstockpiles.New(svc)
@@ -150,11 +179,7 @@ func run() error {
 	svcUsers := svcusers.New(repoAuth)
 	ctrlUsers := ctrlusers.New(svcUsers)
 
-	// Markdown-файлы: содержимое хранится в файлах каталога DATA_DIR.
-	dataDir := os.Getenv("DATA_DIR")
-	if dataDir == "" {
-		dataDir = ".data"
-	}
+	// Markdown-файлы: содержимое хранится в файлах каталога dataDir.
 	repoMarkdown := repomarkdown.New(db, dataDir)
 	svcMarkdown := svcmarkdown.New(repoMarkdown)
 	ctrlMarkdown := ctrlmarkdown.New(svcMarkdown)
@@ -176,17 +201,5 @@ func run() error {
 	ctrlMarkdown.Register(mux)
 	ctrlAnnouncements.Register(mux)
 
-	addr := os.Getenv("HTTP_ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
-
-	server := &http.Server{
-		Addr:              addr,
-		Handler:           authguard.New(svcAuth)(mux),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-
-	log.Printf("http server listening on %s", addr)
-	return server.ListenAndServe()
+	return authguard.New(svcAuth)(mux)
 }

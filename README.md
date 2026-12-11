@@ -85,3 +85,15 @@ npm run build     # tsc -b && vite build
 npm run lint      # eslint
 npm run generate  # tygo generate — перегенерировать TS-типы из Go-DTO
 ```
+
+## Тесты
+
+**Backend** (из `backend/`):
+
+```sh
+go test ./...
+```
+
+Тесты работают на in-memory SQLite через хелпер `backend/internal/testdb`
+(`testdb.New(t)`): применяются реальные миграции `backend/migrations`, БД живёт в одном
+соединении. Запускать отдельный сервер или готовить файл БД не требуется.
