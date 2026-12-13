@@ -14,13 +14,9 @@ import { useUsersCount } from '../hooks/useUsersCount.ts'
 import styles from './OverviewCards.module.css'
 
 interface StatCard {
-  /** Иконка из mcicons. */
   icon: IconDefinition
-  /** Подпись на карточке. */
   label: string
-  /** Значение (число). */
   value: number | string
-  /** true — значение загружается (показать «…»). */
   loading?: boolean
 }
 

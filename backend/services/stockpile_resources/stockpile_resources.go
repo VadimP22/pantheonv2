@@ -1,7 +1,3 @@
-// Package stockpile_resources реализует сервисный слой для ресурсов склада.
-// Сервис инкапсулирует правила изменения количеств (deposit/withdraw),
-// сортировку списка ресурсов и синхронизацию конкурентных операций,
-// работая напрямую с типами модели.
 package stockpile_resources
 
 import (
@@ -18,34 +14,23 @@ import (
 	stockpilesrepo "backend/repository/stockpiles"
 )
 
-// Ошибки уровня сервиса.
 var (
-	// ErrNotFound — склад или ресурс не найден.
-	ErrNotFound = errors.New("stockpile_resources: not found")
-	// ErrInvalidInput — невалидные данные запроса.
+	ErrNotFound     = errors.New("stockpile_resources: not found")
 	ErrInvalidInput = errors.New("stockpile_resources: invalid input")
-	// ErrInsufficient — на складе меньше ресурса, чем просят списать.
 	ErrInsufficient = errors.New("stockpile_resources: insufficient amount")
 )
 
-// StockpileResourcesService обеспечивает операции пополнения/списания ресурсов склада.
 type StockpileResourcesService struct {
 	resources  *repo.StockpileResourcesRepository
 	stockpiles *stockpilesrepo.StockpilesRepository
 	reg        *regrepo.ItemRegistryRepository
-	// mu сериализует операции mutate/read, чтобы deposit/withdraw не гонялись
-	// между чтением текущего количества и записью нового.
-	mu sync.Mutex
+	mu         sync.Mutex
 }
 
-// New возвращает новый StockpileResourcesService поверх репозиториев ресурсов, складов и реестра предметов.
 func New(resources *repo.StockpileResourcesRepository, stockpiles *stockpilesrepo.StockpilesRepository, reg *regrepo.ItemRegistryRepository) *StockpileResourcesService {
 	return &StockpileResourcesService{resources: resources, stockpiles: stockpiles, reg: reg}
 }
 
-// Deposit вносит count единиц ресурса itemID на склад stockpileID.
-// Если записи для пары «склад + ресурс» нет, она создаётся; если есть —
-// количество увеличивается. Возвращает актуальное состояние записи.
 func (s *StockpileResourcesService) Deposit(stockpileID int64, itemID string, count int64) (model.StockpileResource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -100,9 +85,6 @@ func (s *StockpileResourcesService) Deposit(stockpileID int64, itemID string, co
 	return *rec, nil
 }
 
-// Withdraw списывает count единиц ресурса itemID со склада stockpileID.
-// Если ресурса не хватает, возвращается ErrInsufficient; если после списания
-// количество становится нулевым, запись удаляется.
 func (s *StockpileResourcesService) Withdraw(stockpileID int64, itemID string, count int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -148,13 +130,6 @@ func (s *StockpileResourcesService) Withdraw(stockpileID int64, itemID string, c
 	return nil
 }
 
-// ListByStockpile возвращает ресурсы склада, упорядоченные по убыванию количества.
-// Если query (после трима) непуст, список фильтруется: ресурс остаётся, если
-// item_name хотя бы одной его локализации (любой язык) содержит query, или его
-// item_id содержит query; сопоставление регистронезависимое, выполняется в Go.
-// При пустом или whitespace-only query реестр локализаций не читается —
-// поведение в точности как без поиска. Неизвестный склад — ErrNotFound;
-// не-положительный id — ErrInvalidInput; пустой результат — пустой не-nil слайс.
 func (s *StockpileResourcesService) ListByStockpile(stockpileID int64, query string) ([]model.StockpileResource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -190,9 +165,6 @@ func (s *StockpileResourcesService) ListByStockpile(stockpileID int64, query str
 	return items, nil
 }
 
-// filterByQuery оставляет только ресурсы, совпавшие с запросом: по item_name
-// любой локализации (любой язык, дедуп по item_id) или по item_id самой строки —
-// независимо от реестра. ql — уже приведённый к нижнему регистру непустой запрос.
 func (s *StockpileResourcesService) filterByQuery(items []model.StockpileResource, ql string) ([]model.StockpileResource, error) {
 	candidates, err := s.reg.AllLocalizations()
 	if err != nil {
@@ -215,7 +187,6 @@ func (s *StockpileResourcesService) filterByQuery(items []model.StockpileResourc
 	return filtered, nil
 }
 
-// validate проверяет аргументы операции и возвращает нормализованный itemID.
 func (s *StockpileResourcesService) validate(stockpileID int64, itemID string, count int64) (string, error) {
 	if stockpileID < 1 {
 		return "", fmt.Errorf("%w: stockpile id must be positive", ErrInvalidInput)
@@ -233,7 +204,6 @@ func (s *StockpileResourcesService) validate(stockpileID int64, itemID string, c
 	return trimmed, nil
 }
 
-// ensureStockpile проверяет существование склада с указанным id.
 func (s *StockpileResourcesService) ensureStockpile(id int64) error {
 	_, err := s.stockpiles.GetByID(id)
 	switch {
@@ -246,7 +216,6 @@ func (s *StockpileResourcesService) ensureStockpile(id int64) error {
 	}
 }
 
-// find ищет запись по паре «склад + предмет». Возвращает nil, nil при отсутствии.
 func (s *StockpileResourcesService) find(stockpileID int64, itemID string) (*model.StockpileResource, error) {
 	rec, err := s.resources.GetByStockpileAndItem(stockpileID, itemID)
 	if err != nil {

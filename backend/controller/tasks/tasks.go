@@ -1,6 +1,3 @@
-// Package tasks реализует HTTP-контроллер для задач.
-// Контроллер — единственное место, где модель преобразуется в DTO (и наоборот);
-// параметры запроса разбираются здесь же. Реализация на стандартной net/http.
 package tasks
 
 import (
@@ -14,7 +11,6 @@ import (
 	svc "backend/services/tasks"
 )
 
-// Паттерны маршрутов контроллера со служебным префиксом /api.
 const (
 	tasksListPattern    = "GET /api/tasks"
 	tasksCreatePattern  = "POST /api/tasks"
@@ -24,17 +20,14 @@ const (
 	tasksDeletePattern  = "DELETE /api/tasks/{id}"
 )
 
-// TasksController обрабатывает HTTP-запросы к ресурсу tasks.
 type TasksController struct {
 	svc *svc.TasksService
 }
 
-// New возвращает новый TasksController поверх предоставленного сервиса.
 func New(s *svc.TasksService) *TasksController {
 	return &TasksController{svc: s}
 }
 
-// Register регистрирует маршруты контроллера на переданном mux.
 func (c *TasksController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(tasksListPattern, c.handleList)
 	mux.HandleFunc(tasksCreatePattern, c.handleCreate)
@@ -44,7 +37,6 @@ func (c *TasksController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(tasksDeletePattern, c.handleDelete)
 }
 
-// handleCreate обрабатывает POST /api/tasks — создание записи.
 func (c *TasksController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var in dto.CreateTaskInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
@@ -66,14 +58,12 @@ func (c *TasksController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	lib.WriteJSON(w, http.StatusCreated, toDTO(m))
 }
 
-// parseMineFlag разбирает query-параметр mine.
-// Отсутствие параметра — режим «все задачи»; явное пустое значение — ошибка.
 func parseMineFlag(r *http.Request) (bool, error) {
 	values := r.URL.Query()
 	if !values.Has("mine") {
 		return false, nil
 	}
-	raw := values.Get("mine") // при повторных параметрах — первое значение
+	raw := values.Get("mine")
 	switch raw {
 	case "false", "0":
 		return false, nil
@@ -84,7 +74,6 @@ func parseMineFlag(r *http.Request) (bool, error) {
 	}
 }
 
-// handleList обрабатывает GET /api/tasks — страница задач с фильтром «мои задачи».
 func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 	page, pageSize, err := lib.ParseListQuery(r, lib.DefaultPage, lib.DefaultPageSize, lib.MaxPageSize)
 	if err != nil {
@@ -148,7 +137,6 @@ func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 	writeTaskPage(w, items, activeTotal, activeTotal, totalMine, page, pageSize)
 }
 
-// writeTaskPage формирует ответ страницы задач с обоими счётчиками.
 func writeTaskPage(w http.ResponseWriter, items []model.Task, total, totalAll, totalMine int64, page, pageSize int) {
 	totalPages := 0
 	if total > 0 {
@@ -165,7 +153,6 @@ func writeTaskPage(w http.ResponseWriter, items []model.Task, total, totalAll, t
 	})
 }
 
-// handleGetByID обрабатывает GET /api/tasks/{id}.
 func (c *TasksController) handleGetByID(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -181,7 +168,6 @@ func (c *TasksController) handleGetByID(w http.ResponseWriter, r *http.Request) 
 	lib.WriteJSON(w, http.StatusOK, toDTO(m))
 }
 
-// toDTO конвертирует модель в ответный DTO.
 func toDTO(m model.Task) dto.TaskDTO {
 	return dto.TaskDTO{
 		ID:              m.ID,
@@ -199,7 +185,6 @@ func toDTO(m model.Task) dto.TaskDTO {
 	}
 }
 
-// toDTOList конвертирует список моделей в список ответных DTO.
 func toDTOList(items []model.Task) []dto.TaskDTO {
 	out := make([]dto.TaskDTO, len(items))
 	for i, m := range items {
@@ -208,8 +193,6 @@ func toDTOList(items []model.Task) []dto.TaskDTO {
 	return out
 }
 
-// toCreateModel конвертирует DTO создания задачи в модель создания.
-// Единственная точка, где dto встречается с model; сервис dto не знает.
 func toCreateModel(in dto.CreateTaskInputDTO) model.CreateTaskInput {
 	return model.CreateTaskInput{
 		Name:            in.Name,
@@ -224,7 +207,6 @@ func toCreateModel(in dto.CreateTaskInputDTO) model.CreateTaskInput {
 	}
 }
 
-// toUpdateModel конвертирует DTO обновления в модель обновления.
 func toUpdateModel(in dto.UpdateTaskInputDTO) model.UpdateTaskInput {
 	return model.UpdateTaskInput{
 		Name:            in.Name,
@@ -239,7 +221,6 @@ func toUpdateModel(in dto.UpdateTaskInputDTO) model.UpdateTaskInput {
 	}
 }
 
-// handleUpdate обрабатывает PUT /api/tasks/{id} — частичное обновление.
 func (c *TasksController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -261,7 +242,6 @@ func (c *TasksController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	lib.WriteJSON(w, http.StatusOK, toDTO(m))
 }
 
-// handleDeposit обрабатывает POST /api/tasks/{id}/deposit — пополнение ресурсной задачи.
 func (c *TasksController) handleDeposit(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -283,7 +263,6 @@ func (c *TasksController) handleDeposit(w http.ResponseWriter, r *http.Request) 
 	lib.WriteJSON(w, http.StatusOK, toDTO(m))
 }
 
-// handleDelete обрабатывает DELETE /api/tasks/{id} — мягкое удаление задачи.
 func (c *TasksController) handleDelete(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -298,7 +277,6 @@ func (c *TasksController) handleDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// writeServiceError сопоставляет ошибки сервиса с HTTP-статусами.
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):

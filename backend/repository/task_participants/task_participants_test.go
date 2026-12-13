@@ -9,7 +9,6 @@ import (
 	model "backend/model/task_participants"
 )
 
-// newRepo открывает тестовую БД и возвращает репозиторий участников задач.
 func newRepo(t *testing.T) (*TaskParticipantsRepository, *sql.DB) {
 	t.Helper()
 
@@ -17,7 +16,6 @@ func newRepo(t *testing.T) (*TaskParticipantsRepository, *sql.DB) {
 	return New(db), db
 }
 
-// seedTask вставляет задачу сырым SQL и возвращает её id.
 func seedTask(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 
@@ -34,7 +32,6 @@ func seedTask(t *testing.T, db *sql.DB) int64 {
 	return id
 }
 
-// seedUser вставляет пользователя сырым SQL и возвращает его id.
 func seedUser(t *testing.T, db *sql.DB, nickname string) int64 {
 	t.Helper()
 

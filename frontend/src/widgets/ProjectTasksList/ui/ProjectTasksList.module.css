@@ -8,7 +8,6 @@
   line-height: 1.2;
 }
 
-/* Та же сетка колонок, что у TaskRow: задача / шкала(216px) / маркер(24px). */
 .headers {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 216px 24px;

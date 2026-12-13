@@ -7,18 +7,12 @@ import { formatCoordinates } from '../../../shared/lib/formatCoordinates.ts'
 import { useStockpiles } from '../hooks/useStockpiles.ts'
 import styles from './StockpileList.module.css'
 
-/** Количество карточек на странице: сетка 3×2. */
 const PAGE_SIZE = 6
 
 export interface StockpileListProps {
-  /** Внешние классы для корневого контейнера. */
   className?: string
 }
 
-/**
- * Виджет списка складов: самодостаточная сетка 3×2 с пагинацией.
- * Данные подгружаются с сервера через TanStack Query.
- */
 export function StockpileList({ className }: StockpileListProps) {
   const navigate = useNavigate()
   const [page, setPage] = useState(1)

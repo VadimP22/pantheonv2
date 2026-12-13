@@ -18,10 +18,8 @@ import type { StockpileDTO } from '../../../shared/generated/dto.ts'
 import type { ProjectDTO } from '../../../shared/generated/dto.ts'
 import styles from './CreateTaskPage.module.css'
 
-/** Идентификатор формы, чтобы кнопка «Создать» из слота хэдера могла её сабмитить. */
 const FORM_ID = 'create-task-form'
 
-/** Начальное состояние полей формы. */
 const initialFields = {
   name: '',
   description: '',
@@ -35,7 +33,6 @@ const initialFields = {
 }
 type Fields = typeof initialFields
 
-/** Страница создания новой задачи. */
 export function CreateTaskPage() {
   const navigate = useNavigate()
   const { mutate, isPending, isError, error } = useCreateTask()
@@ -45,7 +42,6 @@ export function CreateTaskPage() {
   const projects: ProjectDTO[] = projectsData?.items ?? []
   const [fields, setFields] = useState<Fields>(initialFields)
 
-  /** Флаг отсутствия выбранного склада при отправке ресурсной задачи. */
   const [showStockpileError, setShowStockpileError] = useState(false)
 
   const setField = (key: keyof Fields) => (value: string) =>

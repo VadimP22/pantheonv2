@@ -4,10 +4,6 @@ import { projectKeys } from '../../../shared/api/keys'
 import { createProject } from '../../../shared/api/projects'
 import type { CreateProjectInputDTO } from '../../../shared/generated/dto'
 
-/**
- * Мутация создания проекта.
- * onSuccess: инвалидация projectKeys.all + navigate('/projects').
- */
 export function useCreateProject() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()

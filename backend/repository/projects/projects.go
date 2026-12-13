@@ -21,16 +21,11 @@ const (
 	colTaskCount       = "task_count"
 	colProgressPercent = "progress_percent"
 
-	// unicodeLowerFunc — детерминированная SQL-функция Unicode-нижнего регистра.
-	unicodeLowerFunc = "pantheonv2_lower"
-	// nameContainsWhere — условие вхождения подстроки в имя без учёта регистра.
-	// Значение передаётся отдельным bound-параметром: % и _ остаются литералами.
+	unicodeLowerFunc  = "pantheonv2_lower"
 	nameContainsWhere = "WHERE instr(" + unicodeLowerFunc + "(" + colName + "), " +
 		unicodeLowerFunc + "(?)) > 0"
 )
 
-// init регистрирует Unicode-вариант lower() для всех соединений, открытых
-// после загрузки пакета. Регистрация на уровне драйвера не требует правок main.go.
 func init() {
 	sqlite.MustRegisterDeterministicScalarFunction(
 		unicodeLowerFunc,
@@ -74,17 +69,14 @@ func joinColumns(cols []string) string {
 	return out
 }
 
-// ProjectsRepository — репозиторий проектов.
 type ProjectsRepository struct {
 	db *sql.DB
 }
 
-// New создаёт репозиторий проектов.
 func New(db *sql.DB) *ProjectsRepository {
 	return &ProjectsRepository{db: db}
 }
 
-// Create вставляет проект и заполняет ID/UpdatedAt во входной модели.
 func (r *ProjectsRepository) Create(in *model.CreateProjectInput) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	res, err := r.db.Exec(
@@ -103,13 +95,11 @@ func (r *ProjectsRepository) Create(in *model.CreateProjectInput) error {
 	return nil
 }
 
-// GetByID возвращает проект по идентификатору.
 func (r *ProjectsRepository) GetByID(id int64) (*model.Project, error) {
 	row := r.db.QueryRow(buildSelect("WHERE "+colID+" = ?"), id)
 	return scanProject(row)
 }
 
-// ListPaged возвращает страницу проектов; непустой query фильтрует по имени.
 func (r *ProjectsRepository) ListPaged(limit, offset int, query string) ([]*model.Project, error) {
 	tail := "ORDER BY " + colID + " LIMIT ? OFFSET ?"
 	args := []any{limit, offset}
@@ -133,7 +123,6 @@ func (r *ProjectsRepository) ListPaged(limit, offset int, query string) ([]*mode
 	return out, nil
 }
 
-// Count возвращает общее число проектов с учётом фильтра по имени.
 func (r *ProjectsRepository) Count(query string) (int64, error) {
 	querySQL := "SELECT COUNT(*) FROM projects"
 	args := make([]any, 0, 1)
@@ -149,7 +138,6 @@ func (r *ProjectsRepository) Count(query string) (int64, error) {
 	return total, nil
 }
 
-// LinkTask связывает задачу с проектом.
 func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
 	_, err := r.db.Exec(
 		"INSERT INTO project_tasks (project_id, task_id) VALUES (?, ?)",

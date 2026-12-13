@@ -1,6 +1,3 @@
-// Package item_registry предоставляет доступ к реестру предметов Minecraft
-// (таблица item_localizations). Запись данных выполняется через langseed,
-// поэтому репозиторий read-only.
 package item_registry
 
 import (
@@ -10,7 +7,6 @@ import (
 	model "backend/model/item_registry"
 )
 
-// Имена колонок таблицы item_localizations, используемые в запросах.
 const (
 	colID       = "id"
 	colLang     = "lang"
@@ -18,7 +14,6 @@ const (
 	colItemName = "item_name"
 )
 
-// listColumns перечисляет все колонки, сканируемые при чтении записи.
 var listColumns = []string{
 	colID,
 	colLang,
@@ -26,21 +21,14 @@ var listColumns = []string{
 	colItemName,
 }
 
-// ItemRegistryRepository обеспечивает операции чтения над таблицей item_localizations.
-// Запись данных выполняется через langseed, поэтому методов изменения нет.
 type ItemRegistryRepository struct {
 	db *sql.DB
 }
 
-// New возвращает новый ItemRegistryRepository, работающий через предоставленное соединение с БД.
 func New(db *sql.DB) *ItemRegistryRepository {
 	return &ItemRegistryRepository{db: db}
 }
 
-// AllLocalizations возвращает все записи таблицы item_localizations,
-// упорядоченные по item_id, затем по lang. При пустой таблице возвращается
-// пустой не-nil слайс. Запись данных выполняется через langseed, поэтому
-// метод read-only.
 func (r *ItemRegistryRepository) AllLocalizations() ([]model.ItemLocalization, error) {
 	query := buildSelect("ORDER BY " + colItemID + ", " + colLang)
 
@@ -64,9 +52,6 @@ func (r *ItemRegistryRepository) AllLocalizations() ([]model.ItemLocalization, e
 	return out, nil
 }
 
-// GetByItemID возвращает локализацию по паре «язык + предмет».
-// Если запись не найдена, возвращается ошибка, оборачивающая sql.ErrNoRows —
-// вызов решает, как её обработать.
 func (r *ItemRegistryRepository) GetByItemID(lang, itemID string) (*model.ItemLocalization, error) {
 	query := buildSelect("WHERE " + colLang + " = ? AND " + colItemID + " = ?")
 
@@ -79,8 +64,6 @@ func (r *ItemRegistryRepository) GetByItemID(lang, itemID string) (*model.ItemLo
 	return &rec, nil
 }
 
-// ExistsByItemID проверяет, что предмет с указанным id присутствует
-// в реестре (на любом языке).
 func (r *ItemRegistryRepository) ExistsByItemID(itemID string) (bool, error) {
 	const query = `SELECT EXISTS (SELECT 1 FROM item_localizations WHERE item_id = ?)`
 
@@ -91,8 +74,6 @@ func (r *ItemRegistryRepository) ExistsByItemID(itemID string) (bool, error) {
 	return exists, nil
 }
 
-// buildSelect собирает SELECT-запрос со списком всех колонок и опциональным хвостом
-// (WHERE/ORDER BY). Использует listColumns, чтобы списки не расходились с колонками.
 func buildSelect(tail string) string {
 	const from = "FROM item_localizations"
 	if tail == "" {
@@ -101,7 +82,6 @@ func buildSelect(tail string) string {
 	return "SELECT " + join(listColumns) + " " + from + " " + tail
 }
 
-// join объединяет имена колонок через запятую.
 func join(cols []string) string {
 	s := ""
 	for i, c := range cols {

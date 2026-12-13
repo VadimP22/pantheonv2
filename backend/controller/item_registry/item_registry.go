@@ -1,6 +1,3 @@
-// Package item_registry реализует HTTP-контроллер реестра предметов Minecraft.
-// Контроллер — единственное место, где модель преобразуется в DTO;
-// параметры пути разбираются здесь же.
 package item_registry
 
 import (
@@ -14,26 +11,20 @@ import (
 	svc "backend/services/item_registry"
 )
 
-// Паттерн маршрута контроллера со служебным префиксом /api.
-// Маршрут /api/loc/... сохранён для обратной совместимости API.
 const itemRegistryGetPattern = "GET /api/loc/{lang}/{item}"
 
-// ItemRegistryController обрабатывает HTTP-запросы к реестру предметов.
 type ItemRegistryController struct {
 	svc *svc.ItemRegistryService
 }
 
-// New возвращает новый ItemRegistryController поверх предоставленного сервиса.
 func New(s *svc.ItemRegistryService) *ItemRegistryController {
 	return &ItemRegistryController{svc: s}
 }
 
-// Register регистрирует маршруты контроллера на переданном mux.
 func (c *ItemRegistryController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(itemRegistryGetPattern, c.handleGetByItemID)
 }
 
-// handleGetByItemID обрабатывает GET /api/loc/{lang}/{item} — локализация предмета.
 func (c *ItemRegistryController) handleGetByItemID(w http.ResponseWriter, r *http.Request) {
 	lang := r.PathValue("lang")
 	item := r.PathValue("item")
@@ -47,7 +38,6 @@ func (c *ItemRegistryController) handleGetByItemID(w http.ResponseWriter, r *htt
 	lib.WriteJSON(w, http.StatusOK, toDTO(m))
 }
 
-// toDTO конвертирует модель в ответный DTO.
 func toDTO(m model.ItemLocalization) dto.ItemLocalizationDTO {
 	return dto.ItemLocalizationDTO{
 		ID:       m.ID,
@@ -57,7 +47,6 @@ func toDTO(m model.ItemLocalization) dto.ItemLocalizationDTO {
 	}
 }
 
-// writeServiceError сопоставляет ошибки сервиса с HTTP-статусами.
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):

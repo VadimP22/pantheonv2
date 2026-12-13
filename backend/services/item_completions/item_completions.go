@@ -1,7 +1,3 @@
-// Package item_completions реализует автодополнение имён предметов: поиск
-// подстроки (регистронезависимый, сверка в Go) по item_name, затем по item_id,
-// с дедупликацией по item_id и лимитом. Таблица item_localizations читается
-// через repository/item_registry (только чтение; SQL остаётся в репозитории).
 package item_completions
 
 import (
@@ -13,35 +9,22 @@ import (
 	repo "backend/repository/item_registry"
 )
 
-// ErrInvalidInput возвращается при пустом query или limit вне 1..100.
 var ErrInvalidInput = errors.New("item_completions: invalid input")
 
-// completionHit — одно совпадение предмета: канонический item_id, группа
-// ранжирования (1 — совпадение по item_name, 2 — по item_id) и позиция
-// вхождения запроса в соответствующем поле.
 type completionHit struct {
 	itemID string
 	group  int
 	pos    int
 }
 
-// ItemCompletionsService владеет логикой автодополнения поверх item_registry (read-only).
 type ItemCompletionsService struct {
 	repo *repo.ItemRegistryRepository
 }
 
-// New возвращает новый ItemCompletionsService поверх предоставленного репозитория реестра предметов.
 func New(r *repo.ItemRegistryRepository) *ItemCompletionsService {
 	return &ItemCompletionsService{repo: r}
 }
 
-// Completions возвращает не более limit канонических item_id по правилам
-// ранжирования: группа 1 — совпадение подстроки в item_name, группа 2 —
-// совпадение в item_id; внутри группы префикс (позиция 0) раньше подстроки,
-// дальше по item_id по возрастанию; один предмет — одна строка в ответе
-// (лучшее совпадение по предмету сохраняется). Пустой результат — пустой
-// не-nil слайс и nil-ошибка. Валидация входа выполняется до обращения к
-// репозиторию (дешёвое раньше дорогого полного сканирования).
 func (s *ItemCompletionsService) Completions(query string, limit int) ([]string, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -99,8 +82,6 @@ func (s *ItemCompletionsService) Completions(query string, limit int) ([]string,
 	return ids, nil
 }
 
-// better сообщает, является ли a более приоритетным совпадением, чем b:
-// раньше группа, затем меньше позиция вхождения, затем меньше item_id.
 func better(a, b completionHit) bool {
 	if a.group != b.group {
 		return a.group < b.group

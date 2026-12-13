@@ -9,7 +9,6 @@ import (
 	model "backend/model/announcements"
 )
 
-// newRepo открывает тестовую БД и возвращает репозиторий объявлений.
 func newRepo(t *testing.T) (*AnnouncementRepository, *sql.DB) {
 	t.Helper()
 
@@ -17,12 +16,10 @@ func newRepo(t *testing.T) (*AnnouncementRepository, *sql.DB) {
 	return New(db), db
 }
 
-// ptr возвращает указатель на значение — для полей-указателей входных структур.
 func ptr[T any](v T) *T {
 	return &v
 }
 
-// seedMarkdownFile вставляет строку markdown_files и возвращает её id.
 func seedMarkdownFile(t *testing.T, db *sql.DB, fileHash string) int64 {
 	t.Helper()
 

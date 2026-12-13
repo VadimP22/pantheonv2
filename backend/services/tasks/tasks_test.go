@@ -19,17 +19,14 @@ import (
 	svcresources "backend/services/stockpile_resources"
 )
 
-// ptr возвращает указатель на переданное значение.
 func ptr[T any](v T) *T { return &v }
 
-// env описывает окружение теста: сервис задач, сервис проектов и БД.
 type env struct {
 	db       *sql.DB
 	svc      *TasksService
 	projects *svcprojects.ProjectsService
 }
 
-// newEnv собирает сервис задач и его зависимости поверх тестовой БД.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	db := testdb.New(t)
@@ -41,7 +38,6 @@ func newEnv(t *testing.T) *env {
 	return &env{db: db, svc: svc, projects: svcProj}
 }
 
-// seedItem вставляет локализацию предмета.
 func seedItem(t *testing.T, db *sql.DB, itemID string) {
 	t.Helper()
 	if _, err := db.Exec(
@@ -52,7 +48,6 @@ func seedItem(t *testing.T, db *sql.DB, itemID string) {
 	}
 }
 
-// seedStockpile вставляет склад и возвращает его id.
 func seedStockpile(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 	res, err := db.Exec(
@@ -70,7 +65,6 @@ func seedStockpile(t *testing.T, db *sql.DB) int64 {
 	return id
 }
 
-// insertTaskRaw вставляет задачу прямым SQL для недостижимых через сервис состояний.
 func insertTaskRaw(t *testing.T, db *sql.DB, isCheckbox int, itemID string, stockpileID *int64, deleted int) int64 {
 	t.Helper()
 	res, err := db.Exec(
@@ -88,7 +82,6 @@ func insertTaskRaw(t *testing.T, db *sql.DB, isCheckbox int, itemID string, stoc
 	return id
 }
 
-// createResource создаёт ресурсную задачу и возвращает её id.
 func createResource(t *testing.T, e *env, stockpileID int64) int64 {
 	t.Helper()
 	id, err := e.svc.Create(model.CreateTaskInput{
@@ -174,7 +167,6 @@ func TestCreateResource(t *testing.T) {
 	if got.ItemCount != 3 || got.TargetItemCount != 10 {
 		t.Fatalf("счётчики = (%d, %d), ожидается (3, 10)", got.ItemCount, got.TargetItemCount)
 	}
-	// Фактическое поведение: имя сохраняется без тримминга.
 	if got.Name != "  собрать палки  " {
 		t.Fatalf("Name = %q, ожидается исходное значение без тримминга", got.Name)
 	}

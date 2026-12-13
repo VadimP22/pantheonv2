@@ -19,7 +19,6 @@
     color 100ms ease;
 }
 
-/* Полупрозрачная подложка при наведении, как в пунктах сайдбара. */
 .root:hover {
   background: var(--hover-nav);
 }

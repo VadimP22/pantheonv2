@@ -30,13 +30,10 @@ import {
 import type { TaskDTO } from '../../../shared/generated/dto.ts'
 import styles from './TaskOverviewPage.module.css'
 
-/** Идентификатор формы, чтобы кнопка «Внести» могла её сабмитить. */
 const FORM_ID = 'deposit-task-form'
 
-/** Быстрые прибавки к вводимому количеству. */
 const QUICK_ADD = [64, 128, 256, 512]
 
-/** Страница обзора задачи: цель, компактное внесение ресурса и привязки. */
 export function TaskOverviewPage() {
   const navigate = useNavigate()
   const params = useParams()
@@ -90,7 +87,6 @@ export function TaskOverviewPage() {
   )
 }
 
-/** Блок «Цель задачи»: ресурс — иконка/имя/прогресс; чекбокс — статус. */
 function GoalBlock({ task }: { task: TaskDTO }) {
   const isCheckbox = task.is_checkbox
   const iconName = isCheckbox ? task.icon_item_name : task.item_id
@@ -142,7 +138,6 @@ function GoalBlock({ task }: { task: TaskDTO }) {
   )
 }
 
-/** Блок «Внесение в задачу»: форма, либо подсказка для чекбокса / без склада. */
 function DepositBlock({
   id,
   task,
@@ -221,7 +216,6 @@ function DepositBlock({
   )
 }
 
-/** Карточка склада задачи: имя, измерение, координаты и ссылка на склад. */
 function StockpileRefCard({ stockpileId }: { stockpileId?: number }) {
   const navigate = useNavigate()
   const { data, isPending, isError } = useTaskStockpile(stockpileId)
@@ -261,7 +255,6 @@ function StockpileRefCard({ stockpileId }: { stockpileId?: number }) {
   )
 }
 
-/** Карточка проекта задачи: иконка, имя, бейдж приоритета (без ссылки). */
 function ProjectRefCard({ projectId }: { projectId?: number }) {
   const { data, isPending, isError } = useTaskProject(projectId)
 
@@ -299,7 +292,6 @@ function ProjectRefCard({ projectId }: { projectId?: number }) {
   )
 }
 
-/** Кнопка участия в задаче: переключает статус текущего пользователя. */
 function ParticipantButton({ taskId }: { taskId: number }) {
   const { data: status, isPending, isError: isStatusError, error: statusError } = useMyParticipation(taskId)
   const { mutate, isPending: isToggling, isError: isToggleError, error: toggleError } = useToggleParticipation(taskId)
@@ -320,7 +312,6 @@ function ParticipantButton({ taskId }: { taskId: number }) {
   )
 }
 
-/** Карточка числа участников задачи; лоадер и ошибка — как у соседних карточек. */
 function ParticipantCountCard({ taskId }: { taskId: number }) {
   const { data, isPending, isError } = useParticipantCount(taskId)
 

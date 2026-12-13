@@ -2,9 +2,7 @@ import type { HTMLAttributes, ReactNode } from 'react'
 import styles from './AppCard.module.css'
 
 export interface AppCardProps extends HTMLAttributes<HTMLDivElement> {
-  /** Вложенное содержимое карточки. */
   children?: ReactNode
-  /** Оформить карточку во вторичном (сером) виде кнопки. */
   secondary?: boolean
 }
 

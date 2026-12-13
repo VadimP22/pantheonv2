@@ -1,4 +1,3 @@
-// Package announcements предоставляет доступ к данным таблицы announcements.
 package announcements
 
 import (
@@ -10,7 +9,6 @@ import (
 	model "backend/model/announcements"
 )
 
-// Имена колонок таблицы announcements, используемые в запросах.
 const (
 	colID             = "id"
 	colMarkdownFileID = "markdown_file_id"
@@ -18,27 +16,20 @@ const (
 	colDescription    = "description"
 )
 
-// listColumns перечисляет колонки, сканируемые при чтении записи.
 var listColumns = []string{
 	colID, colMarkdownFileID, colTitle, colDescription,
 }
 
-// ErrNoUpdateFields возвращается, когда в input нет ни одного не-nil поля,
-// поэтому обновлять нечего.
 var ErrNoUpdateFields = errors.New("announcements: no fields to update")
 
-// AnnouncementRepository обеспечивает операции над таблицей announcements.
 type AnnouncementRepository struct {
 	db *sql.DB
 }
 
-// New возвращает новый AnnouncementRepository, работающий через предоставленное
-// соединение с БД.
 func New(db *sql.DB) *AnnouncementRepository {
 	return &AnnouncementRepository{db: db}
 }
 
-// Create вставляет объявление и возвращает присвоенный id.
 func (r *AnnouncementRepository) Create(in model.CreateAnnouncementInput) (int64, error) {
 	query := "INSERT INTO announcements (" + colMarkdownFileID + ", " + colTitle + ", " + colDescription + ") VALUES (?, ?, ?) RETURNING " + colID
 
@@ -49,8 +40,6 @@ func (r *AnnouncementRepository) Create(in model.CreateAnnouncementInput) (int64
 	return id, nil
 }
 
-// GetByID возвращает объявление по идентификатору.
-// Если запись не найдена, возвращается ошибка, оборачивающая sql.ErrNoRows.
 func (r *AnnouncementRepository) GetByID(id int64) (*model.Announcement, error) {
 	a, err := scanAnnouncement(r.db.QueryRow(buildSelect("WHERE "+colID+" = ?"), id))
 	if err != nil {
@@ -59,8 +48,6 @@ func (r *AnnouncementRepository) GetByID(id int64) (*model.Announcement, error) 
 	return &a, nil
 }
 
-// List возвращает все объявления, упорядоченные по id.
-// При пустой таблице возвращается пустой не-nil слайс.
 func (r *AnnouncementRepository) List() ([]model.Announcement, error) {
 	rows, err := r.db.Query(buildSelect("ORDER BY " + colID))
 	if err != nil {
@@ -82,9 +69,6 @@ func (r *AnnouncementRepository) List() ([]model.Announcement, error) {
 	return items, nil
 }
 
-// Update обновляет у записи id только те поля input, которые не nil.
-// Возвращает true, если запись существовала и была изменена, false — если записи
-// не было. Если в input нет ни одного не-nil поля, возвращается ErrNoUpdateFields.
 func (r *AnnouncementRepository) Update(id int64, in model.UpdateAnnouncementInput) (bool, error) {
 	sets := make([]string, 0, 3)
 	args := make([]any, 0, 4)
@@ -120,8 +104,6 @@ func (r *AnnouncementRepository) Update(id int64, in model.UpdateAnnouncementInp
 	return n > 0, nil
 }
 
-// Delete жёстко удаляет объявление по идентификатору.
-// Возвращает false, если запись с таким id не найдена.
 func (r *AnnouncementRepository) Delete(id int64) (bool, error) {
 	res, err := r.db.Exec("DELETE FROM announcements WHERE "+colID+" = ?", id)
 	if err != nil {
@@ -134,8 +116,6 @@ func (r *AnnouncementRepository) Delete(id int64) (bool, error) {
 	return n > 0, nil
 }
 
-// buildSelect собирает SELECT-запрос со списком всех колонок и опциональным
-// хвостом (WHERE/ORDER BY).
 func buildSelect(tail string) string {
 	base := "SELECT " + strings.Join(listColumns, ", ") + " FROM announcements"
 	if tail == "" {
@@ -144,7 +124,6 @@ func buildSelect(tail string) string {
 	return base + " " + tail
 }
 
-// scanAnnouncement читает одну строку выборки announcements.
 func scanAnnouncement(scanner interface{ Scan(dest ...any) error }) (model.Announcement, error) {
 	var a model.Announcement
 	if err := scanner.Scan(&a.ID, &a.MarkdownFileID, &a.Title, &a.Description); err != nil {

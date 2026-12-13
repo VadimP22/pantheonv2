@@ -1,7 +1,3 @@
-// Package tasks реализует сервисный слой для задач.
-// Сервис инкапсулирует бизнес-логику и валидацию поверх репозитория, работая
-// напрямую с типами модели. DTO/JSON-представление вводятся на уровне API —
-// отдельной задачей.
 package tasks
 
 import (
@@ -17,16 +13,11 @@ import (
 	svcresources "backend/services/stockpile_resources"
 )
 
-// Ошибки уровня сервиса: они оборачивают или дополняют ошибки репозитория,
-// предоставляя вызывающему коду определённую семантику.
 var (
-	// ErrNotFound возвращается, когда запись с запрошенным id не найдена.
-	ErrNotFound = errors.New("tasks: not found")
-	// ErrInvalidInput возвращается при невалидных данных.
+	ErrNotFound     = errors.New("tasks: not found")
 	ErrInvalidInput = errors.New("tasks: invalid input")
 )
 
-// TasksService обеспечивает операции над задачами с валидацией.
 type TasksService struct {
 	repo      *repo.TasksRepository
 	resources *svcresources.StockpileResourcesService
@@ -34,14 +25,10 @@ type TasksService struct {
 	projects  *svcprojects.ProjectsService
 }
 
-// New возвращает новый TasksService, работающий поверх предоставленного репозитория,
-// сервиса stockpile_resources и реестра предметов.
 func New(r *repo.TasksRepository, resources *svcresources.StockpileResourcesService, reg *regrepo.ItemRegistryRepository, projects *svcprojects.ProjectsService) *TasksService {
 	return &TasksService{repo: r, resources: resources, reg: reg, projects: projects}
 }
 
-// ensureItemExists проверяет, что предмет itemID присутствует в реестре
-// предметов (таблица item_localizations); иначе — ErrInvalidInput («unknown item»).
 func (s *TasksService) ensureItemExists(itemID string) error {
 	exists, err := s.reg.ExistsByItemID(itemID)
 	if err != nil {
@@ -53,24 +40,10 @@ func (s *TasksService) ensureItemExists(itemID string) error {
 	return nil
 }
 
-// hasStockpile сообщает, что целевой склад задан: указатель не nil и id положительный.
 func hasStockpile(id *int64) bool {
 	return id != nil && *id > 0
 }
 
-// Create создаёт новую задачу и возвращает её идентификатор.
-// Поле name обязательно (непустая строка).
-//
-// Правила по типу задачи:
-//   - is_checkbox = false (ресурс): обязателен item_id, существующий в
-//     локализациях предметов; icon_item_name заполняется сервисом из item_id
-//     (фронтенд его не собирает и не шлёт).
-//   - is_checkbox = true (чекбокс): обязателен icon_item_name, существующий
-//     в локализациях предметов; item_id и количества не требуются.
-//
-// stockpile_id обязателен для ресурсных задач (не nil и положительный);
-// для чекбоксов опционален (nil — целевой склад не задан). Наличие строки
-// склада в БД не проверяется.
 func (s *TasksService) Create(in model.CreateTaskInput) (int64, error) {
 	if strings.TrimSpace(in.Name) == "" {
 		return 0, fmt.Errorf("%w: name is required", ErrInvalidInput)
@@ -120,8 +93,6 @@ func (s *TasksService) Create(in model.CreateTaskInput) (int64, error) {
 	return id, nil
 }
 
-// GetByID возвращает задачу по идентификатору.
-// Если запись не найдена, возвращается ErrNotFound.
 func (s *TasksService) GetByID(id int64) (model.Task, error) {
 	res, err := s.repo.GetByID(id)
 	switch {
@@ -134,30 +105,22 @@ func (s *TasksService) GetByID(id int64) (model.Task, error) {
 	}
 }
 
-// ListPaged возвращает страницу задач: не более limit записей,
-// начиная со смещения offset. При пустой странице — пустой не-nil слайс.
 func (s *TasksService) ListPaged(limit, offset int) ([]model.Task, error) {
 	return s.repo.ListPaged(limit, offset)
 }
 
-// Count возвращает общее количество задач.
 func (s *TasksService) Count() (int64, error) {
 	return s.repo.Count()
 }
 
-// ListPagedByUser возвращает страницу задач пользователя userID
-// (не более limit записей, начиная со смещения offset).
 func (s *TasksService) ListPagedByUser(limit, offset int, userID int64) ([]model.Task, error) {
 	return s.repo.ListPagedByUser(limit, offset, userID)
 }
 
-// CountByUser возвращает количество задач, в которых участвует пользователь userID.
 func (s *TasksService) CountByUser(userID int64) (int64, error) {
 	return s.repo.CountByUser(userID)
 }
 
-// Delete помечает задачу удалённой (soft-delete).
-// Возвращает ErrNotFound, если задача с таким id не существует.
 func (s *TasksService) Delete(id int64) error {
 	ok, err := s.repo.Delete(id)
 	if err != nil {
@@ -169,7 +132,6 @@ func (s *TasksService) Delete(id int64) error {
 	return nil
 }
 
-// Deposit пополняет запас задачи: upsert в stockpile_resources и рост item_count.
 func (s *TasksService) Deposit(id int64, count int64) (model.Task, error) {
 	if count < 1 {
 		return model.Task{}, fmt.Errorf("tasks: deposit count %d: %w", count, ErrInvalidInput)
@@ -206,17 +168,11 @@ func (s *TasksService) Deposit(id int64, count int64) (model.Task, error) {
 	return *res, nil
 }
 
-// Update обновляет у задачи id только те поля input, которые не nil,
-// и возвращает обновлённую запись. Если в input нет ни одного не-nil поля,
-// возвращается ErrInvalidInput; если запись не найдена — ErrNotFound.
-// Если эффективное состояние задачи ресурсное (is_checkbox = false),
-// требуется положительный stockpile_id; иначе возвращается ErrInvalidInput.
 func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, error) {
 	if !hasUpdateFields(in) {
 		return model.Task{}, ErrInvalidInput
 	}
 
-	// Валидация по типу задачи, если соответствующие поля переданы.
 	if in.IsCheckbox != nil && !*in.IsCheckbox {
 		if in.ItemID == nil || strings.TrimSpace(*in.ItemID) == "" {
 			return model.Task{}, fmt.Errorf("%w: item_id is required for resource tasks", ErrInvalidInput)
@@ -274,7 +230,6 @@ func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, e
 	return s.GetByID(id)
 }
 
-// hasUpdateFields определяет, есть ли в input хотя бы одно не-nil поле.
 func hasUpdateFields(in model.UpdateTaskInput) bool {
 	return in.Name != nil ||
 		in.Description != nil ||

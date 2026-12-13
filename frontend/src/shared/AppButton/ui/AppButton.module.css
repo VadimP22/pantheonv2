@@ -18,7 +18,7 @@
 }
 
 .root:hover {
-  background: var(--bg-card-secondary-hover); /* чуть светлее default */
+  background: var(--bg-card-secondary-hover);
 }
 
 .primary {
@@ -28,7 +28,7 @@
 }
 
 .primary:hover {
-  background: var(--accent-hover); /* чуть светлее primary */
+  background: var(--accent-hover);
 }
 
 .topEdge {

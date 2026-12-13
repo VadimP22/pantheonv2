@@ -8,7 +8,6 @@ import { useProjectsViewStore } from '../../../features/Project/store/projectsVi
 import { ProjectsList } from '../../../widgets/ProjectsList/ui/ProjectsList'
 import styles from './ProjectsPage.module.css'
 
-/** Страница /projects: PageHeader (breadcrumbs/title/description + actions) + поиск + ProjectsList. */
 export function ProjectsPage() {
   const navigate = useNavigate()
   const [searchInput, setSearchInput] = useState('')

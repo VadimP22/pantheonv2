@@ -1,5 +1,3 @@
-// Package task_participants реализует HTTP-контроллер участников задач.
-// Контроллер — единственное место, где модель преобразуется в DTO (и наоборот).
 package task_participants
 
 import (
@@ -11,7 +9,6 @@ import (
 	svc "backend/services/task_participants"
 )
 
-// Паттерны маршрутов контроллера со служебным префиксом /api.
 const (
 	taskParticipantsCountPattern = "GET /api/tasks/{id}/participants/count"
 	taskParticipantsMePattern    = "GET /api/tasks/{id}/participants/me"
@@ -19,17 +16,14 @@ const (
 	taskParticipantsLeavePattern = "DELETE /api/tasks/{id}/participants"
 )
 
-// TaskParticipantsController обрабатывает HTTP-запросы участия в задачах.
 type TaskParticipantsController struct {
 	svc *svc.TaskParticipantsService
 }
 
-// New возвращает новый TaskParticipantsController поверх предоставленного сервиса.
 func New(s *svc.TaskParticipantsService) *TaskParticipantsController {
 	return &TaskParticipantsController{svc: s}
 }
 
-// Register регистрирует маршруты контроллера на переданном mux.
 func (c *TaskParticipantsController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(taskParticipantsCountPattern, c.handleCount)
 	mux.HandleFunc(taskParticipantsMePattern, c.handleMe)
@@ -37,7 +31,6 @@ func (c *TaskParticipantsController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(taskParticipantsLeavePattern, c.handleLeave)
 }
 
-// handleCount обрабатывает GET /api/tasks/{id}/participants/count.
 func (c *TaskParticipantsController) handleCount(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -53,7 +46,6 @@ func (c *TaskParticipantsController) handleCount(w http.ResponseWriter, r *http.
 	lib.WriteJSON(w, http.StatusOK, dto.ParticipantCountDTO{Count: n})
 }
 
-// handleMe обрабатывает GET /api/tasks/{id}/participants/me.
 func (c *TaskParticipantsController) handleMe(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -75,7 +67,6 @@ func (c *TaskParticipantsController) handleMe(w http.ResponseWriter, r *http.Req
 	lib.WriteJSON(w, http.StatusOK, dto.ParticipantStatusDTO{IsParticipant: is})
 }
 
-// handleJoin обрабатывает POST /api/tasks/{id}/participants — текущий пользователь вступает.
 func (c *TaskParticipantsController) handleJoin(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -96,7 +87,6 @@ func (c *TaskParticipantsController) handleJoin(w http.ResponseWriter, r *http.R
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleLeave обрабатывает DELETE /api/tasks/{id}/participants — текущий пользователь выходит.
 func (c *TaskParticipantsController) handleLeave(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -117,7 +107,6 @@ func (c *TaskParticipantsController) handleLeave(w http.ResponseWriter, r *http.
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// writeServiceError сопоставляет ошибки сервиса с HTTP-статусами.
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):

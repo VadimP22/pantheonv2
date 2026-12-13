@@ -1,6 +1,4 @@
-/** Пропсы карточки проекта. */
 export interface ProjectCardProps {
-  /** DTO проекта (ProjectDTO). */
   item: {
     id: number
     name: string

@@ -2,7 +2,6 @@ import type { HTMLAttributes, ReactNode } from 'react'
 import styles from './AppText.module.css'
 
 export interface AppTextProps extends HTMLAttributes<HTMLParagraphElement> {
-  /** Вложенное содержимое текста. */
   children?: ReactNode
 }
 

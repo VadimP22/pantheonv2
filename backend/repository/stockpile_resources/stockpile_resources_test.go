@@ -9,7 +9,6 @@ import (
 	model "backend/model/stockpile_resources"
 )
 
-// newRepo открывает тестовую БД и возвращает репозиторий ресурсов склада.
 func newRepo(t *testing.T) (*StockpileResourcesRepository, *sql.DB) {
 	t.Helper()
 
@@ -17,12 +16,10 @@ func newRepo(t *testing.T) (*StockpileResourcesRepository, *sql.DB) {
 	return New(db), db
 }
 
-// ptr возвращает указатель на значение — для полей-указателей входных структур.
 func ptr[T any](v T) *T {
 	return &v
 }
 
-// seedStockpile вставляет склад сырым SQL и возвращает его id.
 func seedStockpile(t *testing.T, db *sql.DB, name string) int64 {
 	t.Helper()
 
@@ -40,7 +37,6 @@ func seedStockpile(t *testing.T, db *sql.DB, name string) int64 {
 	return id
 }
 
-// seedResource вставляет ресурс склада сырым SQL и возвращает его id.
 func seedResource(t *testing.T, db *sql.DB, stockpileID int64, itemID string, count int64) int64 {
 	t.Helper()
 
@@ -182,11 +178,6 @@ func TestUpdate(t *testing.T) {
 		}
 	})
 
-	// Известное расхождение doc-vs-code: комментарий Update
-	// (stockpile_resources.go:117-119) утверждает, что при идентичных значениях
-	// возвращается false («SQLite RowsAffected = 0»). Фактически SQLite для
-	// UPDATE ... WHERE id = ? сообщает об успехе (RowsAffected = 1) и когда
-	// значения не изменились, поэтому здесь фиксируется фактическое поведение.
 	t.Run("идентичные значения", func(t *testing.T) {
 		before, err := r.GetByID(id)
 		if err != nil {

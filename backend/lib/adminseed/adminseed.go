@@ -1,5 +1,3 @@
-// Package adminseed создаёт администратора при первом старте, если таблица
-// users пуста. Учётные данные берутся из ADMIN_NICKNAME/ADMIN_PASSWORD.
 package adminseed
 
 import (
@@ -12,13 +10,11 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Учётные данные администратора по умолчанию.
 const (
 	defaultNickname = "admin"
 	defaultPassword = "admin"
 )
 
-// Run засеивает администратора, если в таблице users нет ни одной записи.
 func Run(db *sql.DB) error {
 	var count int64
 	if err := db.QueryRow("SELECT COUNT(*) FROM users").Scan(&count); err != nil {

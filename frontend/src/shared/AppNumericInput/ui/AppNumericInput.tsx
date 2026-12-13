@@ -1,10 +1,6 @@
 import type { InputHTMLAttributes } from 'react'
 import styles from './AppNumericInput.module.css'
 
-/**
- * Свойства числового ввода.
- * Расширяет стандартные атрибуты `<input type="number">`, поддерживая `value`/`onChange`/`placeholder`/`disabled` и т.д.
- */
 export type AppNumericInputProps = InputHTMLAttributes<HTMLInputElement>
 
 export function AppNumericInput({ className, step = 'any', ...rest }: AppNumericInputProps) {

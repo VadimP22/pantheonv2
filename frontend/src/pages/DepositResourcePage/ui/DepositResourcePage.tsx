@@ -4,7 +4,6 @@ import { useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
 import AppCard from '../../../shared/AppCard/ui/AppCard.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
-// AppTextInput removed — replaced by ItemPicker
 import AppNumericInput from '../../../shared/AppNumericInput/ui/AppNumericInput.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import InventorySlotWithItem from '../../../entities/InventoryComponents/ui/InventorySlotWithItem.tsx'
@@ -13,7 +12,6 @@ import { useStockpile } from '../../../features/Stockpile/hooks/useStockpile.ts'
 import { useDepositStockpileResource } from '../../../features/Stockpile/hooks/useDepositStockpileResource.ts'
 import styles from './DepositResourcePage.module.css'
 
-/** Идентификатор формы, чтобы кнопка «Внести» из слота хэдера могла её сабмитить. */
 const FORM_ID = 'deposit-resource-form'
 
 export function DepositResourcePage() {

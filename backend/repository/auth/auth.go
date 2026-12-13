@@ -20,17 +20,14 @@ const (
 
 var userColumns = colUserID + ", " + colNickname + ", " + colPasswordHash + ", " + colCreatedAt
 
-// AuthRepository — репозиторий аутентификации (пользователи и сессии).
 type AuthRepository struct {
 	db *sql.DB
 }
 
-// New создаёт репозиторий аутентификации.
 func New(db *sql.DB) *AuthRepository {
 	return &AuthRepository{db: db}
 }
 
-// CountUsers возвращает число пользователей.
 func (r *AuthRepository) CountUsers() (int64, error) {
 	var total int64
 	if err := r.db.QueryRow("SELECT COUNT(*) FROM users").Scan(&total); err != nil {
@@ -39,7 +36,6 @@ func (r *AuthRepository) CountUsers() (int64, error) {
 	return total, nil
 }
 
-// CreateUser вставляет пользователя и возвращает созданную модель.
 func (r *AuthRepository) CreateUser(nickname, passwordHash string) (model.User, error) {
 	now := time.Now().UTC()
 	res, err := r.db.Exec(
@@ -56,14 +52,12 @@ func (r *AuthRepository) CreateUser(nickname, passwordHash string) (model.User, 
 	return model.User{ID: id, Nickname: nickname, PasswordHash: passwordHash, CreatedAt: now}, nil
 }
 
-// GetUserByNickname возвращает пользователя по никнейму (точное совпадение).
 func (r *AuthRepository) GetUserByNickname(nickname string) (*model.User, error) {
 	row := r.db.QueryRow(
 		"SELECT "+userColumns+" FROM users WHERE "+colNickname+" = ?", nickname)
 	return scanUser(row)
 }
 
-// CreateSession вставляет строку сессии.
 func (r *AuthRepository) CreateSession(tokenHash string, userID int64, expiresAt, createdAt time.Time) error {
 	_, err := r.db.Exec(
 		"INSERT INTO sessions ("+colTokenHash+", "+colSessionUser+", "+colExpiresAt+", "+colCreatedAt+
@@ -76,7 +70,6 @@ func (r *AuthRepository) CreateSession(tokenHash string, userID int64, expiresAt
 	return nil
 }
 
-// GetUserBySessionHash возвращает пользователя и время истечения сессии по хешу токена.
 func (r *AuthRepository) GetUserBySessionHash(tokenHash string) (*model.User, time.Time, error) {
 	row := r.db.QueryRow(
 		"SELECT u."+colUserID+", u."+colNickname+", u."+colPasswordHash+", u."+colCreatedAt+
@@ -99,7 +92,6 @@ func (r *AuthRepository) GetUserBySessionHash(tokenHash string) (*model.User, ti
 	return &u, exp, nil
 }
 
-// DeleteSession удаляет строку сессии по хешу токена.
 func (r *AuthRepository) DeleteSession(tokenHash string) error {
 	if _, err := r.db.Exec("DELETE FROM sessions WHERE "+colTokenHash+" = ?", tokenHash); err != nil {
 		return fmt.Errorf("delete session: %w", err)

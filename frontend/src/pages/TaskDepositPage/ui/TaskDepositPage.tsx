@@ -11,10 +11,8 @@ import { useTask } from '../../../features/Task/hooks/useTask.ts'
 import { useDepositTask } from '../../../features/Task/hooks/useDepositTask.ts'
 import styles from './TaskDepositPage.module.css'
 
-/** Идентификатор формы, чтобы кнопка «Внести» из слота хэдера могла её сабмитить. */
 const FORM_ID = 'deposit-task-form'
 
-/** Страница внесения ресурса в задачу: предмет берётся из задачи, вводится только количество. */
 export function TaskDepositPage() {
   const navigate = useNavigate()
   const params = useParams()

@@ -10,10 +10,8 @@ import (
 	model "backend/model/stockpiles"
 )
 
-// oldUpdatedAt — заведомо старое время последнего изменения для проверок Touch и Update.
 const oldUpdatedAt = "2000-01-01T00:00:00Z"
 
-// newRepo открывает тестовую БД и возвращает репозиторий складов.
 func newRepo(t *testing.T) (*StockpilesRepository, *sql.DB) {
 	t.Helper()
 
@@ -21,12 +19,10 @@ func newRepo(t *testing.T) (*StockpilesRepository, *sql.DB) {
 	return New(db), db
 }
 
-// ptr возвращает указатель на значение — для полей-указателей входных структур.
 func ptr[T any](v T) *T {
 	return &v
 }
 
-// seedStockpile вставляет склад сырым SQL и возвращает его id.
 func seedStockpile(t *testing.T, db *sql.DB, name string) int64 {
 	t.Helper()
 
@@ -44,7 +40,6 @@ func seedStockpile(t *testing.T, db *sql.DB, name string) int64 {
 	return id
 }
 
-// seedResource вставляет ресурс склада сырым SQL и возвращает его id.
 func seedResource(t *testing.T, db *sql.DB, stockpileID int64, itemID string, count int64) int64 {
 	t.Helper()
 
@@ -62,7 +57,6 @@ func seedResource(t *testing.T, db *sql.DB, stockpileID int64, itemID string, co
 	return id
 }
 
-// setOldUpdatedAt перезаписывает время последнего изменения склада заведомо старым значением.
 func setOldUpdatedAt(t *testing.T, db *sql.DB, id int64) {
 	t.Helper()
 

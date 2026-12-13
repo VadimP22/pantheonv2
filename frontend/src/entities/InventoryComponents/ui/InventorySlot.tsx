@@ -2,11 +2,8 @@ import type { ReactNode } from 'react'
 import styles from './InventorySlot.module.css'
 
 export interface InventorySlotProps {
-  /** Контент слота (обычно иконка), центрируется внутри ячейки. */
   children?: ReactNode
-  /** Признак выделенного слота: меняет фон на светлый акцентный. */
   selected?: boolean
-  /** Обработчик клика по слоту; выделение управляется снаружи. */
   onClick?: () => void
 }
 

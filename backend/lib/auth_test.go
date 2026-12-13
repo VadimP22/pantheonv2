@@ -8,7 +8,6 @@ import (
 	model "backend/model/auth"
 )
 
-// parentKey — приватный ключ контекста для проверки сохранения родительских значений.
 type parentKey struct{}
 
 func TestUserFromContext(t *testing.T) {

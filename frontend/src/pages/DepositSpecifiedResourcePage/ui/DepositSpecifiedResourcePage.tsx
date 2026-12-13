@@ -11,10 +11,8 @@ import { useStockpile } from '../../../features/Stockpile/hooks/useStockpile.ts'
 import { useDepositStockpileResource } from '../../../features/Stockpile/hooks/useDepositStockpileResource.ts'
 import styles from './DepositSpecifiedResourcePage.module.css'
 
-/** Идентификатор формы, чтобы кнопка «Внести» из слота хэдера могла её сабмитить. */
 const FORM_ID = 'deposit-specified-resource-form'
 
-/** Страница внесения заданного ресурса: предмет указан в URL, вводится только количество. */
 export function DepositSpecifiedResourcePage() {
   const navigate = useNavigate()
   const params = useParams()

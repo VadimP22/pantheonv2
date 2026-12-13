@@ -11,23 +11,18 @@ import (
 )
 
 var (
-	// ErrNotFound — проект не найден.
-	ErrNotFound = errors.New("projects: not found")
-	// ErrInvalidInput — некорректные входные данные.
+	ErrNotFound     = errors.New("projects: not found")
 	ErrInvalidInput = errors.New("projects: invalid input")
 )
 
-// ProjectsService — сервис проектов.
 type ProjectsService struct {
 	repo *repo.ProjectsRepository
 }
 
-// New создаёт сервис проектов.
 func New(r *repo.ProjectsRepository) *ProjectsService {
 	return &ProjectsService{repo: r}
 }
 
-// Create создаёт проект после валидации.
 func (s *ProjectsService) Create(in model.CreateProjectInput) (model.Project, error) {
 	if in.Name == "" {
 		return model.Project{}, fmt.Errorf("%w: name is required", ErrInvalidInput)
@@ -54,7 +49,6 @@ func (s *ProjectsService) Create(in model.CreateProjectInput) (model.Project, er
 	}, nil
 }
 
-// GetByID возвращает проект по идентификатору.
 func (s *ProjectsService) GetByID(id int64) (model.Project, error) {
 	p, err := s.repo.GetByID(id)
 	if err != nil {
@@ -66,22 +60,18 @@ func (s *ProjectsService) GetByID(id int64) (model.Project, error) {
 	return *p, nil
 }
 
-// ListPaged возвращает страницу проектов; непустой query фильтрует по имени.
 func (s *ProjectsService) ListPaged(limit, offset int, query string) ([]*model.Project, error) {
 	return s.repo.ListPaged(limit, offset, normalizeQuery(query))
 }
 
-// Count возвращает общее число проектов с учётом того же фильтра по имени.
 func (s *ProjectsService) Count(query string) (int64, error) {
 	return s.repo.Count(normalizeQuery(query))
 }
 
-// normalizeQuery приводит query к единому виду для ListPaged и Count.
 func normalizeQuery(query string) string {
 	return strings.TrimSpace(query)
 }
 
-// LinkTask связывает задачу с проектом.
 func (s *ProjectsService) LinkTask(projectID, taskID int64) error {
 	err := s.repo.LinkTask(projectID, taskID)
 	if err != nil {

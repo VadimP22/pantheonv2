@@ -11,7 +11,6 @@ import (
 	model "backend/model/tasks"
 )
 
-// newRepo открывает тестовую БД и возвращает репозиторий задач вместе с соединением.
 func newRepo(t *testing.T) (*TasksRepository, *sql.DB) {
 	t.Helper()
 
@@ -19,13 +18,10 @@ func newRepo(t *testing.T) (*TasksRepository, *sql.DB) {
 	return New(db), db
 }
 
-// ptr возвращает указатель на значение — для полей-указателей входных структур.
 func ptr[T any](v T) *T {
 	return &v
 }
 
-// seedTask вставляет задачу сырым SQL и возвращает её id.
-// stockpileID == 0 означает NULL.
 func seedTask(t *testing.T, db *sql.DB, name string, deleted bool, stockpileID int64) int64 {
 	t.Helper()
 
@@ -54,7 +50,6 @@ func seedTask(t *testing.T, db *sql.DB, name string, deleted bool, stockpileID i
 	return id
 }
 
-// seedUser вставляет пользователя сырым SQL и возвращает его id.
 func seedUser(t *testing.T, db *sql.DB, nickname string) int64 {
 	t.Helper()
 
@@ -72,7 +67,6 @@ func seedUser(t *testing.T, db *sql.DB, nickname string) int64 {
 	return id
 }
 
-// seedStockpile вставляет склад сырым SQL и возвращает его id.
 func seedStockpile(t *testing.T, db *sql.DB, name string) int64 {
 	t.Helper()
 
@@ -90,7 +84,6 @@ func seedStockpile(t *testing.T, db *sql.DB, name string) int64 {
 	return id
 }
 
-// seedProject вставляет проект сырым SQL и возвращает его id.
 func seedProject(t *testing.T, db *sql.DB, name string) int64 {
 	t.Helper()
 
@@ -108,7 +101,6 @@ func seedProject(t *testing.T, db *sql.DB, name string) int64 {
 	return id
 }
 
-// linkTaskToProject связывает задачу с проектом сырым SQL.
 func linkTaskToProject(t *testing.T, db *sql.DB, projectID, taskID int64) {
 	t.Helper()
 
@@ -120,7 +112,6 @@ func linkTaskToProject(t *testing.T, db *sql.DB, projectID, taskID int64) {
 	}
 }
 
-// addParticipant добавляет участника задачи сырым SQL.
 func addParticipant(t *testing.T, db *sql.DB, taskID, userID int64) {
 	t.Helper()
 

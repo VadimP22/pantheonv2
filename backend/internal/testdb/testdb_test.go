@@ -8,10 +8,8 @@ import (
 	"testing"
 )
 
-// upMigrationRe выделяет числовой префикс из имени up-миграции.
 var upMigrationRe = regexp.MustCompile(`^(\d+)_.*\.up\.sql$`)
 
-// maxMigrationVersion возвращает максимальный числовой префикс среди *.up.sql.
 func maxMigrationVersion(t *testing.T, dir string) int {
 	t.Helper()
 

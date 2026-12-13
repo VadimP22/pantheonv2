@@ -2,16 +2,8 @@ import type { CSSProperties } from 'react'
 import styles from './AppProgressBar.module.css'
 
 export interface AppProgressBarProps {
-  /**
-   * Текущее значение в процентах 0–100.
-   * Значения вне диапазона клампируются по ширине; значение больше 100 считается
-   * переполнением — бар красится токенами `--progress-overflow-*` (золото в светлой
-   * теме, фиолетовый в тёмной). Внутренний край заливки всегда остаётся внутри трека.
-   */
   value: number
-  /** Внешние классы для управления шириной/отступами (по умолчанию трек занимает 100% ширины). */
   className?: string
-  /** Доступная подпись для role="progressbar". */
   ariaLabel?: string
 }
 

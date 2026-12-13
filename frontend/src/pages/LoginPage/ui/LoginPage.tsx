@@ -6,10 +6,6 @@ import AppThemeSwitcher from '../../../features/theme/ui/AppThemeSwitcher.tsx'
 import { useLogin } from '../hooks/useLogin.ts'
 import styles from './LoginPage.module.css'
 
-/**
- * Страница входа в Pantheon.
- * Полноэкранная форма входа: никнейм, пароль, «Запомнить меня».
- */
 export function LoginPage() {
   const [nickname, setNickname] = useState('')
   const [password, setPassword] = useState('')

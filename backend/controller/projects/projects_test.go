@@ -16,7 +16,6 @@ import (
 	svc "backend/services/projects"
 )
 
-// newTestMux собирает реальную проводку (repo -> svc -> контроллер) на in-memory БД.
 func newTestMux(t *testing.T) (*http.ServeMux, *sql.DB) {
 	t.Helper()
 
@@ -27,7 +26,6 @@ func newTestMux(t *testing.T) (*http.ServeMux, *sql.DB) {
 	return mux, db
 }
 
-// do отправляет запрос через mux и возвращает recorder.
 func do(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -37,7 +35,6 @@ func do(t *testing.T, h http.Handler, method, target, body string) *httptest.Res
 	return rec
 }
 
-// decode разбирает тело ответа в значение типа T.
 func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	t.Helper()
 
@@ -48,7 +45,6 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
-// insertProject вставляет проект и возвращает его id.
 func insertProject(t *testing.T, db *sql.DB, name string) int64 {
 	t.Helper()
 
@@ -191,7 +187,6 @@ func TestWriteServiceError(t *testing.T) {
 	}
 }
 
-// itoa переводит id в строку.
 func itoa(id int64) string {
 	return strconv.FormatInt(id, 10)
 }

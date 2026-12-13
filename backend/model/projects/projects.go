@@ -2,7 +2,6 @@ package projects
 
 import "time"
 
-// Project — складская сущность «проект».
 type Project struct {
 	ID              int64
 	Name            string
@@ -14,8 +13,6 @@ type Project struct {
 	ProgressPercent int64
 }
 
-// CreateProjectInput — входные данные для создания проекта.
-// ID и UpdatedAt заполняет репозиторий.
 type CreateProjectInput struct {
 	Name        string
 	Description string

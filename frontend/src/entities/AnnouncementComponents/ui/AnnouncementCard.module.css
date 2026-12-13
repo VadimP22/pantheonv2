@@ -7,7 +7,6 @@
   box-sizing: border-box;
 }
 
-/* Внутренний контейнер AppCard (.content): растягиваем и ограничиваем высоту. */
 .root > div {
   flex: 1;
   min-height: 0;

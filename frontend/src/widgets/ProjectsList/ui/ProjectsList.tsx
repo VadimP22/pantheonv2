@@ -7,7 +7,6 @@ import styles from './ProjectsList.module.css'
 
 const PAGE_SIZE = 6
 
-/** Список проектов: грид 360×280, пагинатор, состояния loading/error/пустой. */
 export function ProjectsList() {
   const { query, page, setPage } = useProjectsViewStore()
   const { data, isPending, isError, error } = useProjects(page, PAGE_SIZE, query)

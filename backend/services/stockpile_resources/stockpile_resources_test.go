@@ -13,7 +13,6 @@ import (
 	stockpilesrepo "backend/repository/stockpiles"
 )
 
-// newEnv собирает сервис ресурсов склада поверх тестовой БД.
 func newEnv(t *testing.T) (*StockpileResourcesService, *resourcesrepo.StockpileResourcesRepository, *sql.DB) {
 	t.Helper()
 	db := testdb.New(t)
@@ -23,7 +22,6 @@ func newEnv(t *testing.T) (*StockpileResourcesService, *resourcesrepo.StockpileR
 	return New(resRepo, spRepo, reg), resRepo, db
 }
 
-// seedItem вставляет локализацию предмета.
 func seedItem(t *testing.T, db *sql.DB, itemID, name string) {
 	t.Helper()
 	if _, err := db.Exec(
@@ -34,7 +32,6 @@ func seedItem(t *testing.T, db *sql.DB, itemID, name string) {
 	}
 }
 
-// seedStockpile вставляет склад и возвращает его id.
 func seedStockpile(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 	res, err := db.Exec(
@@ -213,7 +210,6 @@ func TestListByStockpileOrdering(t *testing.T) {
 	svc, _, db := newEnv(t)
 	sp := seedStockpile(t, db)
 
-	// Порядок вставки задаёт id: a(1), b(2), c(3), a(4).
 	for _, row := range []struct {
 		item  string
 		count int64

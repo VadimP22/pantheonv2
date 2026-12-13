@@ -1,9 +1,5 @@
-// Package dto содержит DTO (Data Transfer Objects) для HTTP API.
-// Пакет глобальный (плоский): один файл на ресурс, что удобно для генерации
-// типов (tygo). Каждый DTO назван по правилу <Имя>DTO.
 package dto
 
-// StockpileDTO описывает складскую позицию в ответах API.
 type StockpileDTO struct {
 	ID            int64   `json:"id"`
 	Name          string  `json:"name"`
@@ -17,7 +13,6 @@ type StockpileDTO struct {
 	ItemTypeCount int64   `json:"item_type_count"`
 }
 
-// CreateStockpileInputDTO — тело запроса на создание складской позиции.
 type CreateStockpileInputDTO struct {
 	Name      string  `json:"name"`
 	Dimension string  `json:"dimension"`
@@ -27,8 +22,6 @@ type CreateStockpileInputDTO struct {
 	Z         float64 `json:"z"`
 }
 
-// UpdateStockpileInputDTO — тело запроса на обновление складской позиции.
-// nil-поле = не изменять; не nil = присвоить новое значение.
 type UpdateStockpileInputDTO struct {
 	Name      *string  `json:"name"`
 	Dimension *string  `json:"dimension"`
@@ -38,13 +31,11 @@ type UpdateStockpileInputDTO struct {
 	Z         *float64 `json:"z"`
 }
 
-// ListQueryDTO — разобранные параметры пагинации из query-строки (без фильтров).
 type ListQueryDTO struct {
 	Page     int
 	PageSize int
 }
 
-// StockpilePageDTO — страница результатов со счётчиками пагинации.
 type StockpilePageDTO struct {
 	Items      []StockpileDTO `json:"items"`
 	Total      int64          `json:"total"`

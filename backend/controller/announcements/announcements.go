@@ -1,4 +1,3 @@
-// Package announcements реализует HTTP-контроллер для объявлений.
 package announcements
 
 import (
@@ -11,7 +10,6 @@ import (
 	svc "backend/services/announcements"
 )
 
-// Паттерны маршрутов контроллера со служебным префиксом /api.
 const (
 	announcementsListPattern   = "GET /api/announcements"
 	announcementsCreatePattern = "POST /api/announcements"
@@ -20,17 +18,14 @@ const (
 	announcementsDeletePattern = "DELETE /api/announcements/{id}"
 )
 
-// AnnouncementsController обрабатывает HTTP-запросы к ресурсу announcements.
 type AnnouncementsController struct {
 	svc *svc.AnnouncementService
 }
 
-// New возвращает новый AnnouncementsController поверх предоставленного сервиса.
 func New(s *svc.AnnouncementService) *AnnouncementsController {
 	return &AnnouncementsController{svc: s}
 }
 
-// Register регистрирует маршруты контроллера на переданном mux.
 func (c *AnnouncementsController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(announcementsListPattern, c.handleList)
 	mux.HandleFunc(announcementsCreatePattern, c.handleCreate)
@@ -39,7 +34,6 @@ func (c *AnnouncementsController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(announcementsDeletePattern, c.handleDelete)
 }
 
-// handleList обрабатывает GET /api/announcements — плоский список без пагинации.
 func (c *AnnouncementsController) handleList(w http.ResponseWriter, r *http.Request) {
 	items, err := c.svc.List()
 	if err != nil {
@@ -49,7 +43,6 @@ func (c *AnnouncementsController) handleList(w http.ResponseWriter, r *http.Requ
 	lib.WriteJSON(w, http.StatusOK, toDTOList(items))
 }
 
-// handleGetByID обрабатывает GET /api/announcements/{id}.
 func (c *AnnouncementsController) handleGetByID(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -64,7 +57,6 @@ func (c *AnnouncementsController) handleGetByID(w http.ResponseWriter, r *http.R
 	lib.WriteJSON(w, http.StatusOK, toDTO(m))
 }
 
-// handleCreate обрабатывает POST /api/announcements — создание объявления.
 func (c *AnnouncementsController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var in dto.CreateAnnouncementInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
@@ -79,7 +71,6 @@ func (c *AnnouncementsController) handleCreate(w http.ResponseWriter, r *http.Re
 	lib.WriteJSON(w, http.StatusCreated, toDTO(m))
 }
 
-// handleUpdate обрабатывает PUT /api/announcements/{id} — частичное обновление.
 func (c *AnnouncementsController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -99,7 +90,6 @@ func (c *AnnouncementsController) handleUpdate(w http.ResponseWriter, r *http.Re
 	lib.WriteJSON(w, http.StatusOK, toDTO(m))
 }
 
-// handleDelete обрабатывает DELETE /api/announcements/{id} — жёсткое удаление.
 func (c *AnnouncementsController) handleDelete(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -113,7 +103,6 @@ func (c *AnnouncementsController) handleDelete(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// writeServiceError сопоставляет ошибки сервиса с HTTP-статусами.
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):
@@ -125,7 +114,6 @@ func writeServiceError(w http.ResponseWriter, err error) {
 	}
 }
 
-// toDTO конвертирует модель в ответный DTO.
 func toDTO(m model.Announcement) dto.AnnouncementDTO {
 	return dto.AnnouncementDTO{
 		ID:             m.ID,
@@ -135,7 +123,6 @@ func toDTO(m model.Announcement) dto.AnnouncementDTO {
 	}
 }
 
-// toDTOList конвертирует список моделей в список ответных DTO.
 func toDTOList(items []model.Announcement) []dto.AnnouncementDTO {
 	out := make([]dto.AnnouncementDTO, len(items))
 	for i, m := range items {
@@ -144,7 +131,6 @@ func toDTOList(items []model.Announcement) []dto.AnnouncementDTO {
 	return out
 }
 
-// toCreateModel конвертирует DTO создания в модель создания.
 func toCreateModel(in dto.CreateAnnouncementInputDTO) model.CreateAnnouncementInput {
 	return model.CreateAnnouncementInput{
 		Title:          in.Title,
@@ -153,7 +139,6 @@ func toCreateModel(in dto.CreateAnnouncementInputDTO) model.CreateAnnouncementIn
 	}
 }
 
-// toUpdateModel конвертирует DTO обновления в модель обновления.
 func toUpdateModel(in dto.UpdateAnnouncementInputDTO) model.UpdateAnnouncementInput {
 	return model.UpdateAnnouncementInput{
 		Title:          in.Title,

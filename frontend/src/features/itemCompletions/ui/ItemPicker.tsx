@@ -7,17 +7,11 @@ import { useItemCompletions } from '../hooks/useItemCompletions.ts';
 import { useDebounce } from '../../../shared/lib/useDebounce.ts';
 import styles from './ItemPicker.module.css';
 
-/** Пропсы компонента ItemPicker. */
 interface ItemPickerProps {
-  /** Выбранный item_id; null — ничего не выбрано. */
   value: string | null;
-  /** Вызывается ТОЛЬКО при клике по пункту списка. Никогда при вводе/очистке/blur. */
   onChange: (itemId: string | null) => void;
-  /** Подсказка в пустом поле. По умолчанию — "Название предмета…". */
   placeholder?: string;
-  /** Дополнительный CSS-класс на корневом span. */
   className?: string;
-  /** Если true — поле неактивно, список не открывается, имя выбранного предмета показывается. */
   disabled?: boolean;
 }
 
@@ -55,8 +49,6 @@ export function ItemPicker({
   const [activeIndex, setActiveIndex] = useState(-1);
   const rootRef = useRef<HTMLSpanElement>(null);
 
-  // open=true — показываем ввод (печать никогда не игнорируется при value!==null);
-  // open=false — показываем value (item id) при value!==null, иначе пусто.
   const displayValue = draft;
 
   const debouncedQuery = useDebounce(draft, 200);
@@ -137,7 +129,6 @@ export function ItemPicker({
     }
   }
 
-  // Сброс activeIndex при изменении items (новый запрос).
   useEffect(() => {
     if (activeIndex >= items.length) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -145,7 +136,6 @@ export function ItemPicker({
     }
   }, [items, activeIndex])
 
-  // Click-outside (D2: disable ставим на строку useEffect, если правило сработает)
   useEffect(() => {
     if (!open) return;
     const onPointer = (e: Event) => {

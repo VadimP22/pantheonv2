@@ -10,16 +10,13 @@ import (
 	repo "backend/repository/projects"
 )
 
-// ptr возвращает указатель на переданное значение.
 func ptr[T any](v T) *T { return &v }
 
-// newService собирает сервис проектов поверх тестовой БД.
 func newService(t *testing.T) *ProjectsService {
 	t.Helper()
 	return New(repo.New(testdb.New(t)))
 }
 
-// seedTask вставляет задачу прямым SQL и возвращает её id.
 func seedTask(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 	res, err := db.Exec("INSERT INTO tasks (name, icon_item_name) VALUES ('t', 'minecraft:stick')")
@@ -57,7 +54,6 @@ func TestCreateValidation(t *testing.T) {
 func TestCreateWhitespaceNameAccepted(t *testing.T) {
 	svc := newService(t)
 
-	// Проверка в projects.Create строгая (== ""), поэтому пробельное имя принимается.
 	if _, err := svc.Create(model.CreateProjectInput{Name: "   ", Priority: 1}); err != nil {
 		t.Fatalf("Create с пробельным именем вернул ошибку: %v", err)
 	}

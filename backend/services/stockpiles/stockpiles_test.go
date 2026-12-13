@@ -9,16 +9,13 @@ import (
 	repo "backend/repository/stockpiles"
 )
 
-// ptr возвращает указатель на переданное значение.
 func ptr[T any](v T) *T { return &v }
 
-// newService собирает сервис складов поверх тестовой БД.
 func newService(t *testing.T) *StockpilesService {
 	t.Helper()
 	return New(repo.New(testdb.New(t)))
 }
 
-// validStockpile возвращает валидную складскую позицию.
 func validStockpile() model.Stockpile {
 	return model.Stockpile{
 		Name:      "база",

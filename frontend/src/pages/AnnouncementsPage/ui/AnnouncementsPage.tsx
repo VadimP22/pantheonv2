@@ -3,7 +3,6 @@ import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AnnouncementsList from '../../../widgets/AnnouncementsList/ui/AnnouncementsList.tsx'
 
-/** Страница /announcements: список объявлений. */
 export function AnnouncementsPage() {
   const navigate = useNavigate()
   return (

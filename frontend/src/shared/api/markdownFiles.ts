@@ -1,4 +1,3 @@
-// Модуль fetch-обёрток для HTTP API markdown-файлов.
 import type {
   CreateMarkdownFileInputDTO,
   MarkdownFileDTO,
@@ -6,18 +5,10 @@ import type {
 } from '../generated/dto.ts'
 import { request } from './http.ts'
 
-/**
- * Возвращает markdown-файл по идентификатору.
- * GET /api/markdownfiles/{id}
- */
 export async function getMarkdownFile(id: number): Promise<MarkdownFileDTO> {
   return request<MarkdownFileDTO>(`/api/markdownfiles/${id}`)
 }
 
-/**
- * Создаёт markdown-файл.
- * POST /api/markdownfiles
- */
 export async function createMarkdownFile(
   input: CreateMarkdownFileInputDTO,
 ): Promise<MarkdownFileDTO> {
@@ -28,10 +19,6 @@ export async function createMarkdownFile(
   })
 }
 
-/**
- * Обновляет markdown-файл по идентификатору.
- * PUT /api/markdownfiles/{id}
- */
 export async function updateMarkdownFile(
   id: number,
   input: UpdateMarkdownFileInputDTO,

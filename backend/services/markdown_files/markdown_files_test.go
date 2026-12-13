@@ -13,7 +13,6 @@ import (
 	repo "backend/repository/markdown_files"
 )
 
-// newEnv собирает сервис markdown-файлов поверх тестовой БД и временного каталога данных.
 func newEnv(t *testing.T) (*MarkdownFileService, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -21,7 +20,6 @@ func newEnv(t *testing.T) (*MarkdownFileService, string) {
 	return New(repo.New(db, dir)), dir
 }
 
-// hashHex возвращает sha256-хеш строки в виде lowercase hex.
 func hashHex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return fmt.Sprintf("%x", sum[:])

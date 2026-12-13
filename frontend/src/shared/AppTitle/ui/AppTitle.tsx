@@ -2,9 +2,7 @@ import type { HTMLAttributes, ReactNode } from 'react'
 import styles from './AppTitle.module.css'
 
 export interface AppTitleProps extends HTMLAttributes<HTMLHeadingElement> {
-  /** Уровень заголовка h1–h6 (по умолчанию h1). */
   level?: 1 | 2 | 3 | 4 | 5 | 6
-  /** Вложенное содержимое заголовка. */
   children?: ReactNode
 }
 

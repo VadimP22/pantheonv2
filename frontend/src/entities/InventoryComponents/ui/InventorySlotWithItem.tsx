@@ -3,13 +3,9 @@ import { InventorySlot } from './InventorySlot.tsx'
 import styles from './InventorySlotWithItem.module.css'
 
 export interface InventorySlotWithItemProps {
-  /** ID предмета (имя иконки, например `minecraft:diamond`). Если не задано — слот пустой. */
   itemId?: string
-  /** Количество предметов в слоте, отображается в правом нижнем углу. */
   count?: number
-  /** Признак выделенного слота: фон меняется на акцентный `#a5bd88`. */
   selected?: boolean
-  /** Обработчик клика по слоту; выделение переключает родитель. */
   onClick?: () => void
 }
 

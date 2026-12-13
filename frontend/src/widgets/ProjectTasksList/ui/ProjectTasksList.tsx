@@ -8,14 +8,9 @@ import { useProjectTasks } from '../hooks/useProjectTasks.ts'
 import styles from './ProjectTasksList.module.css'
 
 export interface ProjectTasksListProps {
-  /** Идентификатор проекта: по нему фильтруются задачи (клиентски, по task.project_id). */
   projectId: number
 }
 
-/**
- * Виджет списка задач проекта: карточка с заголовком, шапкой колонок и строками.
- * Серверного фильтра по проекту нет — задачи фильтруются клиентски по project_id.
- */
 export function ProjectTasksList({ projectId }: ProjectTasksListProps) {
   const { data, isPending, isError, error } = useProjectTasks()
 

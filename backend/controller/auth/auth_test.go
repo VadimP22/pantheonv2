@@ -17,7 +17,6 @@ import (
 	svc "backend/services/auth"
 )
 
-// newTestMux собирает реальную проводку (repo -> svc -> контроллер) на in-memory БД.
 func newTestMux(t *testing.T) (*http.ServeMux, *repo.AuthRepository) {
 	t.Helper()
 
@@ -29,7 +28,6 @@ func newTestMux(t *testing.T) (*http.ServeMux, *repo.AuthRepository) {
 	return mux, r
 }
 
-// do отправляет запрос через mux и возвращает recorder.
 func do(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -39,7 +37,6 @@ func do(t *testing.T, h http.Handler, method, target, body string) *httptest.Res
 	return rec
 }
 
-// doWithCookie отправляет запрос с cookie сессии (или без, если cookie == nil).
 func doWithCookie(t *testing.T, h http.Handler, method, target string, cookie *http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -52,7 +49,6 @@ func doWithCookie(t *testing.T, h http.Handler, method, target string, cookie *h
 	return rec
 }
 
-// decode разбирает тело ответа в значение типа T.
 func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	t.Helper()
 
@@ -63,7 +59,6 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
-// createUser создаёт пользователя admin со стандартным паролем.
 func createUser(t *testing.T, r *repo.AuthRepository) {
 	t.Helper()
 
@@ -76,7 +71,6 @@ func createUser(t *testing.T, r *repo.AuthRepository) {
 	}
 }
 
-// sessionCookieFrom возвращает cookie сессии из ответа login.
 func sessionCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 
@@ -89,7 +83,6 @@ func sessionCookieFrom(t *testing.T, rec *httptest.ResponseRecorder) *http.Cooki
 	return nil
 }
 
-// login выполняет вход и возвращает cookie сессии.
 func login(t *testing.T, h http.Handler) *http.Cookie {
 	t.Helper()
 

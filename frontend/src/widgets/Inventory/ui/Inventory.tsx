@@ -13,32 +13,20 @@ import { useItemLocalization } from '../../../features/localization/hooks/useIte
 import type { StockpileResourceDTO } from '../../../shared/generated/dto.ts'
 import styles from './Inventory.module.css'
 
-/** Размер одного стака в штуках (стандарт Minecraft). */
 const STACK_SIZE = 64
 
-/** Предмет инвентаря: идентификатор иконки и количество. */
 export interface InventoryItem {
   itemId: string
   count: number
 }
 
 export interface InventoryProps {
-  /** Идентификатор склада, ресурсы которого загружаются. */
   stockpileId: number
-  /** Количество слотов на странице: сетка 9×3. */
   pageSize?: number
-  /** Внешние классы для корневой карточки. */
   className?: string
-  /** Обработчик нажатия «внести этот ресурс»; вызывается с id выбранного предмета. */
   onDeposit?: (itemId: string) => void
 }
 
-/**
- * Виджет инвентаря: карточка 9×3 слота с пагинацией снизу.
- * Ресурсы склада подгружаются с сервера по stockpileId через useStockpileResources.
- * Поисковое поле в шапке выполняет серверный поиск (debounce 200 мс) по названию/ID
- * предмета; счётчик шапки всегда отражает весь склад.
- */
 export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: InventoryProps) {
   const { data: fullData } = useStockpileResources(stockpileId)
   const [searchInput, setSearchInput] = useState('')
@@ -48,8 +36,6 @@ export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: 
   const trimmedQuery = debouncedQuery.trim()
   const { data: searchData } = useStockpileResources(stockpileId, trimmedQuery)
 
-  // Сброс страницы при смене поискового запроса: паттерн «adjusting state during
-  // render» — по debounced-значению, не каждому нажатию клавиши.
   const [prevTrimmedQuery, setPrevTrimmedQuery] = useState(trimmedQuery)
   if (prevTrimmedQuery !== trimmedQuery) {
     setPrevTrimmedQuery(trimmedQuery)
@@ -67,8 +53,6 @@ export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: 
   const itemTotalCount = fullItems.reduce((sum, resource) => sum + resource.item_count, 0)
   const countsLabel = `${itemTypeCount} видов · ${itemTotalCount.toLocaleString('ru-RU')} предметов`
 
-  // Снятие выделения, если выбранный предмет исчез из отображаемого списка:
-  // тот же паттерн «adjusting state during render», guard обязателен.
   if (selectedItemId !== null && !items.some((item) => item.itemId === selectedItemId)) {
     setSelectedItemId(null)
   }

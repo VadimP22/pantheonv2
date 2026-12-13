@@ -4,14 +4,9 @@ import { useAnnouncements } from '../hooks/useAnnouncements.ts'
 import styles from './AnnouncementsList.module.css'
 
 export interface AnnouncementsListProps {
-  /** Внешние классы для корневого контейнера. */
   className?: string
 }
 
-/**
- * Виджет списка объявлений: вертикальный список карточек без пагинации.
- * Данные подгружаются с сервера через TanStack Query.
- */
 export function AnnouncementsList({ className }: AnnouncementsListProps) {
   const { data, isPending, isError, error } = useAnnouncements()
   const rootClassName = className ? `${styles.root} ${className}` : styles.root

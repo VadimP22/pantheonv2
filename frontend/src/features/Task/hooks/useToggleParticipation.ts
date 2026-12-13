@@ -3,10 +3,6 @@ import type { ParticipantStatusDTO } from '../../../shared/generated/dto.ts'
 import { joinTask, leaveTask } from '../../../shared/api/participants.ts'
 import { participantKeys, taskKeys } from '../../../shared/api/keys.ts'
 
-/**
- * Мутация переключения участия в задаче с оптимистичным обновлением статуса.
- * joined = true — вступить, false — выйти.
- */
 export function useToggleParticipation(taskId: number) {
   const queryClient = useQueryClient()
   return useMutation({

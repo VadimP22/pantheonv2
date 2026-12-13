@@ -13,7 +13,6 @@ import (
 	repo "backend/repository/auth"
 )
 
-// newEnv собирает сервис аутентификации поверх тестовой БД.
 func newEnv(t *testing.T) (*AuthService, *repo.AuthRepository, *sql.DB) {
 	t.Helper()
 	db := testdb.New(t)
@@ -21,7 +20,6 @@ func newEnv(t *testing.T) (*AuthService, *repo.AuthRepository, *sql.DB) {
 	return New(r), r, db
 }
 
-// seedUser создаёт пользователя с bcrypt-хешем пароля.
 func seedUser(t *testing.T, r *repo.AuthRepository, nickname, password string) model.User {
 	t.Helper()
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)

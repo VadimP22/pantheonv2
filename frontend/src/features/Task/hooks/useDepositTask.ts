@@ -3,7 +3,6 @@ import type { DepositTaskInputDTO } from '../../../shared/generated/dto.ts'
 import { depositTask } from '../../../shared/api/tasks.ts'
 import { participantKeys, projectKeys, stockpileKeys, stockpileResourceKeys, taskKeys } from '../../../shared/api/keys.ts'
 
-/** Мутация внесения ресурса в задачу; после успеха инвалидирует задачи, склады и их ресурсы, участников и проекты. */
 export function useDepositTask(id: number) {
   const queryClient = useQueryClient()
   return useMutation({

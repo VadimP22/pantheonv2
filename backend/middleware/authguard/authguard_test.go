@@ -11,15 +11,12 @@ import (
 	model "backend/model/auth"
 )
 
-// fakeChecker — локальная реализация SessionChecker для тестов.
 type fakeChecker struct {
 	user  model.User
 	err   error
 	token string
 }
 
-// Me запоминает переданный токен и возвращает заданные значения.
-// Пустой токен, как и в реальном сервисе, считается невалидной сессией.
 func (f *fakeChecker) Me(token string) (model.User, error) {
 	f.token = token
 	if f.err != nil {
@@ -31,14 +28,12 @@ func (f *fakeChecker) Me(token string) (model.User, error) {
 	return f.user, nil
 }
 
-// spy фиксирует факт вызова downstream и пользователя из контекста.
 type spy struct {
 	called  bool
 	hasUser bool
 	user    model.User
 }
 
-// handler возвращает downstream-обработчик, наполняющий spy.
 func (s *spy) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.called = true
@@ -47,7 +42,6 @@ func (s *spy) handler() http.Handler {
 	})
 }
 
-// request собирает запрос с cookie сессии (или без, если value == "").
 func request(method, target, cookie string) *http.Request {
 	req := httptest.NewRequest(method, target, nil)
 	if cookie != "" {

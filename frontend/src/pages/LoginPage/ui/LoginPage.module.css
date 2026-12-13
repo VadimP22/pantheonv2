@@ -23,8 +23,6 @@
   --text-placeholder: var(--login-placeholder);
 }
 
-/* Тёмная тема: локальные переменные карточки берут значения из глобальных тёмных токенов,
-   а перекрытия глобальных имён снимаются — они наследуются из :root[data-theme='dark']. */
 :global([data-theme='dark']) .card {
   --login-card-bg: var(--bg-card);
   --login-card-border: var(--border-card);

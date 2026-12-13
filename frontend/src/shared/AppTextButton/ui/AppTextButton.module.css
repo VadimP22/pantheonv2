@@ -3,13 +3,11 @@
   border: none;
   background: transparent;
 
-  /* Типографика: жирный текст 12pt цвета акцента */
   font: inherit;
   font-size: 12pt;
   font-weight: bold;
   color: var(--accent);
 
-  /* Поведение как у кнопки */
   display: inline;
   cursor: pointer;
   appearance: none;
@@ -19,7 +17,7 @@
 }
 
 .root:hover {
-  filter: brightness(1.05); /* лёгкое светлее акцента при наведении */
+  filter: brightness(1.05); 
 }
 
 .root:disabled {

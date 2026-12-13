@@ -10,14 +10,11 @@ import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import { useCreateAnnouncement } from '../hooks/useCreateAnnouncement.ts'
 import styles from './CreateAnnouncementPage.module.css'
 
-/** Идентификатор формы, чтобы кнопка «Создать» из слота хедера могла её сабмитить. */
 const FORM_ID = 'create-announcement-form'
 
-/** Начальное состояние полей формы. */
 const initialFields = { title: '', description: '', content: '' }
 type Fields = typeof initialFields
 
-/** Страница /announcements/create: создание объявления с markdown-содержимым. */
 export function CreateAnnouncementPage() {
   const navigate = useNavigate()
   const { mutate, isPending, isError, error } = useCreateAnnouncement()

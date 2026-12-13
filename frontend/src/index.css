@@ -6,7 +6,6 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  /* Поверхности */
   --bg: #e7e7dd;
   --bg-header: #f5f4ec;
   --bg-header-border: #cdcec1;
@@ -21,21 +20,17 @@
   --edge-bottom-banner: #a7af99;
   --outline-banner: #929986;
 
-  /* Слоты инвентаря */
   --bg-slot: #8e9781;
   --bg-slot-selected: #a5bd88;
   --bg-slot-edge-top: #67725b;
   --bg-slot-edge-bottom: #e6e9de;
 
-  /* Рамки */
   --border: #929986;
   --border-card: #878f7a;
   --border-divider: #cdd2c1;
 
-  /* Разделитель карточки пользователя в сайдбаре */
   --sidebar-divider: #46503d;
 
-  /* Текст */
   --text: #293123;
   --text-secondary: #666d5e;
   --text-placeholder: #a7af99;
@@ -44,12 +39,10 @@
   --error: #a33;
   --danger: #c62828;
 
-  /* Minecraft-фаски (псевдо-3D кромки) */
   --edge-top: #ffffff;
   --edge-bottom: #a7af99;
   --edge-bottom-card: #a4aa96;
 
-  /* Акцент */
   --accent: #527b35;
   --accent-hover: #5d8a41;
   --accent-strong: #85b64e;
@@ -62,7 +55,6 @@
   --accent-nav-stripe: #c5ed8d;
   --hover-nav: rgba(255, 255, 255, 0.15);
 
-  /* Переполнение прогресс-бара (value > 100): золото */
   --progress-overflow-fill: #d4a32d;
   --progress-overflow-glint: #f6db7d;
   --progress-overflow-track: #453a16;
@@ -71,7 +63,6 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Поверхности (базовый фон — тёмно-сиреневый) */
   --bg: #140b28;
   --bg-header: #1d1133;
   --bg-header-border: #2c1c4a;
@@ -86,21 +77,17 @@
   --edge-bottom-banner: #121b2e;
   --outline-banner: #6d82ab;
 
-  /* Слоты инвентаря */
   --bg-slot: #0f0a1f;
   --bg-slot-selected: #1d2e63;
   --bg-slot-edge-top: #120c24;
   --bg-slot-edge-bottom: #33265c;
 
-  /* Рамки */
   --border: #2f2154;
   --border-card: #3a2a5f;
   --border-divider: #3a2a5f;
 
-  /* Разделитель карточки пользователя в сайдбаре */
   --sidebar-divider: #2a1b48;
 
-  /* Текст */
   --text: #e8e2f5;
   --text-secondary: #a99fc4;
   --text-placeholder: #6f648f;
@@ -109,12 +96,10 @@
   --error: #ff8a8a;
   --danger: #ef9a9a;
 
-  /* Minecraft-фаски */
   --edge-top: #2f2154;
   --edge-bottom: #0d0719;
   --edge-bottom-card: #2c1c4a;
 
-  /* Акцент (приглушённый синий вместо насыщенного) */
   --accent: #4470bd;
   --accent-hover: #5380ca;
   --accent-strong: #5a86d8;
@@ -127,7 +112,6 @@
   --accent-nav-stripe: #7ba6e0;
   --hover-nav: rgba(255, 255, 255, 0.1);
 
-  /* Переполнение прогресс-бара (value > 100): фиолетовый */
   --progress-overflow-fill: #a77bc4;
   --progress-overflow-glint: #d3b6ef;
   --progress-overflow-track: #3b2657;

@@ -1,4 +1,3 @@
-// Модуль fetch-обёрток для HTTP API объявлений.
 import type {
   AnnouncementDTO,
   CreateAnnouncementInputDTO,
@@ -6,26 +5,14 @@ import type {
 } from '../generated/dto.ts'
 import { request } from './http.ts'
 
-/**
- * Возвращает все объявления.
- * GET /api/announcements
- */
 export async function listAnnouncements(): Promise<AnnouncementDTO[]> {
   return request<AnnouncementDTO[]>('/api/announcements')
 }
 
-/**
- * Возвращает объявление по идентификатору.
- * GET /api/announcements/{id}
- */
 export async function getAnnouncement(id: number): Promise<AnnouncementDTO> {
   return request<AnnouncementDTO>(`/api/announcements/${id}`)
 }
 
-/**
- * Создаёт объявление.
- * POST /api/announcements
- */
 export async function createAnnouncement(
   input: CreateAnnouncementInputDTO,
 ): Promise<AnnouncementDTO> {
@@ -36,10 +23,6 @@ export async function createAnnouncement(
   })
 }
 
-/**
- * Обновляет объявление по идентификатору.
- * PUT /api/announcements/{id}
- */
 export async function updateAnnouncement(
   id: number,
   input: UpdateAnnouncementInputDTO,
@@ -51,10 +34,6 @@ export async function updateAnnouncement(
   })
 }
 
-/**
- * Удаляет объявление по идентификатору (ответ 204).
- * DELETE /api/announcements/{id}
- */
 export async function deleteAnnouncement(id: number): Promise<void> {
   await request<void>(`/api/announcements/${id}`, { method: 'DELETE' })
 }

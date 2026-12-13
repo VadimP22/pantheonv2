@@ -1,6 +1,6 @@
 .root {
-  margin: 0; /* отступы управляются снаружи */
-  font-size: 36pt; /* 48px */
-  font-weight: 700; /* bold — числовая запись как в sidebarButton.module.css */
+  margin: 0;
+  font-size: 36pt;
+  font-weight: 700;
   color: var(--text);
 }

@@ -1,6 +1,5 @@
 package dto
 
-// ProjectDTO — DTO проекта.
 type ProjectDTO struct {
 	ID              int64  `json:"id"`
 	Name            string `json:"name"`
@@ -12,7 +11,6 @@ type ProjectDTO struct {
 	UpdatedAt       string `json:"updated_at"`
 }
 
-// CreateProjectInputDTO — входной DTO создания проекта.
 type CreateProjectInputDTO struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -20,7 +18,6 @@ type CreateProjectInputDTO struct {
 	Priority    int    `json:"priority"`
 }
 
-// ProjectPageDTO — страница проектов.
 type ProjectPageDTO struct {
 	Items      []ProjectDTO `json:"items"`
 	Total      int64        `json:"total"`

@@ -8,14 +8,9 @@ import { useDeleteTask } from '../hooks/useDeleteTask.ts'
 import styles from './TasksList.module.css'
 
 export interface TasksListProps {
-  /** Внешние классы для корневого контейнера. */
   className?: string
 }
 
-/**
- * Виджет списка задач: самодостаточная сетка 3×2 с пагинацией.
- * Данные подгружаются с сервера через TanStack Query.
- */
 export function TasksList({ className }: TasksListProps) {
   const { tab, page, setPage } = useTasksViewStore()
   const navigate = useNavigate()

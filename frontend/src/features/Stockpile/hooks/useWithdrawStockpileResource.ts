@@ -3,7 +3,6 @@ import type { ChangeStockpileResourceInputDTO } from '../../../shared/generated/
 import { withdrawStockpileResource } from '../../../shared/api/stockpileResources.ts'
 import { stockpileKeys, stockpileResourceKeys } from '../../../shared/api/keys.ts'
 
-/** Мутация списания ресурса со склада; после успеха инвалидирует ресурсы склада и склады. */
 export function useWithdrawStockpileResource(stockpileId: number) {
   const queryClient = useQueryClient()
   return useMutation({

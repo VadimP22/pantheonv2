@@ -1,6 +1,3 @@
-// Package stockpiles реализует HTTP-контроллер для складских позиций (запасов).
-// Контроллер — единственное место, где модель преобразуется в DTO (и наоборот);
-// параметры запроса разбираются здесь же. Реализация на стандартной net/http.
 package stockpiles
 
 import (
@@ -15,8 +12,6 @@ import (
 	svc "backend/services/stockpiles"
 )
 
-// Паттерны маршрутов контроллера со служебным префиксом /api.
-// Именование: controllername + Handlername + Pattern.
 const (
 	stockpilesListPattern   = "GET /api/stockpiles"
 	stockpilesCreatePattern = "POST /api/stockpiles"
@@ -25,17 +20,14 @@ const (
 	stockpilesDeletePattern = "DELETE /api/stockpiles/{id}"
 )
 
-// StockpilesController обрабатывает HTTP-запросы к ресурсу stockpiles.
 type StockpilesController struct {
 	svc *svc.StockpilesService
 }
 
-// New возвращает новый StockpilesController поверх предоставленного сервиса.
 func New(s *svc.StockpilesService) *StockpilesController {
 	return &StockpilesController{svc: s}
 }
 
-// Register регистрирует маршруты контроллера на переданном mux.
 func (c *StockpilesController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(stockpilesListPattern, c.handleList)
 	mux.HandleFunc(stockpilesCreatePattern, c.handleCreate)
@@ -44,7 +36,6 @@ func (c *StockpilesController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(stockpilesDeletePattern, c.handleDelete)
 }
 
-// handleList обрабатывает GET /api/stockpiles — страница записей (без фильтров).
 func (c *StockpilesController) handleList(w http.ResponseWriter, r *http.Request) {
 	page, pageSize, err := lib.ParseListQuery(r, lib.DefaultPage, lib.DefaultPageSize, lib.MaxPageSize)
 	if err != nil {
@@ -79,7 +70,6 @@ func (c *StockpilesController) handleList(w http.ResponseWriter, r *http.Request
 	lib.WriteJSON(w, http.StatusOK, resp)
 }
 
-// handleCreate обрабатывает POST /api/stockpiles — создание записи.
 func (c *StockpilesController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var in dto.CreateStockpileInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
@@ -102,7 +92,6 @@ func (c *StockpilesController) handleCreate(w http.ResponseWriter, r *http.Reque
 	lib.WriteJSON(w, http.StatusCreated, toDTO(m))
 }
 
-// handleGetByID обрабатывает GET /api/stockpiles/{id}.
 func (c *StockpilesController) handleGetByID(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -118,7 +107,6 @@ func (c *StockpilesController) handleGetByID(w http.ResponseWriter, r *http.Requ
 	lib.WriteJSON(w, http.StatusOK, toDTO(m))
 }
 
-// handleUpdate обрабатывает PUT /api/stockpiles/{id} — частичное обновление.
 func (c *StockpilesController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -140,8 +128,6 @@ func (c *StockpilesController) handleUpdate(w http.ResponseWriter, r *http.Reque
 	lib.WriteJSON(w, http.StatusOK, toDTO(m))
 }
 
-// handleDelete обрабатывает DELETE /api/stockpiles/{id}. Удаление идемпотентно:
-// отсутствие записи не является ошибкой.
 func (c *StockpilesController) handleDelete(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
@@ -156,9 +142,6 @@ func (c *StockpilesController) handleDelete(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// --- конвертация и хелперы ---
-
-// toDTOList конвертирует список моделей в список ответных DTO.
 func toDTOList(items []model.Stockpile) []dto.StockpileDTO {
 	out := make([]dto.StockpileDTO, len(items))
 	for i, m := range items {
@@ -167,7 +150,6 @@ func toDTOList(items []model.Stockpile) []dto.StockpileDTO {
 	return out
 }
 
-// toDTO конвертирует модель в ответный DTO.
 func toDTO(m model.Stockpile) dto.StockpileDTO {
 	updatedAt := ""
 	if !m.UpdatedAt.IsZero() {
@@ -188,7 +170,6 @@ func toDTO(m model.Stockpile) dto.StockpileDTO {
 	}
 }
 
-// toUpdateModel конвертирует DTO обновления в модель обновления.
 func toUpdateModel(in dto.UpdateStockpileInputDTO) model.UpdateStockpileInput {
 	return model.UpdateStockpileInput{
 		Name:      in.Name,
@@ -200,7 +181,6 @@ func toUpdateModel(in dto.UpdateStockpileInputDTO) model.UpdateStockpileInput {
 	}
 }
 
-// writeServiceError сопоставляет ошибки сервиса с HTTP-статусами.
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):

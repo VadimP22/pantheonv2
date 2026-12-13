@@ -11,7 +11,6 @@ import (
 	svctasks "backend/services/tasks"
 )
 
-// newEnv собирает сервис участников поверх тестовой БД и сервиса задач.
 func newEnv(t *testing.T) (*TaskParticipantsService, *sql.DB) {
 	t.Helper()
 	db := testdb.New(t)
@@ -19,7 +18,6 @@ func newEnv(t *testing.T) (*TaskParticipantsService, *sql.DB) {
 	return New(participantsrepo.New(db), tasksSvc), db
 }
 
-// seedTask вставляет задачу и возвращает её id; deleted управляет мягким удалением.
 func seedTask(t *testing.T, db *sql.DB, deleted int) int64 {
 	t.Helper()
 	res, err := db.Exec(
@@ -36,7 +34,6 @@ func seedTask(t *testing.T, db *sql.DB, deleted int) int64 {
 	return id
 }
 
-// taskCalls перечисляет методы сервиса, которые проверяют существование задачи.
 func taskCalls() []struct {
 	name string
 	call func(svc *TaskParticipantsService, taskID int64) error

@@ -1,6 +1,3 @@
-/* Нижний отступ 32px до контента задаёт сам PageHeader;
-   остальные внешние отступы — за AppLayout.content.
-   Внутренние интервалы: breadcrumbs → 10px → title → 2px → description. */
 
 .root {
   margin-bottom: 32px;
@@ -8,14 +5,14 @@
 
 .titleRow {
   display: flex;
-  align-items: center; /* слот выровнен по центру строки заголовка */
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-top: 10px; /* breadcrumbs → title */
+  margin-top: 10px;
 }
 
 .heading {
-  margin-top: 0; /* отступ задаёт .titleRow */
+  margin-top: 0;
 }
 
 .actions {
@@ -26,5 +23,5 @@
 }
 
 .subtitle {
-  margin-top: 2px; /* title → description */
+  margin-top: 2px;
 }

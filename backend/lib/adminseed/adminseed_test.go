@@ -11,7 +11,6 @@ import (
 	"backend/internal/testdb"
 )
 
-// countUsers возвращает количество записей в таблице users.
 func countUsers(t *testing.T, db *sql.DB) int {
 	t.Helper()
 

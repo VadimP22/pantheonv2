@@ -5,17 +5,10 @@ import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import styles from './ProjectProgressCard.module.css'
 
 export interface ProjectProgressCardProps {
-  /** Имя minecraft-иконки проекта (project.icon_id). */
   iconId: string
-  /** Общий прогресс ресурсов в процентах 0–100. */
   progressPercent: number
 }
 
-/**
- * Зелёная карточка общего прогресса проекта: иконка, крупный процент,
- * подпись «общий прогресс ресурсов» и растянутая шкала прогресса.
- * Срок (дедлайн) и подпись «Собрано X из Y» намеренно не отображаются.
- */
 export function ProjectProgressCard({ iconId, progressPercent }: ProjectProgressCardProps) {
   return (
     <AppBanner className={styles.root}>

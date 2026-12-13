@@ -19,7 +19,6 @@ import (
 	svc "backend/services/stockpile_resources"
 )
 
-// newTestMux собирает реальную проводку (repo -> svc -> контроллер) на in-memory БД.
 func newTestMux(t *testing.T) (*http.ServeMux, *sql.DB) {
 	t.Helper()
 
@@ -34,7 +33,6 @@ func newTestMux(t *testing.T) (*http.ServeMux, *sql.DB) {
 	return mux, db
 }
 
-// do отправляет запрос через mux и возвращает recorder.
 func do(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -44,7 +42,6 @@ func do(t *testing.T, h http.Handler, method, target, body string) *httptest.Res
 	return rec
 }
 
-// decode разбирает тело ответа в значение типа T.
 func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	t.Helper()
 
@@ -55,7 +52,6 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
-// insertStockpile вставляет склад и возвращает его id.
 func insertStockpile(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 
@@ -71,7 +67,6 @@ func insertStockpile(t *testing.T, db *sql.DB) int64 {
 	return id
 }
 
-// insertItem вставляет локализацию предмета в реестр.
 func insertItem(t *testing.T, db *sql.DB, itemID, name string) {
 	t.Helper()
 
@@ -82,12 +77,10 @@ func insertItem(t *testing.T, db *sql.DB, itemID, name string) {
 	}
 }
 
-// itoa переводит id в строку.
 func itoa(id int64) string {
 	return strconv.FormatInt(id, 10)
 }
 
-// resourceCount возвращает количество ресурса itemID в списке или -1, если его нет.
 func resourceCount(items []dto.StockpileResourceDTO, itemID string) int64 {
 	for _, it := range items {
 		if it.ItemID == itemID {
@@ -97,7 +90,6 @@ func resourceCount(items []dto.StockpileResourceDTO, itemID string) int64 {
 	return -1
 }
 
-// itemIDs возвращает список item_id из ответа.
 func itemIDs(items []dto.StockpileResourceDTO) []string {
 	out := make([]string, len(items))
 	for i, it := range items {

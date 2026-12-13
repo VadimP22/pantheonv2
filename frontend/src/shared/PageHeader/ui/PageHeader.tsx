@@ -4,13 +4,9 @@ import AppTitle from '../../AppTitle/ui/AppTitle.tsx'
 import styles from './PageHeader.module.css'
 
 export interface PageHeaderProps {
-  /** Хлебные крошки, например «Главная / Обзор». */
   breadcrumbs: string
-  /** Заголовок страницы. */
   title: string
-  /** Подзаголовок/описание страницы. */
   description: string
-  /** Опциональный слот справа от заголовка (действия страницы). */
   actions?: ReactNode
 }
 

@@ -17,35 +17,25 @@ import (
 )
 
 const (
-	// sessionTTL — время жизни обычной сессии.
-	sessionTTL = 12 * time.Hour
-	// sessionTTLRemember — время жизни сессии при «Запомнить меня».
+	sessionTTL         = 12 * time.Hour
 	sessionTTLRemember = 30 * 24 * time.Hour
-	// sessionTokenBytes — длина случайного токена сессии в байтах.
-	sessionTokenBytes = 32
+	sessionTokenBytes  = 32
 )
 
 var (
-	// ErrInvalidCredentials — неверный никнейм или пароль.
 	ErrInvalidCredentials = errors.New("auth: invalid credentials")
-	// ErrUnauthorized — отсутствующая/невалидная/просроченная сессия.
-	ErrUnauthorized = errors.New("auth: unauthorized")
-	// ErrInvalidInput — некорректные входные данные.
-	ErrInvalidInput = errors.New("auth: invalid input")
+	ErrUnauthorized       = errors.New("auth: unauthorized")
+	ErrInvalidInput       = errors.New("auth: invalid input")
 )
 
-// AuthService — сервис аутентификации.
 type AuthService struct {
 	repo *repo.AuthRepository
 }
 
-// New создаёт сервис аутентификации.
 func New(r *repo.AuthRepository) *AuthService {
 	return &AuthService{repo: r}
 }
 
-// Login проверяет учётные данные, создаёт сессию и возвращает пользователя,
-// сырой токен и время истечения сессии.
 func (s *AuthService) Login(in model.LoginInput) (model.User, string, time.Time, error) {
 	if in.Nickname == "" || in.Password == "" {
 		return model.User{}, "", time.Time{}, fmt.Errorf("%w: nickname and password are required", ErrInvalidInput)
@@ -81,7 +71,6 @@ func (s *AuthService) Login(in model.LoginInput) (model.User, string, time.Time,
 	return *user, token, expiresAt, nil
 }
 
-// Me возвращает пользователя по сырому токену сессии.
 func (s *AuthService) Me(token string) (model.User, error) {
 	if token == "" {
 		return model.User{}, ErrUnauthorized
@@ -95,7 +84,6 @@ func (s *AuthService) Me(token string) (model.User, error) {
 		return model.User{}, fmt.Errorf("get session: %w", err)
 	}
 	if !time.Now().UTC().Before(expiresAt) {
-		// Просроченную сессию удаляем лениво.
 		if err := s.repo.DeleteSession(hash); err != nil {
 			return model.User{}, fmt.Errorf("delete expired session: %w", err)
 		}
@@ -104,7 +92,6 @@ func (s *AuthService) Me(token string) (model.User, error) {
 	return *user, nil
 }
 
-// Logout удаляет сессию по сырому токену (идемпотентно).
 func (s *AuthService) Logout(token string) error {
 	if token == "" {
 		return nil
@@ -115,7 +102,6 @@ func (s *AuthService) Logout(token string) error {
 	return nil
 }
 
-// generateToken возвращает случайный токен сессии в base64url без padding.
 func generateToken() (string, error) {
 	buf := make([]byte, sessionTokenBytes)
 	if _, err := rand.Read(buf); err != nil {
@@ -124,11 +110,9 @@ func generateToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
-// hashToken возвращает hex(SHA-256(сырых байт токена)).
 func hashToken(token string) string {
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil {
-		// Токен не в нашем формате: хешируем строку как есть — совпадения в БД не будет.
 		sum := sha256.Sum256([]byte(token))
 		return hex.EncodeToString(sum[:])
 	}

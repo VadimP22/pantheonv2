@@ -10,36 +10,20 @@ import { useTaskStockpile } from '../hooks/useTaskStockpile.ts'
 import styles from './TaskCard.module.css'
 
 export interface TaskCardProps {
-  /** Название задачи. */
   name: string
-  /** Описание задачи (необязательное). */
   description?: string
-  /** Имя minecraft-иконки (например `minecraft:crafting_table`). */
   iconItemName: string
-  /** Признак «чекбокс-задачи»: true — статус выполнено/не выполнено, false — прогресс-бар. */
   isCheckbox: boolean
-  /** Текущее количество выполненных единиц (для прогресс-бара). */
   itemCount?: number
-  /** Целевое количество единиц (для прогресс-бара). */
   targetItemCount?: number
-  /** Признак выполнения задачи (для чекбокс-задач). */
   done?: boolean
-  /** Внешние классы для корневой карточки. */
   className?: string
-  /** Идентификатор целевого склада; undefined — склад не задан. */
   stockpileId?: number
-  /** Идентификатор задачи; при отсутствии карточка некликабельна. */
   taskId?: number
-  /** Обработчик нажатия на кнопку «Внести»; undefined — кнопка не рендерится */
   onDepositClick?: () => void
-  /** Обработчик нажатия на кнопку «Завершить»; undefined — кнопка не рендерится */
   onCompleteClick?: () => void
 }
 
-/**
- * Карточка задачи: иконка, название, описание, под описанием — статус
- * «Выполнено / Не выполнено» или прогресс до цели; внизу — ссылка на склад.
- */
 export function TaskCard({
   name,
   description,

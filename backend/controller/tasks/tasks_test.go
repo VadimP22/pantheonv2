@@ -24,7 +24,6 @@ import (
 	svc "backend/services/tasks"
 )
 
-// newTestMux собирает полную реальную проводку задач на in-memory БД.
 func newTestMux(t *testing.T) (*http.ServeMux, *sql.DB) {
 	t.Helper()
 
@@ -40,7 +39,6 @@ func newTestMux(t *testing.T) (*http.ServeMux, *sql.DB) {
 	return mux, db
 }
 
-// do отправляет запрос через mux и возвращает recorder.
 func do(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -50,7 +48,6 @@ func do(t *testing.T, h http.Handler, method, target, body string) *httptest.Res
 	return rec
 }
 
-// doAs отправляет запрос с аутентифицированным пользователем в контексте.
 func doAs(t *testing.T, h http.Handler, user authmodel.User, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -61,7 +58,6 @@ func doAs(t *testing.T, h http.Handler, user authmodel.User, method, target, bod
 	return rec
 }
 
-// decode разбирает тело ответа в значение типа T.
 func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	t.Helper()
 
@@ -72,7 +68,6 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
-// insertItem вставляет локализацию предмета в реестр.
 func insertItem(t *testing.T, db *sql.DB, itemID, name string) {
 	t.Helper()
 
@@ -83,7 +78,6 @@ func insertItem(t *testing.T, db *sql.DB, itemID, name string) {
 	}
 }
 
-// insertStockpile вставляет склад и возвращает его id.
 func insertStockpile(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 
@@ -99,7 +93,6 @@ func insertStockpile(t *testing.T, db *sql.DB) int64 {
 	return id
 }
 
-// insertTaskRow вставляет задачу напрямую и возвращает её id.
 func insertTaskRow(t *testing.T, db *sql.DB, name string) int64 {
 	t.Helper()
 
@@ -115,7 +108,6 @@ func insertTaskRow(t *testing.T, db *sql.DB, name string) int64 {
 	return id
 }
 
-// insertParticipant добавляет пользователя в участники задачи.
 func insertParticipant(t *testing.T, db *sql.DB, taskID, userID int64) {
 	t.Helper()
 
@@ -125,12 +117,10 @@ func insertParticipant(t *testing.T, db *sql.DB, taskID, userID int64) {
 	}
 }
 
-// itoa переводит id в строку.
 func itoa(id int64) string {
 	return strconv.FormatInt(id, 10)
 }
 
-// createCheckbox создаёт checkbox-задачу через API и возвращает её id.
 func createCheckbox(t *testing.T, mux http.Handler, db *sql.DB) int64 {
 	t.Helper()
 
@@ -234,8 +224,6 @@ func TestTasksList(t *testing.T) {
 	})
 }
 
-// TestTasksListWithData проверяет фильтр mine и счётчики на непустой БД:
-// пользователь участвует лишь в части задач, поэтому total_mine < total_all.
 func TestTasksListWithData(t *testing.T) {
 	mux, db := newTestMux(t)
 	user := authmodel.User{ID: 42, Nickname: "neo"}
@@ -349,8 +337,6 @@ func TestTasksCreate(t *testing.T) {
 		mux, db := newTestMux(t)
 		insertItem(t, db, "minecraft:stone", "Камень")
 
-		// stockpile_id=1 без строки склада в БД — намеренно: create не проверяет
-		// наличие склада (как и production-сервис), достаточно положительного id.
 		rec := do(t, mux, http.MethodPost, "/api/tasks", `{"name":"Копать","is_checkbox":false,"item_id":"minecraft:stone","stockpile_id":1}`)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusCreated)

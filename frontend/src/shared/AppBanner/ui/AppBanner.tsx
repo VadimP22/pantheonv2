@@ -2,7 +2,6 @@ import type { HTMLAttributes, ReactNode } from 'react'
 import styles from './AppBanner.module.css'
 
 export interface AppBannerProps extends HTMLAttributes<HTMLDivElement> {
-  /** Вложенное содержимое баннера. */
   children?: ReactNode
 }
 

@@ -1,4 +1,3 @@
-// Модуль fetch-обёрток для HTTP API складских позиций (запасов).
 import type {
   CreateStockpileInputDTO,
   StockpileDTO,
@@ -7,21 +6,13 @@ import type {
 } from '../generated/dto.ts'
 import { request } from './http.ts'
 
-/** Максимально допустимый размер страницы (совпадает с бэкенд-ограничением). */
 const maxPageSize = 100
 
-/** Список параметров пагинации списка stockpiles. */
 export interface ListStockpilesParams {
-  /** Номер страницы (1-based). */
   page?: number
-  /** Размер страницы (1..100). */
   pageSize?: number
 }
 
-/**
- * Возвращает страницу складских позиций.
- * GET /api/stockpiles
- */
 export async function listStockpiles(
   params: ListStockpilesParams = {},
 ): Promise<StockpilePageDTO> {
@@ -33,18 +24,10 @@ export async function listStockpiles(
   return request<StockpilePageDTO>(`/api/stockpiles?${qs.toString()}`)
 }
 
-/**
- * Возвращает складскую позицию по идентификатору.
- * GET /api/stockpiles/{id}
- */
 export async function getStockpile(id: number): Promise<StockpileDTO> {
   return request<StockpileDTO>(`/api/stockpiles/${id}`)
 }
 
-/**
- * Создаёт новую складскую позицию.
- * POST /api/stockpiles
- */
 export async function createStockpile(
   input: CreateStockpileInputDTO,
 ): Promise<StockpileDTO> {
@@ -55,11 +38,6 @@ export async function createStockpile(
   })
 }
 
-/**
- * Частично обновляет складскую позицию по идентификатору.
- * Отсутствующие поля в input не изменяются.
- * PUT /api/stockpiles/{id}
- */
 export async function updateStockpile(
   id: number,
   input: UpdateStockpileInputDTO,
@@ -71,11 +49,6 @@ export async function updateStockpile(
   })
 }
 
-/**
- * Удаляет складскую позицию по идентификатору. Идемпотентно:
- * отсутствие записи не является ошибкой.
- * DELETE /api/stockpiles/{id}
- */
 export async function deleteStockpile(id: number): Promise<void> {
   await request<void>(`/api/stockpiles/${id}`, { method: 'DELETE' })
 }

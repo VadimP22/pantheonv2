@@ -15,7 +15,6 @@ import (
 	svc "backend/services/item_completions"
 )
 
-// newTestMux собирает реальную проводку (repo -> svc -> контроллер) на in-memory БД.
 func newTestMux(t *testing.T) (*http.ServeMux, *sql.DB) {
 	t.Helper()
 
@@ -26,7 +25,6 @@ func newTestMux(t *testing.T) (*http.ServeMux, *sql.DB) {
 	return mux, db
 }
 
-// do отправляет запрос через mux и возвращает recorder.
 func do(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -36,7 +34,6 @@ func do(t *testing.T, h http.Handler, method, target, body string) *httptest.Res
 	return rec
 }
 
-// decode разбирает тело ответа в значение типа T.
 func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	t.Helper()
 
@@ -47,7 +44,6 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
-// insertItem вставляет локализацию предмета в реестр.
 func insertItem(t *testing.T, db *sql.DB, lang, itemID, name string) {
 	t.Helper()
 
@@ -74,7 +70,6 @@ func TestItemCompletionsOK(t *testing.T) {
 	if len(got.Items) != 2 {
 		t.Fatalf("len(items)=%d, ожидается 2 (%v)", len(got.Items), got.Items)
 	}
-	// Совпадение по item_name (группа 1) идёт раньше совпадения по item_id (группа 2).
 	if got.Items[0] != "minecraft:stick" {
 		t.Fatalf("items[0]=%q, ожидается minecraft:stick", got.Items[0])
 	}

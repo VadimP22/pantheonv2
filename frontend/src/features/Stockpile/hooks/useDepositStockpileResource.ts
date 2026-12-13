@@ -3,7 +3,6 @@ import type { ChangeStockpileResourceInputDTO } from '../../../shared/generated/
 import { depositStockpileResource } from '../../../shared/api/stockpileResources.ts'
 import { participantKeys, stockpileKeys, stockpileResourceKeys } from '../../../shared/api/keys.ts'
 
-/** Мутация пополнения ресурса на складе; после успеха инвалидирует ресурсы склада, склады и участников. */
 export function useDepositStockpileResource(stockpileId: number) {
   const queryClient = useQueryClient()
   return useMutation({

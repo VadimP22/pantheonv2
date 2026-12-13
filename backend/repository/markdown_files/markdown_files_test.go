@@ -10,8 +10,6 @@ import (
 	"backend/internal/testdb"
 )
 
-// newRepo открывает тестовую БД и возвращает репозиторий markdown-файлов
-// с каталогом данных dir.
 func newRepo(t *testing.T, dir string) (*MarkdownFileRepository, *sql.DB) {
 	t.Helper()
 

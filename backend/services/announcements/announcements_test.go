@@ -10,10 +10,8 @@ import (
 	markrepo "backend/repository/markdown_files"
 )
 
-// ptr возвращает указатель на переданное значение.
 func ptr[T any](v T) *T { return &v }
 
-// newEnv собирает сервис объявлений поверх тестовой БД и возвращает репозиторий markdown-файлов.
 func newEnv(t *testing.T) (*AnnouncementService, *markrepo.MarkdownFileRepository) {
 	t.Helper()
 	db := testdb.New(t)
@@ -21,7 +19,6 @@ func newEnv(t *testing.T) (*AnnouncementService, *markrepo.MarkdownFileRepositor
 	return New(annrepo.New(db), mrepo), mrepo
 }
 
-// seedMarkdown создаёт markdown-файл и возвращает его id.
 func seedMarkdown(t *testing.T, mrepo *markrepo.MarkdownFileRepository) int64 {
 	t.Helper()
 	id, err := mrepo.Create("hash", "content")

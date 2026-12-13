@@ -11,11 +11,6 @@ import { formatUpdatedAt } from '../../../shared/lib/formatUpdatedAt'
 import type { ProjectCardProps } from './ProjectCard.types'
 import styles from './ProjectCard.module.css'
 
-/**
- * Карточка проекта 360×280 (AppCard).
- * Порядок: header (иконка 40 + бейдж), название (h2), описание, divider,
- * прогресс + «Собрано ресурсов», низ (N задач + updated_at слева, кнопка «Открыть» справа).
- */
 export function ProjectCard({ item }: ProjectCardProps) {
   const navigate = useNavigate()
 

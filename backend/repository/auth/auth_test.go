@@ -9,7 +9,6 @@ import (
 	"backend/internal/testdb"
 )
 
-// newRepo открывает тестовую БД и возвращает репозиторий аутентификации.
 func newRepo(t *testing.T) (*AuthRepository, *sql.DB) {
 	t.Helper()
 

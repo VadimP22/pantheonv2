@@ -10,10 +10,8 @@ import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import { useCreateProject } from '../hooks/useCreateProject.ts'
 import styles from './CreateProjectPage.module.css'
 
-/** Идентификатор формы, чтобы кнопка «Создать» из слота хэдера могла её сабмитить. */
 const FORM_ID = 'create-project-form'
 
-/** Начальное состояние полей формы. */
 const initialFields = { name: '', description: '', iconId: '', priority: '1' }
 type Fields = typeof initialFields
 
@@ -23,7 +21,6 @@ const PRIORITY_OPTIONS = [
   { value: '3', label: 'Высокий' },
 ] as const
 
-/** Страница /projects/create: форма создания проекта (зеркало CreateTaskPage/CreateStockpilePage). */
 export function CreateProjectPage() {
   const navigate = useNavigate()
   const { mutate, isPending, isError, error } = useCreateProject()

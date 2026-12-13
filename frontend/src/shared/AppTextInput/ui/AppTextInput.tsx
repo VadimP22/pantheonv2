@@ -2,13 +2,8 @@ import { useState } from 'react'
 import type { InputHTMLAttributes } from 'react'
 import styles from './AppTextInput.module.css'
 
-/**
- * Свойства однострочного текстового ввода.
- * Расширяет стандартные атрибуты `<input>`, поддерживая `value`/`onChange`/`placeholder`/`disabled` и т.д.
- */
 export type AppTextInputProps = InputHTMLAttributes<HTMLInputElement>
 
-/** Пиксельная иконка «глаз» (пароль скрыт). */
 function EyeIcon() {
   return (
     <svg viewBox="0 0 9 9" width="18" height="18" shapeRendering="crispEdges" aria-hidden="true" focusable="false">
@@ -31,7 +26,6 @@ function EyeIcon() {
   )
 }
 
-/** Пиксельная иконка «перечёркнутый глаз» (пароль показан). */
 function EyeOffIcon() {
   return (
     <svg viewBox="0 0 9 9" width="18" height="18" shapeRendering="crispEdges" aria-hidden="true" focusable="false">
@@ -62,7 +56,6 @@ function EyeOffIcon() {
 }
 
 export function AppTextInput({ className, type = 'text', ...rest }: AppTextInputProps) {
-  // Видимость пароля: относится только к полям type="password".
   const [revealed, setRevealed] = useState(false)
   const isPassword = type === 'password'
 

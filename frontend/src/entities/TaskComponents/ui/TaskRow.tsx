@@ -6,28 +6,15 @@ import { useTaskStockpile } from '../hooks/useTaskStockpile.ts'
 import styles from './TaskRow.module.css'
 
 export interface TaskRowProps {
-  /** Название задачи. */
   name: string
-  /** Имя minecraft-иконки (task.icon_item_name). */
   iconItemName: string
-  /** Признак чек-лист-задачи. */
   isCheckbox: boolean
-  /** Признак выполнения (для чек-лист-задач). */
   done?: boolean
-  /** Текущее количество (для ресурсной задачи). */
   itemCount?: number
-  /** Целевое количество (для ресурсной задачи). */
   targetItemCount?: number
-  /** Идентификатор целевого склада; undefined — склад не задан. */
   stockpileId?: number
 }
 
-/**
- * Строка задачи в списке проекта: иконка, название со складом, количество над
- * шкалой и неинтерактивный маркер (стрелка / галочка / пустой чекбокс). Для
- * чек-лист-задач вместо количества выводится статус, а шкала заполняется на 100%
- * при выполнении.
- */
 export function TaskRow({
   name,
   iconItemName,

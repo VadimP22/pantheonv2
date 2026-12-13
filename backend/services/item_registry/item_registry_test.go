@@ -9,7 +9,6 @@ import (
 	repo "backend/repository/item_registry"
 )
 
-// seedItem вставляет запись локализации предмета.
 func seedItem(t *testing.T, db *sql.DB, lang, itemID, name string) {
 	t.Helper()
 	if _, err := db.Exec(
@@ -20,7 +19,6 @@ func seedItem(t *testing.T, db *sql.DB, lang, itemID, name string) {
 	}
 }
 
-// newService собирает сервис реестра предметов поверх тестовой БД.
 func newService(t *testing.T) (*ItemRegistryService, *sql.DB) {
 	t.Helper()
 	db := testdb.New(t)

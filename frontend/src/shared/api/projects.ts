@@ -1,17 +1,12 @@
 import { request } from './http'
 import type { ProjectDTO, CreateProjectInputDTO, ProjectPageDTO } from '../../shared/generated/dto'
 
-/** Параметры запроса списка проектов. */
 export interface ListProjectsParams {
-  /** Номер страницы (1-based). */
   page?: number
-  /** Размер страницы. */
   pageSize?: number
-  /** Подстрока названия проекта для серверного поиска; пустая не отправляется. */
   query?: string
 }
 
-/** Возвращает страницу проектов. GET /api/projects. */
 export function listProjects(params: ListProjectsParams = {}): Promise<ProjectPageDTO> {
   const q = new URLSearchParams()
   if (params.page !== undefined) q.set('page', String(params.page))

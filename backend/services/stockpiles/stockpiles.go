@@ -1,7 +1,3 @@
-// Package stockpiles реализует сервисный слой для складских позиций (запасов).
-// Сервис инкапсулирует бизнес-логику и валидацию поверх репозитория, работая
-// напрямую с типами модели. DTO/JSON-представление вводятся на уровне API —
-// отдельной задачей.
 package stockpiles
 
 import (
@@ -14,28 +10,19 @@ import (
 	repo "backend/repository/stockpiles"
 )
 
-// Ошибки уровня сервиса: они оборачивают или дополняют ошибки репозитория,
-// предоставляя вызывающему коду определённую семантику.
 var (
-	// ErrNotFound возвращается, когда запись с запрошенным id не найдена.
-	ErrNotFound = errors.New("stockpiles: not found")
-	// ErrInvalidInput возвращается при невалидных данных либо когда обновлять нечего.
+	ErrNotFound     = errors.New("stockpiles: not found")
 	ErrInvalidInput = errors.New("stockpiles: invalid input")
 )
 
-// StockpilesService обеспечивает CRUD-операции над складскими позициями с валидацией.
-// Методы не принимают context.Context для согласованности с текущим репозиторием.
 type StockpilesService struct {
 	repo *repo.StockpilesRepository
 }
 
-// New возвращает новый StockpilesService, работающий поверх предоставленного репозитория.
 func New(r *repo.StockpilesRepository) *StockpilesService {
 	return &StockpilesService{repo: r}
 }
 
-// Create создаёт новую складскую позицию и возвращает её с заполненным ID.
-// Поле ID во входной структуре игнорируется (присваивается БД).
 func (s *StockpilesService) Create(in model.Stockpile) (model.Stockpile, error) {
 	if err := validateRequired(in); err != nil {
 		return model.Stockpile{}, err
@@ -57,8 +44,6 @@ func (s *StockpilesService) Create(in model.Stockpile) (model.Stockpile, error) 
 	return m, nil
 }
 
-// GetByID возвращает складскую позицию по идентификатору.
-// Если запись не найдена, возвращается ErrNotFound.
 func (s *StockpilesService) GetByID(id int64) (model.Stockpile, error) {
 	res, err := s.repo.GetByID(id)
 	switch {
@@ -71,26 +56,18 @@ func (s *StockpilesService) GetByID(id int64) (model.Stockpile, error) {
 	}
 }
 
-// List возвращает все складские позиции, упорядоченные по id.
-// При пустой таблице возвращается пустой не-nil слайс.
 func (s *StockpilesService) List() ([]model.Stockpile, error) {
 	return s.repo.List()
 }
 
-// ListPaged возвращает страницу складских позиций: не более limit записей,
-// начиная со смещения offset. При пустой странице возвращается пустой не-nil слайс.
 func (s *StockpilesService) ListPaged(limit, offset int) ([]model.Stockpile, error) {
 	return s.repo.ListPaged(limit, offset)
 }
 
-// Count возвращает общее количество складских позиций.
 func (s *StockpilesService) Count() (int64, error) {
 	return s.repo.Count()
 }
 
-// Update обновляет у складской позиции id только те поля input, которые не nil,
-// и возвращает обновлённую запись. Если в input нет ни одного не-nil поля,
-// возвращается ErrInvalidInput; если запись не найдена — ErrNotFound.
 func (s *StockpilesService) Update(id int64, in model.UpdateStockpileInput) (model.Stockpile, error) {
 	if !hasUpdateFields(in) {
 		return model.Stockpile{}, ErrInvalidInput
@@ -112,15 +89,10 @@ func (s *StockpilesService) Update(id int64, in model.UpdateStockpileInput) (mod
 	return s.GetByID(id)
 }
 
-// Delete удаляет складскую позицию по идентификатору.
-// Возвращает ошибку только при проблемах БД; отсутствие записи не является ошибкой.
 func (s *StockpilesService) Delete(id int64) error {
 	return s.repo.Delete(id)
 }
 
-// validateRequired проверяет обязательные текстовые поля новой записи.
-// Требуются непустые Name и Dimension; остальные поля могут быть пустыми строками
-// (NOT NULL в БД допускает "").
 func validateRequired(in model.Stockpile) error {
 	if strings.TrimSpace(in.Name) == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalidInput)
@@ -131,7 +103,6 @@ func validateRequired(in model.Stockpile) error {
 	return nil
 }
 
-// hasUpdateFields определяет, есть ли в input хотя бы одно не-nil поле.
 func hasUpdateFields(in model.UpdateStockpileInput) bool {
 	return in.Name != nil ||
 		in.Dimension != nil ||

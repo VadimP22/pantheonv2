@@ -6,9 +6,6 @@
   flex-direction: column;
 }
 
-/* Внутренний контейнер AppCard (.content): растягиваем на высоту карточки
-   и делаем flex-колонкой, чтобы .bottom прижимался к низу.
-   Консистентно со StockpileCard. */
 .root > div {
   flex: 1;
   display: flex;
@@ -25,7 +22,7 @@
 
 .deposit {
   display: flex;
-  gap: 10px; /* отступ между «Завершить» и «Внести»; действует только когда обе кнопки есть */
+  gap: 10px; 
 }
 
 .icon {
@@ -59,7 +56,6 @@
   gap: 12px;
 }
 
-/* Кнопка-ссылка на склад: AppTextButton уже даёт акцентный цвет и 12pt */
 .stockpileLink {
   letter-spacing: 0.08em;
 }

@@ -1,5 +1,5 @@
 .root {
-  margin: 0; /* отступы управляются снаружи (см. AppCard.content) */
-  font-size: 10pt; /* ≈13.33px */
+  margin: 0;
+  font-size: 10pt;
   color: var(--text-secondary);
 }

@@ -1,4 +1,3 @@
-/* Колонки согласованы с заголовками списка: задача / шкала / маркер. */
 .root {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 216px 24px;
@@ -42,7 +41,6 @@
   min-width: 0;
 }
 
-/* Количество / статус: моноширинный, как в референсе. */
 .count {
   font-family: ui-monospace, 'Roboto Mono', monospace;
   font-size: 12px;
@@ -53,7 +51,6 @@
   width: 100%;
 }
 
-/* Неинтерактивный маркер: стрелка или галочка акцентного цвета. */
 .marker {
   font-size: 20px;
   line-height: 1;

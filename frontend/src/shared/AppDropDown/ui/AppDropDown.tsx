@@ -1,11 +1,8 @@
 import type { SelectHTMLAttributes, ReactNode } from 'react'
 import styles from './AppDropDown.module.css'
 
-/** Свойства выпадающего списка. */
 export interface AppDropDownProps extends SelectHTMLAttributes<HTMLSelectElement> {
-  /** Подпись над селектом. */
   label?: ReactNode
-  /** Плейсхолдер — пустой <option> в начале списка. */
   placeholder?: string
 }
 

@@ -1,4 +1,3 @@
-// Package stockpile_resources предоставляет доступ к данным таблицы stockpile_resources.
 package stockpile_resources
 
 import (
@@ -10,7 +9,6 @@ import (
 	model "backend/model/stockpile_resources"
 )
 
-// Имена текстовых колонок таблицы stockpile_resources, используемые в CRUD-запросах.
 const (
 	colID          = "id"
 	colStockpileID = "stockpile_id"
@@ -18,7 +16,6 @@ const (
 	colItemCount   = "item_count"
 )
 
-// listColumns перечисляет все колонки, сканируемые при чтении записи.
 var listColumns = []string{
 	colID,
 	colStockpileID,
@@ -26,18 +23,14 @@ var listColumns = []string{
 	colItemCount,
 }
 
-// StockpileResourcesRepository обеспечивает CRUD-операции над таблицей stockpile_resources.
 type StockpileResourcesRepository struct {
 	db *sql.DB
 }
 
-// New возвращает новый StockpileResourcesRepository, работающий через предоставленное соединение с БД.
 func New(db *sql.DB) *StockpileResourcesRepository {
 	return &StockpileResourcesRepository{db: db}
 }
 
-// Create вставляет новую запись и заполняет поле ID переданной структуры.
-// Поле ID на входе игнорируется (присваивается БД).
 func (r *StockpileResourcesRepository) Create(rec *model.StockpileResource) error {
 	const query = `INSERT INTO stockpile_resources (stockpile_id, item_id, item_count)
 		VALUES (?, ?, ?)`
@@ -56,8 +49,6 @@ func (r *StockpileResourcesRepository) Create(rec *model.StockpileResource) erro
 	return nil
 }
 
-// GetByID возвращает запись по идентификатору.
-// Если запись не найдена, возвращается sql.ErrNoRows — вызов решает, как обработать.
 func (r *StockpileResourcesRepository) GetByID(id int64) (*model.StockpileResource, error) {
 	query := buildSelect("WHERE " + colID + " = ?")
 
@@ -70,8 +61,6 @@ func (r *StockpileResourcesRepository) GetByID(id int64) (*model.StockpileResour
 	return &rec, nil
 }
 
-// GetByStockpileAndItem возвращает ресурс по паре (stockpile_id, item_id).
-// Если пара не найдена, возвращается sql.ErrNoRows — вызов решает, как обработать.
 func (r *StockpileResourcesRepository) GetByStockpileAndItem(stockpileID int64, itemID string) (*model.StockpileResource, error) {
 	query := buildSelect("WHERE " + colStockpileID + " = ? AND " + colItemID + " = ?")
 
@@ -84,8 +73,6 @@ func (r *StockpileResourcesRepository) GetByStockpileAndItem(stockpileID int64, 
 	return &rec, nil
 }
 
-// ListByStockpile возвращает все ресурсы указанного склада, упорядоченные по id.
-// При отсутствии записей возвращается пустой не-nil слайс.
 func (r *StockpileResourcesRepository) ListByStockpile(stockpileID int64) ([]model.StockpileResource, error) {
 	query := buildSelect("WHERE " + colStockpileID + " = ? ORDER BY " + colID)
 
@@ -110,14 +97,8 @@ func (r *StockpileResourcesRepository) ListByStockpile(stockpileID int64) ([]mod
 	return items, nil
 }
 
-// ErrNoUpdateFields возвращается, когда в input нет ни одного не-nil поля,
-// поэтому обновлять нечего.
 var ErrNoUpdateFields = errors.New("stockpile_resources: no fields to update")
 
-// Update обновляет у записи id только те поля input, которые не nil.
-// Возвращает true, если запись существовала и была изменена, false — если записи
-// не было либо значения оказались идентичны текущим (SQLite RowsAffected = 0).
-// Если в input нет ни одного не-nil поля, возвращается ErrNoUpdateFields.
 func (r *StockpileResourcesRepository) Update(id int64, in model.UpdateStockpileResourceInput) (bool, error) {
 	sets := make([]string, 0, 3)
 	args := make([]any, 0, 4)
@@ -155,8 +136,6 @@ func (r *StockpileResourcesRepository) Update(id int64, in model.UpdateStockpile
 	return n > 0, nil
 }
 
-// Delete удаляет запись по идентификатору.
-// Возвращает ошибку только при проблемах с БД; отсутствие записи не является ошибкой.
 func (r *StockpileResourcesRepository) Delete(id int64) error {
 	const query = `DELETE FROM stockpile_resources WHERE id = ?`
 
@@ -165,7 +144,6 @@ func (r *StockpileResourcesRepository) Delete(id int64) error {
 		return fmt.Errorf("delete stockpile resource %d: %w", id, err)
 	}
 
-	// RowsAffected учитываем лишь для отладки; метод не сигнализирует об отсутствии записи.
 	if _, err := res.RowsAffected(); err != nil {
 		return fmt.Errorf("delete stockpile resource %d rows affected: %w", id, err)
 	}
@@ -173,8 +151,6 @@ func (r *StockpileResourcesRepository) Delete(id int64) error {
 	return nil
 }
 
-// buildSelect собирает SELECT-запрос со списком всех колонок и опциональным хвостом
-// (WHERE/ORDER BY). Использует listColumns, чтобы списки не расходились с колонками.
 func buildSelect(tail string) string {
 	const from = "FROM stockpile_resources"
 	if tail == "" {
@@ -183,7 +159,6 @@ func buildSelect(tail string) string {
 	return "SELECT " + join(listColumns) + " " + from + " " + tail
 }
 
-// join объединяет имена колонок через запятую.
 func join(cols []string) string {
 	s := ""
 	for i, c := range cols {

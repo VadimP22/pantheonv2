@@ -10,21 +10,13 @@ import { formatUpdatedAt } from '../../../shared/lib/formatUpdatedAt.ts'
 import styles from './StockpileCard.module.css'
 
 export interface StockpileCardProps {
-  /** Измерение (dimension) склада, отображается справа от иконки. */
   dimension: string
-  /** Название склада. */
   name: string
-  /** Координаты склада. */
   coordinates: string
-  /** Внешние классы для корневой карточки. */
   className?: string
-  /** Обработчик нажатия на кнопку «Подробнее». */
   onDetailsClick: () => void
-  /** Время последнего изменения склада (ISO 8601). */
   updatedAt: string
-  /** Общее количество предметов на складе. */
   itemCount: number
-  /** Количество типов предметов на складе. */
   itemTypeCount: number
 }
 

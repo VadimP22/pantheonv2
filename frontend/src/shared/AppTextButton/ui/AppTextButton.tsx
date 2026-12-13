@@ -2,9 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import styles from './AppTextButton.module.css'
 
 export interface AppTextButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** Вложенное содержимое (текст кнопки). */
   children?: ReactNode
-  /** Визуальный вариант кнопки. 'default' — акцентный, 'danger' — красный (var(--danger)). */
   variant?: 'default' | 'danger'
 }
 

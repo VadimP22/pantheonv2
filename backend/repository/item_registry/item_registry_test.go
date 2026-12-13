@@ -8,8 +8,6 @@ import (
 	"backend/internal/testdb"
 )
 
-// newRepo открывает тестовую БД и возвращает репозиторий реестра предметов
-// вместе с соединением.
 func newRepo(t *testing.T) (*ItemRegistryRepository, *sql.DB) {
 	t.Helper()
 
@@ -17,7 +15,6 @@ func newRepo(t *testing.T) (*ItemRegistryRepository, *sql.DB) {
 	return New(db), db
 }
 
-// seedLocalization вставляет локализацию предмета сырым SQL.
 func seedLocalization(t *testing.T, db *sql.DB, lang, itemID, itemName string) {
 	t.Helper()
 
@@ -67,11 +64,6 @@ func TestAllLocalizations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AllLocalizations: %v", err)
 		}
-		// Известное расхождение doc-vs-code: комментарий AllLocalizations
-		// (item_registry.go:40-44) обещает при пустой таблице пустой не-nil
-		// слайс, но код (`var out []model.ItemLocalization`) возвращает nil.
-		// Здесь фиксируется фактическое поведение; расхождение осознанно
-		// не исправляется в этом изменении — не «чините» этот тест.
 		if items != nil {
 			t.Fatalf("items = %#v, ожидается nil (известное расхождение с doc-комментарием)", items)
 		}

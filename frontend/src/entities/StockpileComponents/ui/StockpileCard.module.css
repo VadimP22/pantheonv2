@@ -6,8 +6,6 @@
   flex-direction: column;
 }
 
-/* Внутренний контейнер AppCard (.content): растягиваем на высоту карточки
-   и делаем flex-колонкой, чтобы .action прижимался к низу. */
 .root > div {
   flex: 1;
   display: flex;

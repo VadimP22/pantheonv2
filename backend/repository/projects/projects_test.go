@@ -10,7 +10,6 @@ import (
 	model "backend/model/projects"
 )
 
-// newRepo открывает тестовую БД и возвращает репозиторий проектов.
 func newRepo(t *testing.T) (*ProjectsRepository, *sql.DB) {
 	t.Helper()
 
@@ -18,7 +17,6 @@ func newRepo(t *testing.T) (*ProjectsRepository, *sql.DB) {
 	return New(db), db
 }
 
-// createProject создаёт проект через репозиторий и возвращает его id.
 func createProject(t *testing.T, r *ProjectsRepository, name string) int64 {
 	t.Helper()
 
@@ -34,7 +32,6 @@ func createProject(t *testing.T, r *ProjectsRepository, name string) int64 {
 	return in.ID
 }
 
-// seedTask вставляет задачу сырым SQL и возвращает её id.
 func seedTask(t *testing.T, db *sql.DB, itemCount, targetItemCount int64, deleted bool) int64 {
 	t.Helper()
 
@@ -57,7 +54,6 @@ func seedTask(t *testing.T, db *sql.DB, itemCount, targetItemCount int64, delete
 	return id
 }
 
-// linkTaskToProject связывает задачу с проектом сырым SQL.
 func linkTaskToProject(t *testing.T, db *sql.DB, projectID, taskID int64) {
 	t.Helper()
 
@@ -69,7 +65,6 @@ func linkTaskToProject(t *testing.T, db *sql.DB, projectID, taskID int64) {
 	}
 }
 
-// names собирает имена проектов в порядке следования.
 func names(items []*model.Project) []string {
 	out := make([]string, 0, len(items))
 	for _, p := range items {

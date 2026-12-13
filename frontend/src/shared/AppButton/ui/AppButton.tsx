@@ -2,9 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import styles from './AppButton.module.css'
 
 export interface AppButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** Оформить кнопку в основном (зелёном) виде. */
   primary?: boolean
-  /** Текст кнопки. */
   children?: ReactNode
 }
 

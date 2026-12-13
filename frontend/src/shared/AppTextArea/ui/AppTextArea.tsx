@@ -1,10 +1,6 @@
 import type { TextareaHTMLAttributes } from 'react'
 import styles from './AppTextArea.module.css'
 
-/**
- * Свойства многострочного текстового ввода.
- * Расширяет стандартные атрибуты `<textarea>`, поддерживая `value`/`onChange`/`placeholder`/`disabled` и т.д.
- */
 export type AppTextAreaProps = TextareaHTMLAttributes<HTMLTextAreaElement>
 
 export function AppTextArea({ className, rows = 6, ...rest }: AppTextAreaProps) {

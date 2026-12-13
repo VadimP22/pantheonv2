@@ -19,7 +19,6 @@
     color 100ms ease;
 }
 
-/* Полупрозрачный белый фон при наведении на обычное состояние. */
 .root:not(.selected):hover {
   background: var(--hover-nav);
 }
@@ -46,7 +45,6 @@
   font-weight: 600;
 }
 
-/* Вертикальная полоска слева у активного пункта. */
 .selected::before {
   content: '';
   position: absolute;

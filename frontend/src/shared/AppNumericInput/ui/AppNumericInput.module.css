@@ -3,14 +3,14 @@
   display: flex;
   align-items: center;
   width: 100%;
-  height: 40px; /* высота как у AppButton */
+  height: 40px;
   background: var(--bg-input);
   border: 1px solid var(--border);
   box-sizing: border-box;
 }
 
 .root:focus-within {
-  border-color: var(--accent); /* подсветка акцентом, как фон primary-кнопки AppButton */
+  border-color: var(--accent);
 }
 
 .input {
@@ -29,7 +29,7 @@
 }
 
 .input::placeholder {
-  color: var(--text-placeholder); /* как у lower-кромки */
+  color: var(--text-placeholder);
 }
 
 .topEdge {

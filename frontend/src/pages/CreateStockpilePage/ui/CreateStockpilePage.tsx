@@ -10,10 +10,8 @@ import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import { useCreateStockpile } from '../hooks/useCreateStockpile.ts'
 import styles from './CreateStockpilePage.module.css'
 
-/** Идентификатор формы, чтобы кнопка «Создать» из слота хэдера могла её сабмитить. */
 const FORM_ID = 'create-stockpile-form'
 
-/** Начальное состояние полей формы (координаты — строки из числового ввода). */
 const initialFields = { name: '', dimension: 'overworld', x: '', y: '', z: '' }
 type Fields = typeof initialFields
 
@@ -31,7 +29,7 @@ export function CreateStockpilePage() {
       {
         name: fields.name,
         dimension: fields.dimension,
-        icon_name: '', // поле не выведено в форму; на бэкенде допускает пустую строку
+        icon_name: '',
         x: Number(fields.x),
         y: Number(fields.y),
         z: Number(fields.z),

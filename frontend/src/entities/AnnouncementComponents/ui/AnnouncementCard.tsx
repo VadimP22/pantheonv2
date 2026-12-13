@@ -6,14 +6,9 @@ import { useAnnouncementMarkdown } from '../hooks/useAnnouncementMarkdown.ts'
 import styles from './AnnouncementCard.module.css'
 
 export interface AnnouncementCardProps {
-  /** Объявление для отображения. */
   item: AnnouncementDTO
 }
 
-/**
- * Карточка объявления фиксированной высоты: заголовок в одну строку,
- * превью (описание или содержимое markdown) — до трёх строк.
- */
 export function AnnouncementCard({ item }: AnnouncementCardProps) {
   const needsContent = item.description.trim() === ''
   const { data } = useAnnouncementMarkdown(item.markdown_file_id, needsContent)

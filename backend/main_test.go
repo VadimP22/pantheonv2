@@ -15,21 +15,15 @@ import (
 	repoauth "backend/repository/auth"
 )
 
-// guardMessage — текст ошибки authguard при отсутствии валидной сессии.
 const guardMessage = "Не авторизован"
 
-// apiRoute описывает задокументированный маршрут API.
 type apiRoute struct {
 	method    string
 	path      string
-	protected bool   // требует валидную сессию
-	body      string // тело запроса (для POST/PUT)
+	protected bool
+	body      string
 }
 
-// apiRoutes возвращает таблицу всех маршрутов контроллеров (public — только
-// /api/auth/*). README документирует лишь часть API, поэтому таблица ведётся
-// вручную: при добавлении маршрута её нужно дополнить, сам по себе тест
-// «все маршруты зарегистрированы» — дымовая проверка, а не источник истины.
 func apiRoutes() []apiRoute {
 	return []apiRoute{
 		{http.MethodGet, "/api/stockpiles", true, ""},
@@ -71,7 +65,6 @@ func apiRoutes() []apiRoute {
 	}
 }
 
-// newFixture строит полный обработчик приложения поверх in-memory БД.
 func newFixture(t *testing.T) (http.Handler, *sql.DB) {
 	t.Helper()
 
@@ -79,7 +72,6 @@ func newFixture(t *testing.T) (http.Handler, *sql.DB) {
 	return buildHandler(db, t.TempDir()), db
 }
 
-// doReq отправляет запрос через обработчик; cookie — опционально.
 func doReq(t *testing.T, h http.Handler, method, target, body string, cookie *http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -92,7 +84,6 @@ func doReq(t *testing.T, h http.Handler, method, target, body string, cookie *ht
 	return rec
 }
 
-// guardUnauthorized сообщает, что ответ — это 401 именно от authguard.
 func guardUnauthorized(rec *httptest.ResponseRecorder) bool {
 	if rec.Code != http.StatusUnauthorized {
 		return false
@@ -104,14 +95,11 @@ func guardUnauthorized(rec *httptest.ResponseRecorder) bool {
 	return body["error"] == guardMessage
 }
 
-// isUnregistered сообщает, что ответ — «404 page not found» от ServeMux,
-// то есть маршрут не зарегистрирован (в отличие от JSON-404 контроллера).
 func isUnregistered(rec *httptest.ResponseRecorder) bool {
 	return rec.Code == http.StatusNotFound &&
 		strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain")
 }
 
-// seedAdmin создаёт пользователя admin для последующих входов.
 func seedAdmin(t *testing.T, db *sql.DB) {
 	t.Helper()
 
@@ -124,9 +112,6 @@ func seedAdmin(t *testing.T, db *sql.DB) {
 	}
 }
 
-// loginCookie выполняет вход пользователем admin и возвращает cookie сессии.
-// Свежий вход на каждый вызов нужен тесту таблицы маршрутов: одна из строк —
-// POST /api/auth/logout, удаляющая сессию, поэтому cookie не переиспользуется.
 func loginCookie(t *testing.T, h http.Handler) *http.Cookie {
 	t.Helper()
 
@@ -157,7 +142,6 @@ func TestBuildHandlerRoutesRegistered(t *testing.T) {
 
 	for _, r := range apiRoutes() {
 		t.Run(r.method+" "+r.path, func(t *testing.T) {
-			// Свежая сессия на маршрут: строка logout удаляет текущую сессию.
 			rec := doReq(t, h, r.method, r.path, r.body, loginCookie(t, h))
 			if isUnregistered(rec) {
 				t.Fatalf("маршрут %s %s не зарегистрирован", r.method, r.path)

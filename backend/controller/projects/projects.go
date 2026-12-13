@@ -18,17 +18,14 @@ const (
 	projectsGetPattern    = "GET /api/projects/{id}"
 )
 
-// ProjectsController — контроллер проектов.
 type ProjectsController struct {
 	svc *svcprojects.ProjectsService
 }
 
-// New создаёт контроллер проектов.
 func New(s *svcprojects.ProjectsService) *ProjectsController {
 	return &ProjectsController{svc: s}
 }
 
-// Register регистрирует маршруты проектов.
 func (c *ProjectsController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(projectsListPattern, c.handleList)
 	mux.HandleFunc(projectsCreatePattern, c.handleCreate)

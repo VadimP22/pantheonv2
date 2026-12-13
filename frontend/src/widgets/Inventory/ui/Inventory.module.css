@@ -6,9 +6,7 @@
 }
 
 .detail {
-  width: 288px; /* карточка остаётся фиксированной ширины */
-  /* display:flex убрали: иначе внутренний .content не растягивается
-     по ширине, а сжимается под контент, и отступы справа теряются */
+  width: 288px;
 }
 
 .detailColumn {
@@ -20,35 +18,35 @@
 }
 
 .detailIcon {
-  margin-top: 20px; /* иконка: отступ 20px сверху */
+  margin-top: 20px;
 }
 
 .detailTitle {
-  margin-top: 10px; /* icon → title 10px */
-  font-size: 24pt; /* название предмета */
+  margin-top: 10px;
+  font-size: 24pt;
 }
 
 .detailId {
-  margin-top: 10px; /* title → id 10px */
+  margin-top: 10px;
 }
 
 .detailQty {
-  margin-top: 30px; /* id → количество 30px */
-  color: var(--accent); /* цвет количества */
+  margin-top: 30px;
+  color: var(--accent);
 }
 
 .detailStacks {
-  margin-top: 2px; /* количество → «стаки» 2px */
+  margin-top: 2px;
 }
 
 .detailActions {
-  margin-top: auto; /* кнопка прижимается к низу панели */
-  width: 100%; /* обёртка на всю ширину */
-  padding-top: 30px; /* отступ перед кнопкой */
+  margin-top: auto;
+  width: 100%;
+  padding-top: 30px;
 }
 
 .detailActions button {
-  width: 100%; /* растянуть AppButton на всю ширину */
+  width: 100%;
 }
 
 .grid {
@@ -105,19 +103,19 @@
 .search.search {
   width: 340px;
   flex-shrink: 0;
-  background: #e5e7dc;         /* референс 2:1991: rgb(0.898, 0.906, 0.863) */
-  border-color: #929986;       /* референс: #929986 — совпадает со светлым --border */
+  background: #e5e7dc;
+  border-color: #929986;
 }
 
 .search.search input::placeholder {
-  color: #666d5e;              /* референс: #666d5e — совпадает со светлым --text-secondary */
+  color: #666d5e;
 }
 
 [data-theme='dark'] .search.search {
-  background: #261d41;         /* утопленное поле: светлее карточки --bg-card-secondary (#150c27) */
-  border-color: var(--border); /* #2f2154 */
+  background: #261d41;
+  border-color: var(--border);
 }
 
 [data-theme='dark'] .search.search input::placeholder {
-  color: var(--text-secondary); /* #a99fc4 */
+  color: var(--text-secondary);
 }

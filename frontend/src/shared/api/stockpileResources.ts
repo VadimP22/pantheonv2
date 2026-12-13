@@ -1,22 +1,13 @@
-// Модуль fetch-обёрток для HTTP API ресурсов склада.
 import type {
   ChangeStockpileResourceInputDTO,
   StockpileResourceDTO,
 } from '../generated/dto.ts'
 import { request } from './http.ts'
 
-/** Параметры списка ресурсов склада. */
 export interface ListStockpileResourcesParams {
-  /** Поисковая подстрока; пустая/пробельная — параметр `query` на сервер не уходит. */
   query?: string
 }
 
-/**
- * Возвращает ресурсы склада, отсортированные по убыванию количества.
- * При непустом query (ожидается уже обрезанное значение от hook-слоя) —
- * серверный substring-поиск по названию/ID предмета: GET /api/stockpiles/{id}/resources?query=<q>.
- * Без query — полный список: GET /api/stockpiles/{id}/resources.
- */
 export async function listStockpileResources(
   id: number,
   params?: ListStockpileResourcesParams,
@@ -31,10 +22,6 @@ export async function listStockpileResources(
   )
 }
 
-/**
- * Пополняет ресурс на складе. Возвращает актуальное состояние записи.
- * POST /api/stockpiles/{id}/resources/deposit
- */
 export async function depositStockpileResource(
   id: number,
   input: ChangeStockpileResourceInputDTO,
@@ -46,10 +33,6 @@ export async function depositStockpileResource(
   })
 }
 
-/**
- * Списывает ресурс со склада. Успех = 204 без тела.
- * POST /api/stockpiles/{id}/resources/withdraw
- */
 export async function withdrawStockpileResource(
   id: number,
   input: ChangeStockpileResourceInputDTO,

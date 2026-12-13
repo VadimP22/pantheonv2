@@ -1,10 +1,8 @@
-// Package langseed заполняет таблицу item_localizations названиями
-// ванильных предметов Minecraft из JSON-файлов, встроенных в бинарник.
 package langseed
 
 import (
 	"database/sql"
-	_ "embed" // для директив //go:embed
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -12,19 +10,11 @@ import (
 	"strings"
 )
 
-// ruJSON — русские локализации (ключи вида "item.minecraft.stick"),
-// встроенные в бинарник: внешние файлы при деплое не нужны.
-//
 //go:embed data/ru.json
 var ruJSON []byte
 
-// itemKeyRe выделяет ID из ключей вида "item.minecraft.stick"
-// или "block.minecraft.stone" (namespace только minecraft — другие
-// префиксы файла, например "item.modifiers.*", относятся к UI-строкам).
 var itemKeyRe = regexp.MustCompile(`^(?:item|block)\.minecraft\.([a-z0-9_/]+)$`)
 
-// Run засеивает item_localizations для языков, ещё не отмеченных
-// в seeded_languages.
 func Run(db *sql.DB) error {
 	seeded, err := isSeeded(db, "ru")
 	if err != nil {
@@ -37,9 +27,6 @@ func Run(db *sql.DB) error {
 	return seedRU(db)
 }
 
-// seedRU парсит ru.json и вставляет записи одним транзакционным пакетом,
-// в конце отмечая язык в seeded_languages. Флаг ставится в той же
-// транзакции: либо записи добавлены и язык отмечен, либо ничего.
 func seedRU(db *sql.DB) error {
 	var kv map[string]string
 	if err := json.Unmarshal(ruJSON, &kv); err != nil {
@@ -60,10 +47,6 @@ func seedRU(db *sql.DB) error {
 	defer stmt.Close()
 
 	total, inserted := 0, 0
-	// Сначала вставляем ключи "item.*", затем "block.*": у нескольких
-	// предметов (например, wheat) есть оба ключа с разными названиями,
-	// а INSERT OR IGNORE сохраняет первое попавшееся. Для предмета
-	// склада каноничное имя — именно из ключа item.*.
 	for _, prefix := range []string{"item.", "block."} {
 		for key, name := range kv {
 			if !strings.HasPrefix(key, prefix) {
@@ -74,7 +57,7 @@ func seedRU(db *sql.DB) error {
 				continue
 			}
 			total++
-			itemID := "minecraft:" + m[1] // "minecraft:stone"
+			itemID := "minecraft:" + m[1]
 			res, err := stmt.Exec("ru", itemID, name)
 			if err != nil {
 				return fmt.Errorf("seed insert lang=ru item=%q: %w", itemID, err)
@@ -97,7 +80,6 @@ func seedRU(db *sql.DB) error {
 	return nil
 }
 
-// isSeeded проверяет, отмечен ли язык как засеянный в seeded_languages.
 func isSeeded(db *sql.DB, lang string) (bool, error) {
 	var one int
 	err := db.QueryRow(

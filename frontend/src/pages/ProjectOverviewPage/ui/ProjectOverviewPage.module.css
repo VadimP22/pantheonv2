@@ -1,10 +1,8 @@
-/* Вертикальный стек страницы: шапка → зелёная карточка → вкладки → список. */
 .root {
   display: flex;
   flex-direction: column;
 }
 
-/* Три блока после шапки: между собой 20px, шапка отделена своим margin-bottom. */
 .body {
   display: flex;
   flex-direction: column;

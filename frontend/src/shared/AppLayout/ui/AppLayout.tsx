@@ -3,11 +3,8 @@ import { Outlet } from 'react-router-dom'
 import styles from './AppLayout.module.css'
 
 export interface AppLayoutProps {
-  /** Содержимое тёмного левого сайдбара (навигация). */
   sidebar?: ReactNode
-  /** Содержимое верхней панели правой части. */
   header?: ReactNode
-  /** Внешние классы для корневого элемента. */
   className?: string
 }
 

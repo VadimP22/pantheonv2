@@ -4,7 +4,6 @@ import { useMe } from '../../../features/Auth/hooks/useMe.ts'
 import { useLogout } from '../../../features/Auth/hooks/useLogout.ts'
 import styles from './SidebarUserCard.module.css'
 
-/** Карточка текущего пользователя внизу сайдбара: аватар, никнейм, роль и выход. */
 export function SidebarUserCard() {
   const { data } = useMe()
   const logoutMutation = useLogout()

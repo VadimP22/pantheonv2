@@ -2,13 +2,9 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import styles from './sidebarButton.module.css'
 
 export interface SidebarButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** Текст кнопки. */
   label: string
-  /** Слот иконки (заполняется позже из ассетов дизайна). */
   icon?: ReactNode
-  /** Активное состояние пункта сайдбара. */
   selected?: boolean
-  /** Внешние классы для корневого элемента. */
   className?: string
 }
 
