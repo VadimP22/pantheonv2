@@ -9,6 +9,9 @@
 # tygo — сгенерированные типы из Go-DTO
 frontend/src/shared/generated/
 
-backend/backend.exe
+backend/backend*
+backend/internal/webui/dist/
+frontend/dist/
 backend/*.db
 backend/.data/
+*.db

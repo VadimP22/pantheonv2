@@ -1,0 +1,20 @@
+{
+  "name": "pantheonv2",
+  "private": true,
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "generate": "node scripts/check-tygo.mjs && npm run generate --prefix frontend",
+    "install:ui": "npm install --prefix frontend",
+    "build:ui": "npm run generate --prefix frontend && npm run build --prefix frontend",
+    "copy-dist": "node scripts/copy-dist.mjs",
+    "build": "npm run build:ui && npm run copy-dist && go -C backend build -tags ui -o backend.exe .",
+    "build:api": "go -C backend build ./...",
+    "test": "go -C backend test ./...",
+    "test:ui": "npm run copy-dist && go -C backend test -tags ui ./...",
+    "lint": "go -C backend vet ./... && gofmt -l backend && npm run lint --prefix frontend",
+    "clean": "node scripts/clean.mjs",
+    "fmt": "go -C backend fmt ./..."
+  }
+}

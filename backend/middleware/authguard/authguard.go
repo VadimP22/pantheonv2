@@ -3,15 +3,10 @@ package authguard
 import (
 	"errors"
 	"net/http"
-	"strings"
 
 	"backend/lib"
 	model "backend/model/auth"
 )
-
-const apiRoot = "/api"
-
-const apiPrefix = "/api/"
 
 const unauthorizedMessage = "Не авторизован"
 
@@ -62,5 +57,5 @@ func New(checker SessionChecker) func(http.Handler) http.Handler {
 }
 
 func isAPIPath(p string) bool {
-	return p == apiRoot || strings.HasPrefix(p, apiPrefix)
+	return lib.IsAPIPath(p)
 }

@@ -2,17 +2,16 @@ package main
 
 import (
 	"database/sql"
+	"embed"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	sqlitemigrate "github.com/golang-migrate/migrate/v4/database/sqlite"
-	_ "github.com/golang-migrate/migrate/v4/source/file"
 	_ "modernc.org/sqlite"
 
 	ctrlannouncements "backend/controller/announcements"
@@ -28,6 +27,7 @@ import (
 	ctrlusers "backend/controller/users"
 	"backend/lib/adminseed"
 	"backend/lib/langseed"
+	"backend/lib/migrations"
 	"backend/middleware/authguard"
 	repoannouncements "backend/repository/announcements"
 	repoauth "backend/repository/auth"
@@ -57,6 +57,9 @@ func main() {
 	}
 }
 
+//go:embed migrations
+var migrationsFS embed.FS
+
 func run() error {
 	dbPath := "backend.db"
 	if p := os.Getenv("DATABASE_PATH"); p != "" {
@@ -78,17 +81,11 @@ func run() error {
 		return fmt.Errorf("migrate database driver: %w", err)
 	}
 
-	migrationsDir := filepath.Join(".", "migrations")
-	if p := os.Getenv("MIGRATIONS_DIR"); p != "" {
-		migrationsDir = p
-	}
-	abs, err := filepath.Abs(migrationsDir)
+	src, err := migrations.NewSource(migrationsFS)
 	if err != nil {
-		return fmt.Errorf("abs migrations dir: %w", err)
+		return fmt.Errorf("init embedded migrations source: %w", err)
 	}
-
-	sourceURL := "file://" + filepath.ToSlash(abs)
-	m, err := migrate.NewWithDatabaseInstance(sourceURL, "sqlite", driver)
+	m, err := migrate.NewWithInstance(migrations.SourceName, src, "sqlite", driver)
 	if err != nil {
 		return fmt.Errorf("init migrations: %w", err)
 	}
@@ -118,6 +115,7 @@ func run() error {
 	}
 
 	handler := buildHandler(db, dataDir)
+	handler = wrapHandler(handler)
 
 	addr := os.Getenv("HTTP_ADDR")
 	if addr == "" {

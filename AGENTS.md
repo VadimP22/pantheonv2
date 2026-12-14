@@ -69,12 +69,18 @@ frontend/  — React SPA (Vite + TypeScript)
 
 - Файлы в `backend/migrations/` с именованием `NNNNNN_name.up.sql` / `.down.sql`.
 - Миграции применяются автоматически при старте (`m.Up()`).
+- Миграции встраиваются в бинарник при сборке (`//go:embed migrations` в package main, `backend/lib/migrations.NewSource` оборачивает source/iofs) и применяются из бинарника при старте; файлы остаются на диске для тестов (testdb использует file source).
 
 ### Конфигурация среды
 
 - `DATABASE_PATH` — путь к БД (дефолт `backend.db`);
-- `MIGRATIONS_DIR` — каталог миграций (дефолт `./migrations`);
 - `HTTP_ADDR` — адрес сервера (дефолт `:8080`).
+- UI-статика встраивается пакетом `backend/internal/webui` под build-тегом `ui`
+  (`//go:embed dist`): без тега весь тулчейн Go не требует собранного frontend,
+  бинарь с UI собирается `go build -tags ui`. Раздача — верхний диспетчер по префиксу
+  `/api` (внутри mux catch-all не вешать), SPA-fallback 200 на `index.html` для не-`/api`
+  путей, `immutable` на `assets/*`, `no-cache` на `index.html`. Пакет `backend/lib`
+  содержит `IsAPIPath` — единственный источник правды для префикса `/api`.
 
 ### Модель и DTO
 
@@ -187,6 +193,7 @@ go build ./...
 go vet ./...
 go test ./...
 go fmt ./...
+npm run build     # корень, production: tygo → tsc/vite → backend/internal/webui/dist → go build -tags ui -o backend/backend.exe .
 ```
 
 **Frontend** (`frontend/`):
@@ -199,6 +206,7 @@ npm run lint
 ```
 
 Пакетный менеджер — **npm**. Команды пакета вызываются через `npm run <script>`;
-для установки зависимостей используется `npm install`. Артефакты pnpm
+для установки зависимостей используется `npm install`. Из корня зависимости
+фронтенда ставятся командой `npm run install:ui` (обёртка над `npm install --prefix frontend`). Артефакты pnpm
 (`pnpm-lock.yaml` и пр.) не используются и не создаются; единственный lock-файл —
 `package-lock.json`.

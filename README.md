@@ -35,8 +35,8 @@ tygo.yaml  — конфигурация генерации TS-типов из Go
 go run .
 ```
 
-Переменные окружения: `DATABASE_PATH` (дефолт `backend.db`),
-`MIGRATIONS_DIR` (дефолт `./migrations`), `HTTP_ADDR` (дефолт `:8080`).
+Переменные окружения: `DATABASE_PATH` (дефолт `backend.db`), `HTTP_ADDR` (дефолт `:8080`).
+Миграции встраиваются в бинарник при сборке (`//go:embed migrations` в package main, `backend/lib/migrations` оборачивает `source/iofs`) и применяются из бинарника при старте; файлы остаются на диске для тестов (`testdb` использует file source).
 
 **Frontend** (из `frontend/`):
 
@@ -45,11 +45,27 @@ npm install
 npm run dev
 ```
 
+Из корня репозитория то же самое: `npm run install:ui`.
+
 После изменений в `backend/dto/` перегенерировать TS-типы:
 
 ```sh
 npm run generate
 ```
+
+## Сборка (production, одна команда из корня)
+
+```sh
+npm run install:ui  # один раз: зависимости frontend/ (см. «Frontend» ниже)
+npm run build       # tygo → tsc/vite → backend/internal/webui/dist → go build -tags ui -o backend/backend.exe .
+```
+
+Артефакт — `backend/backend.exe` на всех платформах (Windows/macOS/Linux; имя фиксированное,
+без `go env GOEXE` и без shell-форм в скриптах). Dev-цикл не меняется: два терминала вручную
+(`cd frontend && npm run dev` + `cd backend && go run .`), vite отдаёт UI, бинарник статику
+не раздаёт. Установка tygo: `<команда установки tygo от пользователя>`.
+Статику пакует `backend/internal/webui` под build-тегом `ui`: без тега `go build/vet/test ./...`
+не требуют frontend; бинарь собирается `-tags ui`.
 
 ## API
 
