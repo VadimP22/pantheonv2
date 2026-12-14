@@ -1,11 +1,14 @@
+import { useNavigate } from 'react-router-dom'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
 import AppProgressBar from '../../../shared/AppProgressBar/ui/AppProgressBar.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
+import AppTextButton from '../../../shared/AppTextButton/ui/AppTextButton.tsx'
 import { formatCount } from '../../../shared/lib/formatCount.ts'
 import { useTaskStockpile } from '../hooks/useTaskStockpile.ts'
 import styles from './TaskRow.module.css'
 
 export interface TaskRowProps {
+  taskId: number
   name: string
   iconItemName: string
   isCheckbox: boolean
@@ -16,6 +19,7 @@ export interface TaskRowProps {
 }
 
 export function TaskRow({
+  taskId,
   name,
   iconItemName,
   isCheckbox,
@@ -24,6 +28,7 @@ export function TaskRow({
   targetItemCount,
   stockpileId,
 }: TaskRowProps) {
+  const navigate = useNavigate()
   const targetStockpileId = stockpileId ?? 0
   const { data: stockpile } = useTaskStockpile(targetStockpileId)
 
@@ -44,8 +49,6 @@ export function TaskRow({
       ? Math.round(((itemCount ?? 0) / targetItemCount) * 100)
       : 0
 
-  const marker = isCheckbox ? (done ? '✓' : '☐') : '→'
-
   return (
     <div className={styles.root}>
       <div className={styles.main}>
@@ -63,9 +66,13 @@ export function TaskRow({
           ariaLabel={`Прогресс задачи ${name}`}
         />
       </div>
-      <span className={styles.marker} aria-hidden="true">
-        {marker}
-      </span>
+      <AppTextButton
+        className={styles.action}
+        aria-label={`Перейти к задаче ${name}`}
+        onClick={() => navigate(`/tasks/${taskId}`)}
+      >
+        {'Перейти'}
+      </AppTextButton>
     </div>
   )
 }

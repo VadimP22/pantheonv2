@@ -10,7 +10,7 @@
 
 .headers {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 216px 24px;
+  grid-template-columns: minmax(0, 1fr) 216px 90px;
   gap: 16px;
   padding-bottom: 8px;
 }
@@ -22,4 +22,11 @@
 
 .empty {
   margin-top: 16px;
+}
+
+@media (max-width: 480px) {
+  .headers {
+    grid-template-columns: minmax(0, 1fr) 140px 90px;
+    gap: 8px;
+  }
 }

@@ -45,6 +45,7 @@ export function ProjectTasksList({ projectId }: ProjectTasksListProps) {
           <Fragment key={task.id}>
             {index > 0 && <AppHorizontalLine />}
             <TaskRow
+              taskId={task.id}
               name={task.name}
               iconItemName={task.icon_item_name}
               isCheckbox={task.is_checkbox}

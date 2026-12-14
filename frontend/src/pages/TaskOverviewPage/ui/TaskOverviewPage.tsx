@@ -256,6 +256,7 @@ function StockpileRefCard({ stockpileId }: { stockpileId?: number }) {
 }
 
 function ProjectRefCard({ projectId }: { projectId?: number }) {
+  const navigate = useNavigate()
   const { data, isPending, isError } = useTaskProject(projectId)
 
   if (projectId == null) {
@@ -288,6 +289,12 @@ function ProjectRefCard({ projectId }: { projectId?: number }) {
       <AppTitle level={2} className={styles.blockTitle}>
         {data.name}
       </AppTitle>
+      <AppTextButton
+        aria-label={`Перейти к проекту ${data.name}`}
+        onClick={() => navigate(`/projects/${projectId}`)}
+      >
+        {'Перейти'}
+      </AppTextButton>
     </AppCard>
   )
 }

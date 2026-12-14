@@ -1,6 +1,6 @@
 .root {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 216px 24px;
+  grid-template-columns: minmax(0, 1fr) 216px 90px;
   align-items: center;
   gap: 16px;
   padding: 14px 0;
@@ -51,9 +51,14 @@
   width: 100%;
 }
 
-.marker {
-  font-size: 20px;
-  line-height: 1;
-  text-align: center;
-  color: var(--accent);
+.action {
+  justify-self: end;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .root {
+    grid-template-columns: minmax(0, 1fr) 140px 90px;
+    gap: 8px;
+  }
 }
