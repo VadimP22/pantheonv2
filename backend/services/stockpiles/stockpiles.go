@@ -68,6 +68,10 @@ func (s *StockpilesService) Count() (int64, error) {
 	return s.repo.Count()
 }
 
+func (s *StockpilesService) Search(query string) ([]model.Stockpile, error) {
+	return s.repo.Search(query)
+}
+
 func (s *StockpilesService) Update(id int64, in model.UpdateStockpileInput) (model.Stockpile, error) {
 	if !hasUpdateFields(in) {
 		return model.Stockpile{}, ErrInvalidInput

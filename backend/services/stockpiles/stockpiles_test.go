@@ -177,3 +177,48 @@ func TestDelete(t *testing.T) {
 		t.Fatalf("Delete отсутствующего вернул ошибку: %v", err)
 	}
 }
+
+func TestSearchPropagatesResults(t *testing.T) {
+	svc := newService(t)
+
+	created, err := svc.Create(model.Stockpile{
+		Name: "База", Dimension: "minecraft:overworld", IconName: "minecraft:chest",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	other := validStockpile()
+	other.Name = "Склад"
+	if _, err := svc.Create(other); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	items, err := svc.Search("база")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != created.ID || items[0].Name != "База" ||
+		items[0].Dimension != "minecraft:overworld" || items[0].IconName != "minecraft:chest" {
+		t.Fatalf("Search = %+v, ожидается склад %+v", items, created)
+	}
+
+	empty, err := svc.Search("нет-такого")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("Search = %+v, ожидается пустой не-nil слайс", empty)
+	}
+}
+
+func TestSearchPropagatesRepositoryError(t *testing.T) {
+	db := testdb.New(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	svc := New(repo.New(db))
+
+	if items, err := svc.Search("база"); err == nil || items != nil {
+		t.Fatalf("Search = %+v (err=%v), ожидается ошибка репозитория", items, err)
+	}
+}

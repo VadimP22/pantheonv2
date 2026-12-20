@@ -1,0 +1,43 @@
+.root {
+  width: 100%;
+}
+
+.header {
+  position: relative;
+  height: 26px;
+}
+
+.title,
+.count {
+  position: absolute;
+  top: 0;
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+  font-size: 11px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.title {
+  left: 0;
+  color: var(--accent);
+}
+
+.count {
+  right: 0;
+  color: var(--text-secondary);
+}
+
+.divider {
+  position: absolute;
+  right: 0;
+  bottom: 5px;
+  left: 0;
+  height: 1px;
+  background: var(--border-divider);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

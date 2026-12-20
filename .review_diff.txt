@@ -1,0 +1,1016 @@
+diff --git a/backend/main.go b/backend/main.go
+index a6869cf..1b4deb6 100644
+--- a/backend/main.go
++++ b/backend/main.go
+@@ -16,6 +16,7 @@ import (
+ 
+ 	ctrlannouncements "backend/controller/announcements"
+ 	ctrlauth "backend/controller/auth"
++	ctrlglobalsearch "backend/controller/global_search"
+ 	ctrlcompletions "backend/controller/item_completions"
+ 	ctrlreg "backend/controller/item_registry"
+ 	ctrlmarkdown "backend/controller/markdown_files"
+@@ -40,6 +41,7 @@ import (
+ 	repostasks "backend/repository/tasks"
+ 	svcannouncements "backend/services/announcements"
+ 	svcauth "backend/services/auth"
++	svcglobalsearch "backend/services/global_search"
+ 	svccompletions "backend/services/item_completions"
+ 	svcreg "backend/services/item_registry"
+ 	svcmarkdown "backend/services/markdown_files"
+@@ -174,6 +176,9 @@ func buildHandler(db *sql.DB, dataDir string) http.Handler {
+ 	svcAnnouncements := svcannouncements.New(repoAnnouncements, repoMarkdown)
+ 	ctrlAnnouncements := ctrlannouncements.New(svcAnnouncements)
+ 
++	svcGlobalSearch := svcglobalsearch.New(svcProjects, svcTasks, svc)
++	ctrlGlobalSearch := ctrlglobalsearch.New(svcGlobalSearch)
++
+ 	mux := http.NewServeMux()
+ 	ctrlProjects.Register(mux)
+ 	ctrl.Register(mux)
+@@ -186,6 +191,7 @@ func buildHandler(db *sql.DB, dataDir string) http.Handler {
+ 	ctrlUsers.Register(mux)
+ 	ctrlMarkdown.Register(mux)
+ 	ctrlAnnouncements.Register(mux)
++	ctrlGlobalSearch.Register(mux)
+ 
+ 	return authguard.New(svcAuth)(mux)
+ }
+diff --git a/backend/repository/projects/projects.go b/backend/repository/projects/projects.go
+index 467fd73..131bdab 100644
+--- a/backend/repository/projects/projects.go
++++ b/backend/repository/projects/projects.go
+@@ -138,6 +138,31 @@ func (r *ProjectsRepository) Count(query string) (int64, error) {
+ 	return total, nil
+ }
+ 
++func (r *ProjectsRepository) Search(query string) ([]*model.Project, error) {
++	rows, err := r.db.Query(buildSelect("ORDER BY " + colID))
++	if err != nil {
++		return nil, fmt.Errorf("search projects: %w", err)
++	}
++	defer rows.Close()
++
++	needle := strings.ToLower(query)
++	out := make([]*model.Project, 0)
++	for rows.Next() {
++		p, err := scanProject(rows)
++		if err != nil {
++			return nil, fmt.Errorf("search projects: %w", err)
++		}
++		if strings.Contains(strings.ToLower(p.Name), needle) ||
++			strings.Contains(strings.ToLower(p.Description), needle) {
++			out = append(out, p)
++		}
++	}
++	if err := rows.Err(); err != nil {
++		return nil, fmt.Errorf("iterate projects for search: %w", err)
++	}
++	return out, nil
++}
++
+ func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
+ 	_, err := r.db.Exec(
+ 		"INSERT INTO project_tasks (project_id, task_id) VALUES (?, ?)",
+diff --git a/backend/repository/projects/projects_test.go b/backend/repository/projects/projects_test.go
+index 929a1f4..6884b32 100644
+--- a/backend/repository/projects/projects_test.go
++++ b/backend/repository/projects/projects_test.go
+@@ -3,6 +3,7 @@ package projects
+ import (
+ 	"database/sql"
+ 	"errors"
++	"fmt"
+ 	"testing"
+ 	"time"
+ 
+@@ -329,3 +330,163 @@ func TestLinkTask(t *testing.T) {
+ 		t.Fatal("повторный LinkTask не вернул ошибку")
+ 	}
+ }
++
++func createSearchProject(t *testing.T, r *ProjectsRepository, name, description string) int64 {
++	t.Helper()
++
++	in := model.CreateProjectInput{
++		Name:        name,
++		Description: description,
++		IconID:      "minecraft:chest",
++		Priority:    1,
++	}
++	if err := r.Create(&in); err != nil {
++		t.Fatalf("Create проекта %q: %v", name, err)
++	}
++	return in.ID
++}
++
++func searchProjectNames(items []*model.Project) []string {
++	out := make([]string, 0, len(items))
++	for _, p := range items {
++		out = append(out, p.Name)
++	}
++	return out
++}
++
++func TestProjectsSearchFields(t *testing.T) {
++	r, _ := newRepo(t)
++
++	createSearchProject(t, r, "Стройка", "обычное описание")
++	byDescription := createSearchProject(t, r, "Добыча", "МАРКЕР поиска")
++
++	t.Run("имя", func(t *testing.T) {
++		items, err := r.Search("стройка")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		got := searchProjectNames(items)
++		if len(got) != 1 || got[0] != "Стройка" {
++			t.Fatalf("имена = %v, ожидается [Стройка]", got)
++		}
++	})
++
++	t.Run("описание", func(t *testing.T) {
++		items, err := r.Search("маркер")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if len(items) != 1 || items[0].ID != byDescription {
++			t.Fatalf("результаты = %v, ожидается проект %d", items, byDescription)
++		}
++	})
++
++	t.Run("нет совпадений", func(t *testing.T) {
++		items, err := r.Search("нет-такого")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if items == nil {
++			t.Fatal("Search вернул nil вместо пустого слайса")
++		}
++		if len(items) != 0 {
++			t.Fatalf("Search = %v, ожидается пустой", items)
++		}
++	})
++
++	t.Run("литеральные подстроки", func(t *testing.T) {
++		createSearchProject(t, r, "Alpha_Beta", "")
++		createSearchProject(t, r, "AlphaXBeta", "")
++		createSearchProject(t, r, "Alpha  Beta", "")
++
++		items, err := r.Search("a_b")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		got := searchProjectNames(items)
++		if len(got) != 1 || got[0] != "Alpha_Beta" {
++			t.Fatalf("имена = %v, ожидается [Alpha_Beta]", got)
++		}
++
++		items, err = r.Search("Alpha Beta")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if len(items) != 0 {
++			t.Fatalf("Search = %v, ожидается пустой (пробелы не нормализуются)", searchProjectNames(items))
++		}
++	})
++}
++
++func TestProjectsSearchCaseInsensitive(t *testing.T) {
++	r, _ := newRepo(t)
++
++	createSearchProject(t, r, "Alpha_Project", "")
++	createSearchProject(t, r, "Стройка", "")
++
++	cases := []struct {
++		name  string
++		query string
++		want  string
++	}{
++		{"ASCII: запрос в нижнем регистре", "alpha", "Alpha_Project"},
++		{"ASCII: запрос в верхнем регистре", "ALPHA_PROJECT", "Alpha_Project"},
++		{"кириллица: запрос в нижнем регистре", "стройка", "Стройка"},
++		{"кириллица: запрос в верхнем регистре", "СТРОЙКА", "Стройка"},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			items, err := r.Search(tc.query)
++			if err != nil {
++				t.Fatalf("Search: %v", err)
++			}
++			got := searchProjectNames(items)
++			if len(got) != 1 || got[0] != tc.want {
++				t.Fatalf("имена = %v, ожидается [%s]", got, tc.want)
++			}
++		})
++	}
++}
++
++func TestProjectsSearchSortedByID(t *testing.T) {
++	r, _ := newRepo(t)
++
++	first := createSearchProject(t, r, "Общий A", "")
++	second := createSearchProject(t, r, "Общий B", "")
++	third := createSearchProject(t, r, "Общий C", "")
++
++	items, err := r.Search("общий")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	want := []int64{first, second, third}
++	if len(items) != len(want) {
++		t.Fatalf("len(items) = %d, ожидается %d", len(items), len(want))
++	}
++	for i, id := range want {
++		if items[i].ID != id {
++			t.Fatalf("items[%d].ID = %d, ожидается %d", i, items[i].ID, id)
++		}
++	}
++}
++
++func TestProjectsSearchNoLimit(t *testing.T) {
++	r, _ := newRepo(t)
++
++	for i := 0; i < 150; i++ {
++		createSearchProject(t, r, fmt.Sprintf("Массовый %03d", i), "")
++	}
++	createSearchProject(t, r, "Посторонний", "")
++
++	items, err := r.Search("массовый")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	if len(items) != 150 {
++		t.Fatalf("len(items) = %d, ожидается 150", len(items))
++	}
++	if items[0].ID > items[len(items)-1].ID {
++		t.Fatal("результаты не отсортированы по ID")
++	}
++}
+diff --git a/backend/repository/stockpiles/stockpiles.go b/backend/repository/stockpiles/stockpiles.go
+index a1e6462..52f21ea 100644
+--- a/backend/repository/stockpiles/stockpiles.go
++++ b/backend/repository/stockpiles/stockpiles.go
+@@ -137,6 +137,31 @@ func (r *StockpilesRepository) ListPaged(limit, offset int) ([]model.Stockpile,
+ 	return items, nil
+ }
+ 
++func (r *StockpilesRepository) Search(query string) ([]model.Stockpile, error) {
++	rows, err := r.db.Query(buildSelect("ORDER BY " + colID))
++	if err != nil {
++		return nil, fmt.Errorf("search stockpiles: %w", err)
++	}
++	defer rows.Close()
++
++	needle := strings.ToLower(query)
++	items := make([]model.Stockpile, 0)
++	for rows.Next() {
++		s, err := scanStockpile(rows)
++		if err != nil {
++			return nil, fmt.Errorf("search stockpiles: %w", err)
++		}
++		if strings.Contains(strings.ToLower(s.Name), needle) ||
++			strings.Contains(strings.ToLower(s.Dimension), needle) {
++			items = append(items, s)
++		}
++	}
++	if err := rows.Err(); err != nil {
++		return nil, fmt.Errorf("iterate stockpiles for search: %w", err)
++	}
++	return items, nil
++}
++
+ var ErrNoUpdateFields = errors.New("stockpiles: no fields to update")
+ 
+ func (r *StockpilesRepository) Update(id int64, in model.UpdateStockpileInput) (bool, error) {
+diff --git a/backend/repository/stockpiles/stockpiles_test.go b/backend/repository/stockpiles/stockpiles_test.go
+index a1cf530..ccab7ee 100644
+--- a/backend/repository/stockpiles/stockpiles_test.go
++++ b/backend/repository/stockpiles/stockpiles_test.go
+@@ -3,6 +3,7 @@ package stockpiles
+ import (
+ 	"database/sql"
+ 	"errors"
++	"fmt"
+ 	"testing"
+ 	"time"
+ 
+@@ -338,3 +339,163 @@ func TestDelete(t *testing.T) {
+ 		t.Fatalf("повторный Delete: %v", err)
+ 	}
+ }
++
++func seedSearchStockpile(t *testing.T, db *sql.DB, name, dimension string) int64 {
++	t.Helper()
++
++	res, err := db.Exec(
++		"INSERT INTO stockpiles (name, dimension, icon_name, x, y, z, updated_at) VALUES (?, ?, 'minecraft:chest', 0, 0, 0, '')",
++		name, dimension,
++	)
++	if err != nil {
++		t.Fatalf("вставить склад %q: %v", name, err)
++	}
++	id, err := res.LastInsertId()
++	if err != nil {
++		t.Fatalf("id склада %q: %v", name, err)
++	}
++	return id
++}
++
++func searchStockpileIDs(items []model.Stockpile) []int64 {
++	out := make([]int64, 0, len(items))
++	for _, s := range items {
++		out = append(out, s.ID)
++	}
++	return out
++}
++
++func TestStockpilesSearchFields(t *testing.T) {
++	r, db := newRepo(t)
++
++	byName := seedSearchStockpile(t, db, "Склад А", "overworld")
++	byDimension := seedSearchStockpile(t, db, "Склад Б", "end")
++
++	t.Run("имя", func(t *testing.T) {
++		items, err := r.Search("склад а")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if got := searchStockpileIDs(items); len(got) != 1 || got[0] != byName {
++			t.Fatalf("id = %v, ожидается [%d]", got, byName)
++		}
++	})
++
++	t.Run("измерение", func(t *testing.T) {
++		items, err := r.Search("END")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if got := searchStockpileIDs(items); len(got) != 1 || got[0] != byDimension {
++			t.Fatalf("id = %v, ожидается [%d]", got, byDimension)
++		}
++	})
++
++	t.Run("нет совпадений", func(t *testing.T) {
++		items, err := r.Search("нет-такого")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if items == nil {
++			t.Fatal("Search вернул nil вместо пустого слайса")
++		}
++		if len(items) != 0 {
++			t.Fatalf("Search = %v, ожидается пустой", items)
++		}
++	})
++
++	t.Run("литеральные подстроки", func(t *testing.T) {
++		under := seedSearchStockpile(t, db, "Alpha_Beta", "x")
++		seedSearchStockpile(t, db, "AlphaXBeta", "x")
++		seedSearchStockpile(t, db, "Alpha  Beta", "x")
++
++		items, err := r.Search("a_b")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if got := searchStockpileIDs(items); len(got) != 1 || got[0] != under {
++			t.Fatalf("id = %v, ожидается [%d]", got, under)
++		}
++
++		items, err = r.Search("Alpha Beta")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if len(items) != 0 {
++			t.Fatalf("Search = %v, ожидается пустой (пробелы не нормализуются)", items)
++		}
++	})
++}
++
++func TestStockpilesSearchCaseInsensitive(t *testing.T) {
++	r, db := newRepo(t)
++
++	ascii := seedSearchStockpile(t, db, "AlphaBase", "overworld")
++	cyrillic := seedSearchStockpile(t, db, "Склад", "overworld")
++
++	cases := []struct {
++		name  string
++		query string
++		want  int64
++	}{
++		{"ASCII: запрос в нижнем регистре", "alpha", ascii},
++		{"ASCII: запрос в верхнем регистре", "ALPHABASE", ascii},
++		{"кириллица: запрос в нижнем регистре", "склад", cyrillic},
++		{"кириллица: запрос в верхнем регистре", "СКЛАД", cyrillic},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			items, err := r.Search(tc.query)
++			if err != nil {
++				t.Fatalf("Search: %v", err)
++			}
++			if got := searchStockpileIDs(items); len(got) != 1 || got[0] != tc.want {
++				t.Fatalf("id = %v, ожидается [%d]", got, tc.want)
++			}
++		})
++	}
++}
++
++func TestStockpilesSearchSortedByID(t *testing.T) {
++	r, db := newRepo(t)
++
++	first := seedSearchStockpile(t, db, "Общий A", "overworld")
++	second := seedSearchStockpile(t, db, "Общий B", "overworld")
++	third := seedSearchStockpile(t, db, "Общий C", "overworld")
++
++	items, err := r.Search("общий")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	want := []int64{first, second, third}
++	if got := searchStockpileIDs(items); len(got) != len(want) {
++		t.Fatalf("id = %v, ожидается %v", got, want)
++	} else {
++		for i := range want {
++			if got[i] != want[i] {
++				t.Fatalf("id = %v, ожидается %v", got, want)
++			}
++		}
++	}
++}
++
++func TestStockpilesSearchNoLimit(t *testing.T) {
++	r, db := newRepo(t)
++
++	for i := 0; i < 150; i++ {
++		seedSearchStockpile(t, db, fmt.Sprintf("Массовый %03d", i), "overworld")
++	}
++	seedSearchStockpile(t, db, "Посторонний", "overworld")
++
++	items, err := r.Search("массовый")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	if len(items) != 150 {
++		t.Fatalf("len(items) = %d, ожидается 150", len(items))
++	}
++	if items[0].ID > items[len(items)-1].ID {
++		t.Fatal("результаты не отсортированы по ID")
++	}
++}
+diff --git a/backend/repository/tasks/tasks.go b/backend/repository/tasks/tasks.go
+index 60d602c..49e61de 100644
+--- a/backend/repository/tasks/tasks.go
++++ b/backend/repository/tasks/tasks.go
+@@ -145,6 +145,31 @@ func (r *TasksRepository) CountByUser(userID int64) (int64, error) {
+ 	return n, nil
+ }
+ 
++func (r *TasksRepository) Search(query string) ([]model.Task, error) {
++	rows, err := r.db.Query(buildSelect("WHERE " + colDeleted + " = 0 ORDER BY " + colID))
++	if err != nil {
++		return nil, fmt.Errorf("search tasks: %w", err)
++	}
++	defer rows.Close()
++
++	needle := strings.ToLower(query)
++	items := make([]model.Task, 0)
++	for rows.Next() {
++		t, err := scanTask(rows)
++		if err != nil {
++			return nil, fmt.Errorf("search tasks: %w", err)
++		}
++		if strings.Contains(strings.ToLower(t.Name), needle) ||
++			strings.Contains(strings.ToLower(t.Description), needle) {
++			items = append(items, t)
++		}
++	}
++	if err := rows.Err(); err != nil {
++		return nil, fmt.Errorf("iterate tasks for search: %w", err)
++	}
++	return items, nil
++}
++
+ func (r *TasksRepository) Delete(id int64) (bool, error) {
+ 	res, err := r.db.Exec("UPDATE tasks SET "+colDeleted+" = 1 WHERE "+colID+" = ? AND "+colDeleted+" = 0", id)
+ 	if err != nil {
+diff --git a/backend/repository/tasks/tasks_test.go b/backend/repository/tasks/tasks_test.go
+index a825807..8835871 100644
+--- a/backend/repository/tasks/tasks_test.go
++++ b/backend/repository/tasks/tasks_test.go
+@@ -3,6 +3,7 @@ package tasks
+ import (
+ 	"database/sql"
+ 	"errors"
++	"fmt"
+ 	"strings"
+ 	"testing"
+ 	"time"
+@@ -679,3 +680,188 @@ func TestListPagedByUserAndCountByUser(t *testing.T) {
+ 		}
+ 	})
+ }
++
++func insertSearchTask(t *testing.T, db *sql.DB, name, description string, deleted int) int64 {
++	t.Helper()
++
++	res, err := db.Exec(
++		`INSERT INTO tasks (name, description, icon_item_name, is_checkbox, done, item_id, item_count, target_item_count, deleted)
++		 VALUES (?, ?, 'minecraft:stone', 0, 0, '', 0, 0, ?)`,
++		name, description, deleted,
++	)
++	if err != nil {
++		t.Fatalf("вставить задачу %q: %v", name, err)
++	}
++	id, err := res.LastInsertId()
++	if err != nil {
++		t.Fatalf("id задачи %q: %v", name, err)
++	}
++	return id
++}
++
++func searchTaskIDs(items []model.Task) []int64 {
++	out := make([]int64, 0, len(items))
++	for _, t := range items {
++		out = append(out, t.ID)
++	}
++	return out
++}
++
++func TestTasksSearchFields(t *testing.T) {
++	r, db := newRepo(t)
++
++	byName := insertSearchTask(t, db, "Копать", "обычное описание", 0)
++	byDescription := insertSearchTask(t, db, "Добыча", "МАРКЕР поиска", 0)
++
++	t.Run("имя", func(t *testing.T) {
++		items, err := r.Search("копать")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if len(items) != 1 || items[0].ID != byName {
++			t.Fatalf("результаты = %v, ожидается задача %d", items, byName)
++		}
++	})
++
++	t.Run("описание", func(t *testing.T) {
++		items, err := r.Search("маркер")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if len(items) != 1 || items[0].ID != byDescription {
++			t.Fatalf("результаты = %v, ожидается задача %d", items, byDescription)
++		}
++	})
++
++	t.Run("нет совпадений", func(t *testing.T) {
++		items, err := r.Search("нет-такого")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if items == nil {
++			t.Fatal("Search вернул nil вместо пустого слайса")
++		}
++		if len(items) != 0 {
++			t.Fatalf("Search = %v, ожидается пустой", items)
++		}
++	})
++
++	t.Run("литеральные подстроки", func(t *testing.T) {
++		under := insertSearchTask(t, db, "Alpha_Beta", "", 0)
++		insertSearchTask(t, db, "AlphaXBeta", "", 0)
++		insertSearchTask(t, db, "Alpha  Beta", "", 0)
++
++		items, err := r.Search("a_b")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if got := searchTaskIDs(items); len(got) != 1 || got[0] != under {
++			t.Fatalf("id = %v, ожидается [%d]", got, under)
++		}
++
++		items, err = r.Search("Alpha Beta")
++		if err != nil {
++			t.Fatalf("Search: %v", err)
++		}
++		if len(items) != 0 {
++			t.Fatalf("Search = %v, ожидается пустой (пробелы не нормализуются)", items)
++		}
++	})
++}
++
++func TestTasksSearchCaseInsensitive(t *testing.T) {
++	r, db := newRepo(t)
++
++	ascii := insertSearchTask(t, db, "Alpha_Job", "", 0)
++	cyrillic := insertSearchTask(t, db, "Стройка", "", 0)
++
++	cases := []struct {
++		name  string
++		query string
++		want  int64
++	}{
++		{"ASCII: запрос в нижнем регистре", "alpha", ascii},
++		{"ASCII: запрос в верхнем регистре", "ALPHA_JOB", ascii},
++		{"кириллица: запрос в нижнем регистре", "стройка", cyrillic},
++		{"кириллица: запрос в верхнем регистре", "СТРОЙКА", cyrillic},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			items, err := r.Search(tc.query)
++			if err != nil {
++				t.Fatalf("Search: %v", err)
++			}
++			if got := searchTaskIDs(items); len(got) != 1 || got[0] != tc.want {
++				t.Fatalf("id = %v, ожидается [%d]", got, tc.want)
++			}
++		})
++	}
++}
++
++func TestTasksSearchSortedByID(t *testing.T) {
++	r, db := newRepo(t)
++
++	first := insertSearchTask(t, db, "Общая A", "", 0)
++	second := insertSearchTask(t, db, "Общая B", "", 0)
++	third := insertSearchTask(t, db, "Общая C", "", 0)
++
++	items, err := r.Search("общая")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	want := []int64{first, second, third}
++	if got := searchTaskIDs(items); len(got) != len(want) {
++		t.Fatalf("id = %v, ожидается %v", got, want)
++	} else {
++		for i := range want {
++			if got[i] != want[i] {
++				t.Fatalf("id = %v, ожидается %v", got, want)
++			}
++		}
++	}
++}
++
++func TestTasksSearchExcludesDeleted(t *testing.T) {
++	r, db := newRepo(t)
++
++	live := insertSearchTask(t, db, "Удаляемая", "совпадение", 0)
++	insertSearchTask(t, db, "Удаляемая", "совпадение", 1)
++
++	items, err := r.Search("удаляемая")
++	if err != nil {
++		t.Fatalf("Search по имени: %v", err)
++	}
++	if got := searchTaskIDs(items); len(got) != 1 || got[0] != live {
++		t.Fatalf("id = %v, ожидается [%d]", got, live)
++	}
++
++	items, err = r.Search("совпадение")
++	if err != nil {
++		t.Fatalf("Search по описанию: %v", err)
++	}
++	if got := searchTaskIDs(items); len(got) != 1 || got[0] != live {
++		t.Fatalf("id = %v, ожидается [%d]", got, live)
++	}
++}
++
++func TestTasksSearchNoLimit(t *testing.T) {
++	r, db := newRepo(t)
++
++	for i := 0; i < 150; i++ {
++		insertSearchTask(t, db, fmt.Sprintf("Массовая %03d", i), "", 0)
++	}
++	insertSearchTask(t, db, "Посторонняя", "", 0)
++	insertSearchTask(t, db, "Массовая удалённая", "", 1)
++
++	items, err := r.Search("массовая")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	if len(items) != 150 {
++		t.Fatalf("len(items) = %d, ожидается 150", len(items))
++	}
++	if items[0].ID > items[len(items)-1].ID {
++		t.Fatal("результаты не отсортированы по ID")
++	}
++}
+diff --git a/backend/services/projects/projects.go b/backend/services/projects/projects.go
+index 43d10f2..1033836 100644
+--- a/backend/services/projects/projects.go
++++ b/backend/services/projects/projects.go
+@@ -68,6 +68,10 @@ func (s *ProjectsService) Count(query string) (int64, error) {
+ 	return s.repo.Count(normalizeQuery(query))
+ }
+ 
++func (s *ProjectsService) Search(query string) ([]*model.Project, error) {
++	return s.repo.Search(query)
++}
++
+ func normalizeQuery(query string) string {
+ 	return strings.TrimSpace(query)
+ }
+diff --git a/backend/services/projects/projects_test.go b/backend/services/projects/projects_test.go
+index c05aca4..fdf905d 100644
+--- a/backend/services/projects/projects_test.go
++++ b/backend/services/projects/projects_test.go
+@@ -161,3 +161,46 @@ func TestLinkTaskDuplicate(t *testing.T) {
+ 		t.Fatalf("LinkTask в другой проект: ожидалась ErrInvalidInput, получено %v", err)
+ 	}
+ }
++
++func TestSearchPropagatesResults(t *testing.T) {
++	svc := newService(t)
++
++	created, err := svc.Create(model.CreateProjectInput{
++		Name: "Альфа", Description: "описание", IconID: "minecraft:chest", Priority: 2,
++	})
++	if err != nil {
++		t.Fatalf("Create: %v", err)
++	}
++	if _, err := svc.Create(model.CreateProjectInput{Name: "Бета", Priority: 1}); err != nil {
++		t.Fatalf("Create: %v", err)
++	}
++
++	items, err := svc.Search("альфа")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	if len(items) != 1 || items[0].ID != created.ID || items[0].Name != "Альфа" ||
++		items[0].Description != "описание" || items[0].IconID != "minecraft:chest" || items[0].Priority != 2 {
++		t.Fatalf("Search = %+v, ожидается проект %+v", items, created)
++	}
++
++	empty, err := svc.Search("нет-такого")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	if empty == nil || len(empty) != 0 {
++		t.Fatalf("Search = %+v, ожидается пустой не-nil слайс", empty)
++	}
++}
++
++func TestSearchPropagatesRepositoryError(t *testing.T) {
++	db := testdb.New(t)
++	if err := db.Close(); err != nil {
++		t.Fatalf("Close: %v", err)
++	}
++	svc := New(repo.New(db))
++
++	if items, err := svc.Search("альфа"); err == nil || items != nil {
++		t.Fatalf("Search = %+v (err=%v), ожидается ошибка репозитория", items, err)
++	}
++}
+diff --git a/backend/services/stockpiles/stockpiles.go b/backend/services/stockpiles/stockpiles.go
+index c63c5a5..6672d28 100644
+--- a/backend/services/stockpiles/stockpiles.go
++++ b/backend/services/stockpiles/stockpiles.go
+@@ -68,6 +68,10 @@ func (s *StockpilesService) Count() (int64, error) {
+ 	return s.repo.Count()
+ }
+ 
++func (s *StockpilesService) Search(query string) ([]model.Stockpile, error) {
++	return s.repo.Search(query)
++}
++
+ func (s *StockpilesService) Update(id int64, in model.UpdateStockpileInput) (model.Stockpile, error) {
+ 	if !hasUpdateFields(in) {
+ 		return model.Stockpile{}, ErrInvalidInput
+diff --git a/backend/services/stockpiles/stockpiles_test.go b/backend/services/stockpiles/stockpiles_test.go
+index bd50fbd..cadb25a 100644
+--- a/backend/services/stockpiles/stockpiles_test.go
++++ b/backend/services/stockpiles/stockpiles_test.go
+@@ -177,3 +177,48 @@ func TestDelete(t *testing.T) {
+ 		t.Fatalf("Delete отсутствующего вернул ошибку: %v", err)
+ 	}
+ }
++
++func TestSearchPropagatesResults(t *testing.T) {
++	svc := newService(t)
++
++	created, err := svc.Create(model.Stockpile{
++		Name: "База", Dimension: "minecraft:overworld", IconName: "minecraft:chest",
++	})
++	if err != nil {
++		t.Fatalf("Create: %v", err)
++	}
++	other := validStockpile()
++	other.Name = "Склад"
++	if _, err := svc.Create(other); err != nil {
++		t.Fatalf("Create: %v", err)
++	}
++
++	items, err := svc.Search("база")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	if len(items) != 1 || items[0].ID != created.ID || items[0].Name != "База" ||
++		items[0].Dimension != "minecraft:overworld" || items[0].IconName != "minecraft:chest" {
++		t.Fatalf("Search = %+v, ожидается склад %+v", items, created)
++	}
++
++	empty, err := svc.Search("нет-такого")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	if empty == nil || len(empty) != 0 {
++		t.Fatalf("Search = %+v, ожидается пустой не-nil слайс", empty)
++	}
++}
++
++func TestSearchPropagatesRepositoryError(t *testing.T) {
++	db := testdb.New(t)
++	if err := db.Close(); err != nil {
++		t.Fatalf("Close: %v", err)
++	}
++	svc := New(repo.New(db))
++
++	if items, err := svc.Search("база"); err == nil || items != nil {
++		t.Fatalf("Search = %+v (err=%v), ожидается ошибка репозитория", items, err)
++	}
++}
+diff --git a/backend/services/tasks/tasks.go b/backend/services/tasks/tasks.go
+index c4fcbfb..e25f84c 100644
+--- a/backend/services/tasks/tasks.go
++++ b/backend/services/tasks/tasks.go
+@@ -113,6 +113,10 @@ func (s *TasksService) Count() (int64, error) {
+ 	return s.repo.Count()
+ }
+ 
++func (s *TasksService) Search(query string) ([]model.Task, error) {
++	return s.repo.Search(query)
++}
++
+ func (s *TasksService) ListPagedByUser(limit, offset int, userID int64) ([]model.Task, error) {
+ 	return s.repo.ListPagedByUser(limit, offset, userID)
+ }
+diff --git a/backend/services/tasks/tasks_test.go b/backend/services/tasks/tasks_test.go
+index 7e94873..b4f1afb 100644
+--- a/backend/services/tasks/tasks_test.go
++++ b/backend/services/tasks/tasks_test.go
+@@ -461,3 +461,54 @@ func TestListCountByUser(t *testing.T) {
+ 		t.Fatalf("CountByUser(8) = %d (err=%v), ожидается 0", n, err)
+ 	}
+ }
++
++func TestSearchPropagatesResults(t *testing.T) {
++	e := newEnv(t)
++
++	res, err := e.db.Exec(
++		`INSERT INTO tasks (name, description, icon_item_name, is_checkbox, done, item_id, item_count, target_item_count, deleted)
++		 VALUES ('Копать', 'описание', 'minecraft:pickaxe', 1, 0, '', 0, 0, 0)`,
++	)
++	if err != nil {
++		t.Fatalf("вставить задачу: %v", err)
++	}
++	id, err := res.LastInsertId()
++	if err != nil {
++		t.Fatalf("id задачи: %v", err)
++	}
++	if _, err := e.db.Exec(
++		`INSERT INTO tasks (name, description, icon_item_name, is_checkbox, done, item_id, item_count, target_item_count, deleted)
++		 VALUES ('Другая', '', 'minecraft:stick', 1, 0, '', 0, 0, 0)`,
++	); err != nil {
++		t.Fatalf("вставить задачу: %v", err)
++	}
++
++	items, err := e.svc.Search("копать")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	if len(items) != 1 || items[0].ID != id || items[0].Name != "Копать" ||
++		items[0].Description != "описание" || items[0].IconItemName != "minecraft:pickaxe" {
++		t.Fatalf("Search = %+v, ожидается задача %d", items, id)
++	}
++
++	empty, err := e.svc.Search("нет-такого")
++	if err != nil {
++		t.Fatalf("Search: %v", err)
++	}
++	if empty == nil || len(empty) != 0 {
++		t.Fatalf("Search = %+v, ожидается пустой не-nil слайс", empty)
++	}
++}
++
++func TestSearchPropagatesRepositoryError(t *testing.T) {
++	db := testdb.New(t)
++	if err := db.Close(); err != nil {
++		t.Fatalf("Close: %v", err)
++	}
++	svc := New(tasksrepo.New(db), nil, nil, nil)
++
++	if items, err := svc.Search("копать"); err == nil || items != nil {
++		t.Fatalf("Search = %+v (err=%v), ожидается ошибка репозитория", items, err)
++	}
++}
+diff --git a/frontend/src/App.tsx b/frontend/src/App.tsx
+index 93d461e..2797a7e 100644
+--- a/frontend/src/App.tsx
++++ b/frontend/src/App.tsx
+@@ -1,6 +1,7 @@
+ import { Route, Routes } from 'react-router-dom'
+ import AppLayout from './shared/AppLayout/ui/AppLayout.tsx'
+ import Sidebar from './widgets/Sidebar/ui/Sidebar.tsx'
++import AppHeader from './widgets/AppHeader/ui/AppHeader.tsx'
+ import OverviewPage from './pages/Overview/ui/OverviewPage.tsx'
+ import ProjectsPage from './pages/ProjectsPage/ui/ProjectsPage.tsx'
+ import CreateProjectPage from './pages/CreateProjectPage/ui/CreateProjectPage.tsx'
+@@ -24,7 +25,7 @@ function App() {
+     <Routes>
+       <Route path="login" element={<LoginPage />} />
+       <Route element={<AuthGate />}>
+-        <Route element={<AppLayout sidebar={<Sidebar />} />}>
++        <Route element={<AppLayout sidebar={<Sidebar />} header={<AppHeader />} />}>
+           <Route index element={<OverviewPage />} />
+           <Route path="projects" element={<ProjectsPage />} />
+           <Route path="projects/create" element={<CreateProjectPage />} />
+diff --git a/frontend/src/index.css b/frontend/src/index.css
+index 327aea0..4474cb3 100644
+--- a/frontend/src/index.css
++++ b/frontend/src/index.css
+@@ -9,6 +9,8 @@
+   --bg: #e7e7dd;
+   --bg-header: #f5f4ec;
+   --bg-header-border: #cdcec1;
++  --bg-header-search: #e5e6dc;
++  --text-header-search: #656b5e;
+   --bg-sidebar: #242820;
+   --bg-card: #f6f5ed;
+   --bg-card-secondary: #e0e2d4;
+@@ -39,6 +41,13 @@
+   --error: #a33;
+   --danger: #c62828;
+ 
++  --badge-low-bg: #e6f4ea;
++  --badge-low-text: #1e7e34;
++  --badge-medium-bg: #fff8e1;
++  --badge-medium-text: #b26a00;
++  --badge-high-bg: #fdecea;
++  --badge-high-text: #b71c1c;
++
+   --edge-top: #ffffff;
+   --edge-bottom: #a7af99;
+   --edge-bottom-card: #a4aa96;
+@@ -66,6 +75,8 @@
+   --bg: #140b28;
+   --bg-header: #1d1133;
+   --bg-header-border: #2c1c4a;
++  --bg-header-search: #140b26;
++  --text-header-search: #a99fc4;
+   --bg-sidebar: #0e071c;
+   --bg-card: #1a102f;
+   --bg-card-secondary: #150c27;
+@@ -96,6 +107,13 @@
+   --error: #ff8a8a;
+   --danger: #ef9a9a;
+ 
++  --badge-low-bg: #16281c;
++  --badge-low-text: #a5d6a7;
++  --badge-medium-bg: #2e2611;
++  --badge-medium-text: #ffe082;
++  --badge-high-bg: #31171a;
++  --badge-high-text: #ef9a9a;
++
+   --edge-top: #2f2154;
+   --edge-bottom: #0d0719;
+   --edge-bottom-card: #2c1c4a;
+diff --git a/frontend/src/shared/AppBadge/ui/AppBadge.module.css b/frontend/src/shared/AppBadge/ui/AppBadge.module.css
+index 8a07fa0..4ea32cd 100644
+--- a/frontend/src/shared/AppBadge/ui/AppBadge.module.css
++++ b/frontend/src/shared/AppBadge/ui/AppBadge.module.css
+@@ -3,7 +3,6 @@
+   align-items: center;
+   justify-content: center;
+   padding: 2px 8px;
+-  border-radius: 9999px;
+   font-size: 12px;
+   line-height: 16px;
+   font-weight: 500;
+@@ -11,19 +10,16 @@
+ }
+ 
+ .nizkiy {
+-  background-color: #e6f4ea;
+-  color: #1e7e34;
+-  border: 1px solid #a5d6a7;
++  background-color: var(--badge-low-bg);
++  color: var(--badge-low-text);
+ }
+ 
+ .sredniy {
+-  background-color: #fff8e1;
+-  color: #b26a00;
+-  border: 1px solid #ffe082;
++  background-color: var(--badge-medium-bg);
++  color: var(--badge-medium-text);
+ }
+ 
+ .vysokiy {
+-  background-color: #fdecea;
+-  color: #b71c1c;
+-  border: 1px solid #ef9a9a;
++  background-color: var(--badge-high-bg);
++  color: var(--badge-high-text);
+ }

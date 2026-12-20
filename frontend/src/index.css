@@ -9,6 +9,8 @@
   --bg: #e7e7dd;
   --bg-header: #f5f4ec;
   --bg-header-border: #cdcec1;
+  --bg-header-search: #e5e6dc;
+  --text-header-search: #656b5e;
   --bg-sidebar: #242820;
   --bg-card: #f6f5ed;
   --bg-card-secondary: #e0e2d4;
@@ -39,6 +41,13 @@
   --error: #a33;
   --danger: #c62828;
 
+  --badge-low-bg: #e6f4ea;
+  --badge-low-text: #1e7e34;
+  --badge-medium-bg: #fff8e1;
+  --badge-medium-text: #b26a00;
+  --badge-high-bg: #fdecea;
+  --badge-high-text: #b71c1c;
+
   --edge-top: #ffffff;
   --edge-bottom: #a7af99;
   --edge-bottom-card: #a4aa96;
@@ -66,6 +75,8 @@
   --bg: #140b28;
   --bg-header: #1d1133;
   --bg-header-border: #2c1c4a;
+  --bg-header-search: #140b26;
+  --text-header-search: #a99fc4;
   --bg-sidebar: #0e071c;
   --bg-card: #1a102f;
   --bg-card-secondary: #150c27;
@@ -95,6 +106,13 @@
   --text-on-accent: #ffffff;
   --error: #ff8a8a;
   --danger: #ef9a9a;
+
+  --badge-low-bg: #16281c;
+  --badge-low-text: #a5d6a7;
+  --badge-medium-bg: #2e2611;
+  --badge-medium-text: #ffe082;
+  --badge-high-bg: #31171a;
+  --badge-high-text: #ef9a9a;
 
   --edge-top: #2f2154;
   --edge-bottom: #0d0719;

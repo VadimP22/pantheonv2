@@ -461,3 +461,54 @@ func TestListCountByUser(t *testing.T) {
 		t.Fatalf("CountByUser(8) = %d (err=%v), ожидается 0", n, err)
 	}
 }
+
+func TestSearchPropagatesResults(t *testing.T) {
+	e := newEnv(t)
+
+	res, err := e.db.Exec(
+		`INSERT INTO tasks (name, description, icon_item_name, is_checkbox, done, item_id, item_count, target_item_count, deleted)
+		 VALUES ('Копать', 'описание', 'minecraft:pickaxe', 1, 0, '', 0, 0, 0)`,
+	)
+	if err != nil {
+		t.Fatalf("вставить задачу: %v", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("id задачи: %v", err)
+	}
+	if _, err := e.db.Exec(
+		`INSERT INTO tasks (name, description, icon_item_name, is_checkbox, done, item_id, item_count, target_item_count, deleted)
+		 VALUES ('Другая', '', 'minecraft:stick', 1, 0, '', 0, 0, 0)`,
+	); err != nil {
+		t.Fatalf("вставить задачу: %v", err)
+	}
+
+	items, err := e.svc.Search("копать")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != id || items[0].Name != "Копать" ||
+		items[0].Description != "описание" || items[0].IconItemName != "minecraft:pickaxe" {
+		t.Fatalf("Search = %+v, ожидается задача %d", items, id)
+	}
+
+	empty, err := e.svc.Search("нет-такого")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("Search = %+v, ожидается пустой не-nil слайс", empty)
+	}
+}
+
+func TestSearchPropagatesRepositoryError(t *testing.T) {
+	db := testdb.New(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	svc := New(tasksrepo.New(db), nil, nil, nil)
+
+	if items, err := svc.Search("копать"); err == nil || items != nil {
+		t.Fatalf("Search = %+v (err=%v), ожидается ошибка репозитория", items, err)
+	}
+}

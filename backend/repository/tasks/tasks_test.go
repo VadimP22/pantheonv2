@@ -3,6 +3,7 @@ package tasks
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -678,4 +679,189 @@ func TestListPagedByUserAndCountByUser(t *testing.T) {
 			t.Fatalf("len(items) = %d, ожидается 0", len(items))
 		}
 	})
+}
+
+func insertSearchTask(t *testing.T, db *sql.DB, name, description string, deleted int) int64 {
+	t.Helper()
+
+	res, err := db.Exec(
+		`INSERT INTO tasks (name, description, icon_item_name, is_checkbox, done, item_id, item_count, target_item_count, deleted)
+		 VALUES (?, ?, 'minecraft:stone', 0, 0, '', 0, 0, ?)`,
+		name, description, deleted,
+	)
+	if err != nil {
+		t.Fatalf("вставить задачу %q: %v", name, err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("id задачи %q: %v", name, err)
+	}
+	return id
+}
+
+func searchTaskIDs(items []model.Task) []int64 {
+	out := make([]int64, 0, len(items))
+	for _, t := range items {
+		out = append(out, t.ID)
+	}
+	return out
+}
+
+func TestTasksSearchFields(t *testing.T) {
+	r, db := newRepo(t)
+
+	byName := insertSearchTask(t, db, "Копать", "обычное описание", 0)
+	byDescription := insertSearchTask(t, db, "Добыча", "МАРКЕР поиска", 0)
+
+	t.Run("имя", func(t *testing.T) {
+		items, err := r.Search("копать")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if len(items) != 1 || items[0].ID != byName {
+			t.Fatalf("результаты = %v, ожидается задача %d", items, byName)
+		}
+	})
+
+	t.Run("описание", func(t *testing.T) {
+		items, err := r.Search("маркер")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if len(items) != 1 || items[0].ID != byDescription {
+			t.Fatalf("результаты = %v, ожидается задача %d", items, byDescription)
+		}
+	})
+
+	t.Run("нет совпадений", func(t *testing.T) {
+		items, err := r.Search("нет-такого")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if items == nil {
+			t.Fatal("Search вернул nil вместо пустого слайса")
+		}
+		if len(items) != 0 {
+			t.Fatalf("Search = %v, ожидается пустой", items)
+		}
+	})
+
+	t.Run("литеральные подстроки", func(t *testing.T) {
+		under := insertSearchTask(t, db, "Alpha_Beta", "", 0)
+		insertSearchTask(t, db, "AlphaXBeta", "", 0)
+		insertSearchTask(t, db, "Alpha  Beta", "", 0)
+
+		items, err := r.Search("a_b")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if got := searchTaskIDs(items); len(got) != 1 || got[0] != under {
+			t.Fatalf("id = %v, ожидается [%d]", got, under)
+		}
+
+		items, err = r.Search("Alpha Beta")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if len(items) != 0 {
+			t.Fatalf("Search = %v, ожидается пустой (пробелы не нормализуются)", items)
+		}
+	})
+}
+
+func TestTasksSearchCaseInsensitive(t *testing.T) {
+	r, db := newRepo(t)
+
+	ascii := insertSearchTask(t, db, "Alpha_Job", "", 0)
+	cyrillic := insertSearchTask(t, db, "Стройка", "", 0)
+
+	cases := []struct {
+		name  string
+		query string
+		want  int64
+	}{
+		{"ASCII: запрос в нижнем регистре", "alpha", ascii},
+		{"ASCII: запрос в верхнем регистре", "ALPHA_JOB", ascii},
+		{"кириллица: запрос в нижнем регистре", "стройка", cyrillic},
+		{"кириллица: запрос в верхнем регистре", "СТРОЙКА", cyrillic},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			items, err := r.Search(tc.query)
+			if err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			if got := searchTaskIDs(items); len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("id = %v, ожидается [%d]", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTasksSearchSortedByID(t *testing.T) {
+	r, db := newRepo(t)
+
+	first := insertSearchTask(t, db, "Общая A", "", 0)
+	second := insertSearchTask(t, db, "Общая B", "", 0)
+	third := insertSearchTask(t, db, "Общая C", "", 0)
+
+	items, err := r.Search("общая")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	want := []int64{first, second, third}
+	if got := searchTaskIDs(items); len(got) != len(want) {
+		t.Fatalf("id = %v, ожидается %v", got, want)
+	} else {
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("id = %v, ожидается %v", got, want)
+			}
+		}
+	}
+}
+
+func TestTasksSearchExcludesDeleted(t *testing.T) {
+	r, db := newRepo(t)
+
+	live := insertSearchTask(t, db, "Удаляемая", "совпадение", 0)
+	insertSearchTask(t, db, "Удаляемая", "совпадение", 1)
+
+	items, err := r.Search("удаляемая")
+	if err != nil {
+		t.Fatalf("Search по имени: %v", err)
+	}
+	if got := searchTaskIDs(items); len(got) != 1 || got[0] != live {
+		t.Fatalf("id = %v, ожидается [%d]", got, live)
+	}
+
+	items, err = r.Search("совпадение")
+	if err != nil {
+		t.Fatalf("Search по описанию: %v", err)
+	}
+	if got := searchTaskIDs(items); len(got) != 1 || got[0] != live {
+		t.Fatalf("id = %v, ожидается [%d]", got, live)
+	}
+}
+
+func TestTasksSearchNoLimit(t *testing.T) {
+	r, db := newRepo(t)
+
+	for i := 0; i < 150; i++ {
+		insertSearchTask(t, db, fmt.Sprintf("Массовая %03d", i), "", 0)
+	}
+	insertSearchTask(t, db, "Посторонняя", "", 0)
+	insertSearchTask(t, db, "Массовая удалённая", "", 1)
+
+	items, err := r.Search("массовая")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(items) != 150 {
+		t.Fatalf("len(items) = %d, ожидается 150", len(items))
+	}
+	if items[0].ID > items[len(items)-1].ID {
+		t.Fatal("результаты не отсортированы по ID")
+	}
 }

@@ -3,6 +3,7 @@ package projects
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -327,5 +328,165 @@ func TestLinkTask(t *testing.T) {
 
 	if err := r.LinkTask(projectID, taskID); err == nil {
 		t.Fatal("повторный LinkTask не вернул ошибку")
+	}
+}
+
+func createSearchProject(t *testing.T, r *ProjectsRepository, name, description string) int64 {
+	t.Helper()
+
+	in := model.CreateProjectInput{
+		Name:        name,
+		Description: description,
+		IconID:      "minecraft:chest",
+		Priority:    1,
+	}
+	if err := r.Create(&in); err != nil {
+		t.Fatalf("Create проекта %q: %v", name, err)
+	}
+	return in.ID
+}
+
+func searchProjectNames(items []*model.Project) []string {
+	out := make([]string, 0, len(items))
+	for _, p := range items {
+		out = append(out, p.Name)
+	}
+	return out
+}
+
+func TestProjectsSearchFields(t *testing.T) {
+	r, _ := newRepo(t)
+
+	createSearchProject(t, r, "Стройка", "обычное описание")
+	byDescription := createSearchProject(t, r, "Добыча", "МАРКЕР поиска")
+
+	t.Run("имя", func(t *testing.T) {
+		items, err := r.Search("стройка")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		got := searchProjectNames(items)
+		if len(got) != 1 || got[0] != "Стройка" {
+			t.Fatalf("имена = %v, ожидается [Стройка]", got)
+		}
+	})
+
+	t.Run("описание", func(t *testing.T) {
+		items, err := r.Search("маркер")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if len(items) != 1 || items[0].ID != byDescription {
+			t.Fatalf("результаты = %v, ожидается проект %d", items, byDescription)
+		}
+	})
+
+	t.Run("нет совпадений", func(t *testing.T) {
+		items, err := r.Search("нет-такого")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if items == nil {
+			t.Fatal("Search вернул nil вместо пустого слайса")
+		}
+		if len(items) != 0 {
+			t.Fatalf("Search = %v, ожидается пустой", items)
+		}
+	})
+
+	t.Run("литеральные подстроки", func(t *testing.T) {
+		createSearchProject(t, r, "Alpha_Beta", "")
+		createSearchProject(t, r, "AlphaXBeta", "")
+		createSearchProject(t, r, "Alpha  Beta", "")
+
+		items, err := r.Search("a_b")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		got := searchProjectNames(items)
+		if len(got) != 1 || got[0] != "Alpha_Beta" {
+			t.Fatalf("имена = %v, ожидается [Alpha_Beta]", got)
+		}
+
+		items, err = r.Search("Alpha Beta")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if len(items) != 0 {
+			t.Fatalf("Search = %v, ожидается пустой (пробелы не нормализуются)", searchProjectNames(items))
+		}
+	})
+}
+
+func TestProjectsSearchCaseInsensitive(t *testing.T) {
+	r, _ := newRepo(t)
+
+	createSearchProject(t, r, "Alpha_Project", "")
+	createSearchProject(t, r, "Стройка", "")
+
+	cases := []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{"ASCII: запрос в нижнем регистре", "alpha", "Alpha_Project"},
+		{"ASCII: запрос в верхнем регистре", "ALPHA_PROJECT", "Alpha_Project"},
+		{"кириллица: запрос в нижнем регистре", "стройка", "Стройка"},
+		{"кириллица: запрос в верхнем регистре", "СТРОЙКА", "Стройка"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			items, err := r.Search(tc.query)
+			if err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			got := searchProjectNames(items)
+			if len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("имена = %v, ожидается [%s]", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProjectsSearchSortedByID(t *testing.T) {
+	r, _ := newRepo(t)
+
+	first := createSearchProject(t, r, "Общий A", "")
+	second := createSearchProject(t, r, "Общий B", "")
+	third := createSearchProject(t, r, "Общий C", "")
+
+	items, err := r.Search("общий")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	want := []int64{first, second, third}
+	if len(items) != len(want) {
+		t.Fatalf("len(items) = %d, ожидается %d", len(items), len(want))
+	}
+	for i, id := range want {
+		if items[i].ID != id {
+			t.Fatalf("items[%d].ID = %d, ожидается %d", i, items[i].ID, id)
+		}
+	}
+}
+
+func TestProjectsSearchNoLimit(t *testing.T) {
+	r, _ := newRepo(t)
+
+	for i := 0; i < 150; i++ {
+		createSearchProject(t, r, fmt.Sprintf("Массовый %03d", i), "")
+	}
+	createSearchProject(t, r, "Посторонний", "")
+
+	items, err := r.Search("массовый")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(items) != 150 {
+		t.Fatalf("len(items) = %d, ожидается 150", len(items))
+	}
+	if items[0].ID > items[len(items)-1].ID {
+		t.Fatal("результаты не отсортированы по ID")
 	}
 }

@@ -1,0 +1,17 @@
+.root {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--bg-header-border);
+  background: var(--bg-header-search);
+  color: var(--text-header-search);
+  font-family: ui-monospace, 'Roboto Mono', monospace;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.light {
+  background: var(--bg-card);
+}

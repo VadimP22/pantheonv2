@@ -113,6 +113,10 @@ func (s *TasksService) Count() (int64, error) {
 	return s.repo.Count()
 }
 
+func (s *TasksService) Search(query string) ([]model.Task, error) {
+	return s.repo.Search(query)
+}
+
 func (s *TasksService) ListPagedByUser(limit, offset int, userID int64) ([]model.Task, error) {
 	return s.repo.ListPagedByUser(limit, offset, userID)
 }

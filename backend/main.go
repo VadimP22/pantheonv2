@@ -16,6 +16,7 @@ import (
 
 	ctrlannouncements "backend/controller/announcements"
 	ctrlauth "backend/controller/auth"
+	ctrlglobalsearch "backend/controller/global_search"
 	ctrlcompletions "backend/controller/item_completions"
 	ctrlreg "backend/controller/item_registry"
 	ctrlmarkdown "backend/controller/markdown_files"
@@ -40,6 +41,7 @@ import (
 	repostasks "backend/repository/tasks"
 	svcannouncements "backend/services/announcements"
 	svcauth "backend/services/auth"
+	svcglobalsearch "backend/services/global_search"
 	svccompletions "backend/services/item_completions"
 	svcreg "backend/services/item_registry"
 	svcmarkdown "backend/services/markdown_files"
@@ -174,6 +176,9 @@ func buildHandler(db *sql.DB, dataDir string) http.Handler {
 	svcAnnouncements := svcannouncements.New(repoAnnouncements, repoMarkdown)
 	ctrlAnnouncements := ctrlannouncements.New(svcAnnouncements)
 
+	svcGlobalSearch := svcglobalsearch.New(svcProjects, svcTasks, svc)
+	ctrlGlobalSearch := ctrlglobalsearch.New(svcGlobalSearch)
+
 	mux := http.NewServeMux()
 	ctrlProjects.Register(mux)
 	ctrl.Register(mux)
@@ -186,6 +191,7 @@ func buildHandler(db *sql.DB, dataDir string) http.Handler {
 	ctrlUsers.Register(mux)
 	ctrlMarkdown.Register(mux)
 	ctrlAnnouncements.Register(mux)
+	ctrlGlobalSearch.Register(mux)
 
 	return authguard.New(svcAuth)(mux)
 }

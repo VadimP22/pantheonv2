@@ -138,6 +138,31 @@ func (r *ProjectsRepository) Count(query string) (int64, error) {
 	return total, nil
 }
 
+func (r *ProjectsRepository) Search(query string) ([]*model.Project, error) {
+	rows, err := r.db.Query(buildSelect("ORDER BY " + colID))
+	if err != nil {
+		return nil, fmt.Errorf("search projects: %w", err)
+	}
+	defer rows.Close()
+
+	needle := strings.ToLower(query)
+	out := make([]*model.Project, 0)
+	for rows.Next() {
+		p, err := scanProject(rows)
+		if err != nil {
+			return nil, fmt.Errorf("search projects: %w", err)
+		}
+		if strings.Contains(strings.ToLower(p.Name), needle) ||
+			strings.Contains(strings.ToLower(p.Description), needle) {
+			out = append(out, p)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate projects for search: %w", err)
+	}
+	return out, nil
+}
+
 func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
 	_, err := r.db.Exec(
 		"INSERT INTO project_tasks (project_id, task_id) VALUES (?, ?)",

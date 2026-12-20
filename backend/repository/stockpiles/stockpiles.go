@@ -137,6 +137,31 @@ func (r *StockpilesRepository) ListPaged(limit, offset int) ([]model.Stockpile, 
 	return items, nil
 }
 
+func (r *StockpilesRepository) Search(query string) ([]model.Stockpile, error) {
+	rows, err := r.db.Query(buildSelect("ORDER BY " + colID))
+	if err != nil {
+		return nil, fmt.Errorf("search stockpiles: %w", err)
+	}
+	defer rows.Close()
+
+	needle := strings.ToLower(query)
+	items := make([]model.Stockpile, 0)
+	for rows.Next() {
+		s, err := scanStockpile(rows)
+		if err != nil {
+			return nil, fmt.Errorf("search stockpiles: %w", err)
+		}
+		if strings.Contains(strings.ToLower(s.Name), needle) ||
+			strings.Contains(strings.ToLower(s.Dimension), needle) {
+			items = append(items, s)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate stockpiles for search: %w", err)
+	}
+	return items, nil
+}
+
 var ErrNoUpdateFields = errors.New("stockpiles: no fields to update")
 
 func (r *StockpilesRepository) Update(id int64, in model.UpdateStockpileInput) (bool, error) {

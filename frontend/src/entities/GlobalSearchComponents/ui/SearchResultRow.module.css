@@ -1,0 +1,166 @@
+.root {
+  --row-font: 'Golos Text', system-ui, 'Segoe UI', Roboto, sans-serif;
+  --row-mono: ui-monospace, 'Roboto Mono', monospace;
+
+  position: relative;
+  width: 100%;
+  height: 56px;
+  box-sizing: border-box;
+  background: var(--bg-card);
+  color: var(--text);
+  font-family: var(--row-font);
+  cursor: pointer;
+}
+
+.root:not(.selected):hover {
+  background: var(--bg-card-secondary-hover);
+}
+
+.root:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.selected {
+  background: color-mix(in srgb, var(--accent-soft) 26%, var(--bg-card));
+}
+
+.selected:hover {
+  background: color-mix(in srgb, var(--accent-soft) 34%, var(--bg-card));
+}
+
+.marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 3px;
+  height: 56px;
+  background: var(--accent-strong);
+}
+
+.slot {
+  position: absolute;
+  left: 12px;
+  top: 8px;
+  width: 40px;
+  height: 40px;
+  box-sizing: border-box;
+  background: var(--bg-header-search);
+  box-shadow: inset 0 0 0 1px var(--bg-header-border);
+}
+
+.edge {
+  position: absolute;
+  left: 1px;
+  width: 38px;
+  height: 2px;
+}
+
+.edgeTop {
+  top: 1px;
+  background: var(--edge-top);
+}
+
+.edgeBottom {
+  bottom: 1px;
+  background: color-mix(in srgb, var(--edge-bottom-card) 75%, var(--bg-card));
+}
+
+.sprite {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.text {
+  position: absolute;
+  left: 64px;
+  top: 9px;
+  right: 132px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.title {
+  display: block;
+  height: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 17px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.description {
+  display: block;
+  margin-top: 6px;
+  height: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 13px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.rightSlot {
+  position: absolute;
+  right: 42px;
+  top: 16px;
+  width: 78px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 78px;
+  height: 24px;
+  background: color-mix(in srgb, var(--badge-medium-text) 18%, var(--bg-card));
+  color: color-mix(in srgb, var(--badge-high-text) 55%, var(--text-secondary));
+  font-size: 11px;
+  line-height: 13px;
+  white-space: nowrap;
+}
+
+.meta {
+  margin-left: auto;
+  margin-right: 18px;
+  font-family: var(--row-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.selected .meta {
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
+}
+
+.action {
+  position: absolute;
+  right: 8px;
+  top: 18px;
+  width: 16px;
+  height: 19px;
+  font-family: var(--row-mono);
+  font-size: 16px;
+  line-height: 19px;
+  color: var(--accent);
+}
+
+.selected .action {
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
+}

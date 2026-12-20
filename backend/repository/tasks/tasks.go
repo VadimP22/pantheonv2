@@ -145,6 +145,31 @@ func (r *TasksRepository) CountByUser(userID int64) (int64, error) {
 	return n, nil
 }
 
+func (r *TasksRepository) Search(query string) ([]model.Task, error) {
+	rows, err := r.db.Query(buildSelect("WHERE " + colDeleted + " = 0 ORDER BY " + colID))
+	if err != nil {
+		return nil, fmt.Errorf("search tasks: %w", err)
+	}
+	defer rows.Close()
+
+	needle := strings.ToLower(query)
+	items := make([]model.Task, 0)
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, fmt.Errorf("search tasks: %w", err)
+		}
+		if strings.Contains(strings.ToLower(t.Name), needle) ||
+			strings.Contains(strings.ToLower(t.Description), needle) {
+			items = append(items, t)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tasks for search: %w", err)
+	}
+	return items, nil
+}
+
 func (r *TasksRepository) Delete(id int64) (bool, error) {
 	res, err := r.db.Exec("UPDATE tasks SET "+colDeleted+" = 1 WHERE "+colID+" = ? AND "+colDeleted+" = 0", id)
 	if err != nil {

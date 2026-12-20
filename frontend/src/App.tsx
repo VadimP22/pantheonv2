@@ -1,6 +1,7 @@
 import { Route, Routes } from 'react-router-dom'
 import AppLayout from './shared/AppLayout/ui/AppLayout.tsx'
 import Sidebar from './widgets/Sidebar/ui/Sidebar.tsx'
+import AppHeader from './widgets/AppHeader/ui/AppHeader.tsx'
 import OverviewPage from './pages/Overview/ui/OverviewPage.tsx'
 import ProjectsPage from './pages/ProjectsPage/ui/ProjectsPage.tsx'
 import CreateProjectPage from './pages/CreateProjectPage/ui/CreateProjectPage.tsx'
@@ -24,7 +25,7 @@ function App() {
     <Routes>
       <Route path="login" element={<LoginPage />} />
       <Route element={<AuthGate />}>
-        <Route element={<AppLayout sidebar={<Sidebar />} />}>
+        <Route element={<AppLayout sidebar={<Sidebar />} header={<AppHeader />} />}>
           <Route index element={<OverviewPage />} />
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="projects/create" element={<CreateProjectPage />} />

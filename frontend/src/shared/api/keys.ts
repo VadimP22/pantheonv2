@@ -2,6 +2,7 @@ import type { ListProjectsParams } from './projects.ts'
 import type { ListStockpilesParams } from './stockpile.ts'
 import type { ListTasksParams } from './tasks.ts'
 import type { ItemCompletionsParams } from './itemCompletions.ts'
+import type { GlobalSearchRequestDTO } from '../generated/dto.ts'
 
 export const stockpileKeys = {
   all: ['stockpiles'] as const,
@@ -65,4 +66,10 @@ export const announcementKeys = {
   all: ['announcements'] as const,
   list: () => ['announcements', 'list'] as const,
   detail: (id: number) => ['announcements', 'detail', id] as const,
+}
+
+export const globalSearchKeys = {
+  all: ['globalSearch'] as const,
+  search: (params: GlobalSearchRequestDTO) =>
+    ['globalSearch', 'search', params] as const,
 }

@@ -68,6 +68,10 @@ func (s *ProjectsService) Count(query string) (int64, error) {
 	return s.repo.Count(normalizeQuery(query))
 }
 
+func (s *ProjectsService) Search(query string) ([]*model.Project, error) {
+	return s.repo.Search(query)
+}
+
 func normalizeQuery(query string) string {
 	return strings.TrimSpace(query)
 }

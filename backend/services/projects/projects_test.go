@@ -161,3 +161,46 @@ func TestLinkTaskDuplicate(t *testing.T) {
 		t.Fatalf("LinkTask в другой проект: ожидалась ErrInvalidInput, получено %v", err)
 	}
 }
+
+func TestSearchPropagatesResults(t *testing.T) {
+	svc := newService(t)
+
+	created, err := svc.Create(model.CreateProjectInput{
+		Name: "Альфа", Description: "описание", IconID: "minecraft:chest", Priority: 2,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := svc.Create(model.CreateProjectInput{Name: "Бета", Priority: 1}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	items, err := svc.Search("альфа")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != created.ID || items[0].Name != "Альфа" ||
+		items[0].Description != "описание" || items[0].IconID != "minecraft:chest" || items[0].Priority != 2 {
+		t.Fatalf("Search = %+v, ожидается проект %+v", items, created)
+	}
+
+	empty, err := svc.Search("нет-такого")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("Search = %+v, ожидается пустой не-nil слайс", empty)
+	}
+}
+
+func TestSearchPropagatesRepositoryError(t *testing.T) {
+	db := testdb.New(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	svc := New(repo.New(db))
+
+	if items, err := svc.Search("альфа"); err == nil || items != nil {
+		t.Fatalf("Search = %+v (err=%v), ожидается ошибка репозитория", items, err)
+	}
+}

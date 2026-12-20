@@ -3,6 +3,7 @@ package stockpiles
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -336,5 +337,165 @@ func TestDelete(t *testing.T) {
 
 	if err := r.Delete(id); err != nil {
 		t.Fatalf("повторный Delete: %v", err)
+	}
+}
+
+func seedSearchStockpile(t *testing.T, db *sql.DB, name, dimension string) int64 {
+	t.Helper()
+
+	res, err := db.Exec(
+		"INSERT INTO stockpiles (name, dimension, icon_name, x, y, z, updated_at) VALUES (?, ?, 'minecraft:chest', 0, 0, 0, '')",
+		name, dimension,
+	)
+	if err != nil {
+		t.Fatalf("вставить склад %q: %v", name, err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("id склада %q: %v", name, err)
+	}
+	return id
+}
+
+func searchStockpileIDs(items []model.Stockpile) []int64 {
+	out := make([]int64, 0, len(items))
+	for _, s := range items {
+		out = append(out, s.ID)
+	}
+	return out
+}
+
+func TestStockpilesSearchFields(t *testing.T) {
+	r, db := newRepo(t)
+
+	byName := seedSearchStockpile(t, db, "Склад А", "overworld")
+	byDimension := seedSearchStockpile(t, db, "Склад Б", "end")
+
+	t.Run("имя", func(t *testing.T) {
+		items, err := r.Search("склад а")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if got := searchStockpileIDs(items); len(got) != 1 || got[0] != byName {
+			t.Fatalf("id = %v, ожидается [%d]", got, byName)
+		}
+	})
+
+	t.Run("измерение", func(t *testing.T) {
+		items, err := r.Search("END")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if got := searchStockpileIDs(items); len(got) != 1 || got[0] != byDimension {
+			t.Fatalf("id = %v, ожидается [%d]", got, byDimension)
+		}
+	})
+
+	t.Run("нет совпадений", func(t *testing.T) {
+		items, err := r.Search("нет-такого")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if items == nil {
+			t.Fatal("Search вернул nil вместо пустого слайса")
+		}
+		if len(items) != 0 {
+			t.Fatalf("Search = %v, ожидается пустой", items)
+		}
+	})
+
+	t.Run("литеральные подстроки", func(t *testing.T) {
+		under := seedSearchStockpile(t, db, "Alpha_Beta", "x")
+		seedSearchStockpile(t, db, "AlphaXBeta", "x")
+		seedSearchStockpile(t, db, "Alpha  Beta", "x")
+
+		items, err := r.Search("a_b")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if got := searchStockpileIDs(items); len(got) != 1 || got[0] != under {
+			t.Fatalf("id = %v, ожидается [%d]", got, under)
+		}
+
+		items, err = r.Search("Alpha Beta")
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if len(items) != 0 {
+			t.Fatalf("Search = %v, ожидается пустой (пробелы не нормализуются)", items)
+		}
+	})
+}
+
+func TestStockpilesSearchCaseInsensitive(t *testing.T) {
+	r, db := newRepo(t)
+
+	ascii := seedSearchStockpile(t, db, "AlphaBase", "overworld")
+	cyrillic := seedSearchStockpile(t, db, "Склад", "overworld")
+
+	cases := []struct {
+		name  string
+		query string
+		want  int64
+	}{
+		{"ASCII: запрос в нижнем регистре", "alpha", ascii},
+		{"ASCII: запрос в верхнем регистре", "ALPHABASE", ascii},
+		{"кириллица: запрос в нижнем регистре", "склад", cyrillic},
+		{"кириллица: запрос в верхнем регистре", "СКЛАД", cyrillic},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			items, err := r.Search(tc.query)
+			if err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			if got := searchStockpileIDs(items); len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("id = %v, ожидается [%d]", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStockpilesSearchSortedByID(t *testing.T) {
+	r, db := newRepo(t)
+
+	first := seedSearchStockpile(t, db, "Общий A", "overworld")
+	second := seedSearchStockpile(t, db, "Общий B", "overworld")
+	third := seedSearchStockpile(t, db, "Общий C", "overworld")
+
+	items, err := r.Search("общий")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	want := []int64{first, second, third}
+	if got := searchStockpileIDs(items); len(got) != len(want) {
+		t.Fatalf("id = %v, ожидается %v", got, want)
+	} else {
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("id = %v, ожидается %v", got, want)
+			}
+		}
+	}
+}
+
+func TestStockpilesSearchNoLimit(t *testing.T) {
+	r, db := newRepo(t)
+
+	for i := 0; i < 150; i++ {
+		seedSearchStockpile(t, db, fmt.Sprintf("Массовый %03d", i), "overworld")
+	}
+	seedSearchStockpile(t, db, "Посторонний", "overworld")
+
+	items, err := r.Search("массовый")
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(items) != 150 {
+		t.Fatalf("len(items) = %d, ожидается 150", len(items))
+	}
+	if items[0].ID > items[len(items)-1].ID {
+		t.Fatal("результаты не отсортированы по ID")
 	}
 }
