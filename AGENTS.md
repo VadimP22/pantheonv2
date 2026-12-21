@@ -8,18 +8,21 @@ Guidelines for AI agents (and humans) working in this repository.
 
 ## Обзор проекта
 
-`pantheonv2` — full-stack приложение «запасы/склады» (складские позиции/топология):
+`pantheonv2` — full-stack приложение для управления запасами, складами, проектами и
+задачами клана:
 
 - `backend/` — Go-сервис (SQLite + HTTP API);
 - `frontend/` — React SPA (Vite + TypeScript).
 
-Репозиторий свежий: ветка `master`, коммитов и remote пока нет.
+Ветка `master`, HEAD `d473e6f`, настроен remote `origin` (`origin/master`,
+`github.com/VadimP22/pantheonv2`). В репозитории есть `docs/CODEBASE_REVIEW.md`.
 
 ## Комментарии в коде
 
 Комментарии в исходном коде запрещены: код документируется именами, типами и
-структурой. Исключение — функциональные директивы компилятора и линтера
-(`//go:embed`, `// eslint-disable-next-line`, `// @ts-expect-error`): они не
+структурой. Исключение — функциональные директивы компилятора, линтера и
+тестового окружения (`//go:embed`, `// eslint-disable-next-line`,
+`// @ts-expect-error`, `// @vitest-environment jsdom`): они не
 являются пояснениями и удаляются только вместе с конструкцией, которую
 обслуживают.
 
@@ -30,6 +33,7 @@ Guidelines for AI agents (and humans) working in this repository.
 - Go 1.25.7 (module `backend`).
 - SQLite через `modernc.org/sqlite` (чистый Go, без CGO).
 - Миграции — `golang-migrate/migrate/v4`.
+- `golang.org/x/crypto/bcrypt` — хеширование паролей.
 
 **Frontend:**
 
@@ -37,21 +41,32 @@ Guidelines for AI agents (and humans) working in this repository.
 - Иконки — `@imumd/mcicons` (Minecraft-стиль).
 - `tygo` — генерация TypeScript-типов из Go-DTO (именно поэтому пакет `dto` держится
   плоским). После изменений в `backend/dto/` обязательно выполнять
-  `npm run generate`.
+  `npm run generate`. `tygo` должен быть установлен и доступен в `PATH`; корневой
+  скрипт `generate` проверяет это через `scripts/check-tygo.mjs`.
 - TanStack Query (серверное/данные-состояние) и Zustand (клиентское/локальное
-  состояние). **Целевые:** зависимости пока не установлены, но конвенции под них
-  закреплены заранее (см. «Frontend конвенции»).
+  состояние) — зависимости установлены и используются: хуки запросов/мутаций
+  (`useQuery`/`useMutation`) и сторы `features/*/store` (`tasksViewStore`,
+  `projectsViewStore`, `themeStore`).
+- Vitest — тесты; по умолчанию окружение `node` (`vite.config.ts`), jsdom
+  подключается в конкретном тестовом файле директивой
+  `// @vitest-environment jsdom`.
 
 ## Структура репозитория
 
 ```
-backend/   — Go-сервис (SQLite + HTTP)
-frontend/  — React SPA (Vite + TypeScript)
+backend/     — Go-сервис (SQLite + HTTP API), миграции, встраиваемый UI
+frontend/    — React SPA (Vite + TypeScript)
+scripts/     — Node-скрипты сборки: check-tygo.mjs, copy-dist.mjs, clean.mjs
+tygo.yaml    — конфигурация генерации TS-типов из Go-DTO
+package.json — корневые скрипты сборки/проверки
+docs/        — документация проекта (CODEBASE_REVIEW.md)
 ```
 
 Корневой `.gitignore` покрывает артефакты инструментов и сборки: `.codesearch.db`,
-`.serena`, `backend/*.db`, `backend/backend.exe` и сгенерированные типы
-`frontend/src/shared/generated/`. Новые артефакты БД/сборки тоже стоит добавлять туда.
+`.serena`, `.dsh-acl-report`, `.dsh-bundles`, `.npm-cache`, `.pnpm-store`,
+`frontend/src/shared/generated/`, `frontend/dist/`, `backend/backend*`,
+`backend/internal/webui/dist/`, `backend/*.db`, `backend/.data/`, `*.db`. Новые
+артефакты БД/сборки тоже стоит добавлять туда.
 
 ## Backend конвенции (Go)
 
@@ -60,6 +75,13 @@ frontend/  — React SPA (Vite + TypeScript)
 - Код разбит по фичам, слои внутри фичи: `repository/<feature>` →
   `services/<feature>` → `controller/<feature>`; рядом плоские `model/<feature>`
   и `dto`.
+- Есть общие пакеты: `backend/lib` (HTTP-хелперы, `IsAPIPath`, cookie-хелперы),
+  `backend/internal/webui` (встраиваемый UI), `backend/internal/testdb`
+  (тестовая БД), `backend/middleware/authguard`, а также сиды
+  `backend/lib/langseed` и `backend/lib/adminseed`.
+- Часть фич переиспользует чужие слои: `item_completions` использует репозиторий
+  `item_registry`, `global_search` — сервисы `projects`, `tasks`, `stockpiles`,
+  `announcements` — репозиторий `markdown_files`.
 - Связывание вручную в `main.go`: `New(db)` → `New(repo)` → `New(svc)` →
   `Register(mux)`.
 - Направление зависимостей: репозиторий импортирует модель; сервис — репозиторий и
@@ -67,20 +89,37 @@ frontend/  — React SPA (Vite + TypeScript)
 
 ### Миграции
 
-- Файлы в `backend/migrations/` с именованием `NNNNNN_name.up.sql` / `.down.sql`.
+- Файлы в `backend/migrations/` с именованием `NNNNNN_name.up.sql` / `.down.sql`
+  (сейчас 13 пар миграций).
 - Миграции применяются автоматически при старте (`m.Up()`).
 - Миграции встраиваются в бинарник при сборке (`//go:embed migrations` в package main, `backend/lib/migrations.NewSource` оборачивает source/iofs) и применяются из бинарника при старте; файлы остаются на диске для тестов (testdb использует file source).
+- После миграций при старте выполняются идемпотентные сиды: `langseed.Run(db)`
+  (русская локализация предметов из встроенного `ru.json`) и `adminseed.Run(db)`
+  (администратор, только если таблица `users` пуста).
 
 ### Конфигурация среды
 
 - `DATABASE_PATH` — путь к БД (дефолт `backend.db`);
-- `HTTP_ADDR` — адрес сервера (дефолт `:8080`).
+- `HTTP_ADDR` — адрес сервера (дефолт `:8080`);
+- `DATA_DIR` — каталог для markdown-файлов (`<sha256>.md`), дефолт `.data`
+  (относительно рабочего каталога процесса; при запуске из `backend/` это
+  `backend/.data`, каталог в `.gitignore`). Метаданные файлов — в таблице
+  `markdown_files`;
+- `ADMIN_NICKNAME` (дефолт `admin`) и `ADMIN_PASSWORD` (дефолт `admin`) —
+  учётные данные администратора, создаваемого `adminseed` при первом старте,
+  когда таблица `users` пуста; пароль хешируется bcrypt. Если пользователи уже
+  есть, сид пропускается;
+- `APP_ENV` — если равно `production`, сессионная cookie `pantheon_session`
+  выставляется с `Secure`; в остальных случаях `Secure=false`. Cookie:
+  `HttpOnly`, `SameSite=Lax`, `Path=/`. Время жизни сессии — 12 часов, при
+  `remember=true` при логине — 30 дней.
 - UI-статика встраивается пакетом `backend/internal/webui` под build-тегом `ui`
   (`//go:embed dist`): без тега весь тулчейн Go не требует собранного frontend,
   бинарь с UI собирается `go build -tags ui`. Раздача — верхний диспетчер по префиксу
   `/api` (внутри mux catch-all не вешать), SPA-fallback 200 на `index.html` для не-`/api`
   путей, `immutable` на `assets/*`, `no-cache` на `index.html`. Пакет `backend/lib`
-  содержит `IsAPIPath` — единственный источник правды для префикса `/api`.
+  содержит `IsAPIPath` — единственный источник правды для префикса `/api`
+  (`/api` и `/api/`).
 
 ### Модель и DTO
 
@@ -98,8 +137,14 @@ frontend/  — React SPA (Vite + TypeScript)
 - Паттерны маршрутов объявляются именованными константами в контроллере
   (`tasksGetPattern = "GET /api/tasks/{id}"`) и регистрируются в `Register(mux)`.
 - Path-переменные — через `r.PathValue("id")`.
+- `authguard` (`backend/middleware/authguard`) — fail-closed middleware вокруг
+  всего mux: пропускает без сессии только `POST /api/auth/login`,
+  `POST /api/auth/logout`, `GET /api/auth/me` и `OPTIONS`; остальные `/api`-пути
+  требуют валидную сессию из cookie `pantheon_session` и кладёт пользователя в
+  контекст (`lib.UserFromContext`). Не-`/api` пути middleware не трогает.
 - Ошибки сервиса сопоставляются с HTTP-статусами в `writeServiceError`
-  (`ErrNotFound` → 404, `ErrInvalidInput` → 400).
+  (`ErrNotFound` → 404, `ErrInvalidInput` → 400; для ресурсов склада
+  `ErrInsufficient` → 409).
 - Общие HTTP-хелперы — в пакете `backend/lib`: `WriteJSON`, `WriteError`,
   `DecodeJSON`, `ParseID`, `ParseListQuery` и константы пагинации. Контроллеры
   используют их вместо собственных реализаций. Сидирование справочных таблиц
@@ -126,9 +171,9 @@ frontend/  — React SPA (Vite + TypeScript)
 Внутри слоя/фичи — подпапки:
 
 - **UI** → `<Name>/ui` (см. правило именования файлов);
-- **Сторы (Zustand)** → `<Name>/store` *(целевое)*;
-- **Хуки (обёртки над TanStack Query и пр.)** → `<Name>/hooks` *(целевое)*;
-- **Прочее (утилиты и т.п.)** → `<Name>/lib` *(целевое)*.
+- **Сторы (Zustand)** → `<Name>/store`;
+- **Хуки (обёртки над TanStack Query и пр.)** → `<Name>/hooks`;
+- **Прочее (утилиты и т.п.)** → `<Name>/lib`.
 
 ### Именование файлов
 
@@ -136,6 +181,7 @@ frontend/  — React SPA (Vite + TypeScript)
   `AppCard.tsx`, `AppCard.module.css`.
 - **Не-UI код** (утилиты, хуки, сторы, api-обёртки и т.п.) → **`thisNaming.ts`**
   (camelCase): `keys.ts`, `useStockpiles.ts`.
+- Тесты — `*.test.ts` / `*.test.tsx` рядом с тестируемым кодом.
 
 ### Компоненты
 
@@ -143,28 +189,48 @@ frontend/  — React SPA (Vite + TypeScript)
   экспортируется `export default X`.
 - Интерфейс пропсов — `XProps` (без комментариев).
 - Shared-примитивы идут с префиксом `App*`: `AppCard`, `AppLayout`, `AppText`,
-  `AppTitle`, `AppProgressBar`.
+  `AppTitle`, `AppProgressBar` и др.
 - CSS-модули лежат рядом (`<Name>.module.css`), классы — camelCase
   (`root`, `topEdge`, `mainPane`).
 - Глобальные токены — CSS-переменные в `src/index.css` (`--bg`, `--text`,
   `--border`, `--accent`). Тёмная тема — через атрибут `[data-theme='dark']`
   на `<html>`; выбранная тема хранится в localStorage (`pantheonv2.theme`) и
-  применяется синхронно до первого рендера — см.
-  `features/theme/store/themeStore.ts`.
+  применяется при импорте `features/theme/store/themeStore.ts`.
 - Типы импортируются через `import type` (`verbatimModuleSyntax`); импорты
   локальных `.tsx`-модулей с явным расширением.
 
 ### Работа с API
 
 - Обёртки `fetch` для запросов к бэкенду — плоские файлы в **`src/shared/api/`**,
-  один файл на фичу (`tasks.ts`, `stockpile.ts`, `itemCompletions.ts` …); рядом
+  один файл на фичу (`tasks.ts`, `stockpile.ts`, `itemCompletions.ts`,
+  `globalSearch.ts`, `auth.ts` …); рядом
   общий хелпер `request<T>` в `http.ts` и единственный экземпляр `QueryClient`
-  в `queryClient.ts`.
+  в `queryClient.ts`. `request<T>` бросает `Error` с сообщением из поля `error`
+  для не-2xx ответов и возвращает `undefined` для `204`.
 - Ключи TanStack Query — централизованно в **`src/shared/api/keys.ts`** (фабрики
   вида `{ all, list(params), detail(id) }`).
+- Сгенерированные из Go-DTO типы лежат в `src/shared/generated/dto.ts` (каталог
+  в `.gitignore`) — после чистого клона и после изменений в `backend/dto/` нужен
+  `npm run generate`.
+
+### UI-особенности
+
+- **Глобальный поиск**: `AppHeader` содержит `HeaderSearchBar`; открытие по клику
+  или `Ctrl/Cmd+K`, диалог `GlobalSearchDialog` с дебаунсом 300 мс, фильтрами
+  «Везде / Проекты / Задачи / Склады», навигацией `↑`/`↓`/`Enter`/`Esc`,
+  удержанием фокуса (Tab-trap) и возвратом фокуса; результаты ведут на
+  `/projects/:id`, `/tasks/:id`, `/stockpiles/:id`.
+- **Навигационные кнопки**: карточки проектов и задач ведут на свои страницы
+  («Открыть»); в списке задач проекта `TaskRow` — «Перейти» на `/tasks/:id`;
+  в обзоре задачи карточки ссылок дают переход к проекту («Перейти») и складу
+  («Подробнее»).
 
 ## Тесты
 
+- Backend-тесты — white-box: файл объявляется в том же пакете, что и код под
+  тестом (например, `package tasks`). Тесты есть у репозиториев, сервисов,
+  контроллеров, `lib`, `middleware/authguard`, `internal/webui`, а также
+  маршрутов/guard в `main_test.go`.
 - Тестовая БД — in-memory SQLite через хелпер `backend/internal/testdb`
   (`testdb.New(t)`): применяются реальные миграции `backend/migrations`, схема
   создаётся только миграциями. База живёт в одном соединении
@@ -174,16 +240,40 @@ frontend/  — React SPA (Vite + TypeScript)
   действием. API пакета `backend/internal/testdb` (`testdb.go`) заморожен —
   используйте как есть и не редактируйте; собственные тесты пакета дополнять
   можно.
-- Тесты — white-box: файл объявляется в том же пакете, что и код под тестом
-  (например, `package tasks`).
 - Стандартная библиотека плюс уже существующие зависимости проекта (например,
   `golang.org/x/crypto/bcrypt`); новые зависимости не добавляются.
 - Табличные тесты — где это уместно; для sentinel-ошибок используется
   `errors.Is`.
 - Имена тест-функций — английские (`TestTasksCreate`), имена подтестов —
   русские.
+- Frontend-тесты — Vitest, файлы `*.test.ts(x)` рядом с кодом. Окружение по
+  умолчанию `node` (см. `vite.config.ts`); для DOM-тестов в начале файла
+  ставится директива `// @vitest-environment jsdom` (единственное разрешённое
+  исключение из запрета комментариев — функциональная директива). React 19
+  тестируется через `createRoot` + `act`; для изоляции используется
+  `IS_REACT_ACT_ENVIRONMENT`.
+- Проверка встроенного UI выполняется тестами пакета `internal/webui` под
+  тегом `ui`: `npm run build:ui`, затем `npm run test:ui` (скрипт копирует
+  `frontend/dist` в `backend/internal/webui/dist` и запускает
+  `go -C backend test -tags ui ./...`).
 
 ## Команды
+
+**Корень** (`package.json`, Node >= 20.19):
+
+```sh
+npm run generate    # check-tygo + tygo generate (frontend/src/shared/generated/dto.ts)
+npm run install:ui  # npm install --prefix frontend
+npm run build:ui    # tygo generate + tsc -b && vite build
+npm run copy-dist   # frontend/dist → backend/internal/webui/dist
+npm run build       # build:ui + copy-dist + go build -tags ui -o backend.exe .
+npm run build:api   # go -C backend build ./...
+npm run test        # go -C backend test ./...
+npm run test:ui     # copy-dist + go -C backend test -tags ui ./...
+npm run lint        # go vet + gofmt -l + eslint frontend
+npm run fmt         # go -C backend fmt ./...
+npm run clean       # удалить frontend/dist и backend/internal/webui/dist
+```
 
 **Backend** (`backend/`):
 
@@ -193,7 +283,6 @@ go build ./...
 go vet ./...
 go test ./...
 go fmt ./...
-npm run build     # корень, production: tygo → tsc/vite → backend/internal/webui/dist → go build -tags ui -o backend/backend.exe .
 ```
 
 **Frontend** (`frontend/`):
@@ -202,7 +291,10 @@ npm run build     # корень, production: tygo → tsc/vite → backend/inte
 npm run dev
 npm run build     # tsc -b && vite build
 npm run generate  # tygo generate — перегенерировать TS-типы из Go-DTO
+npm run test      # vitest (watch)
+npm run test:run  # vitest run
 npm run lint
+npm run preview
 ```
 
 Пакетный менеджер — **npm**. Команды пакета вызываются через `npm run <script>`;
