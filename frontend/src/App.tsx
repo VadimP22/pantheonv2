@@ -18,6 +18,7 @@ import CreateAnnouncementPage from './pages/CreateAnnouncementPage/ui/CreateAnno
 import TaskDepositPage from './pages/TaskDepositPage/ui/TaskDepositPage.tsx'
 import TaskOverviewPage from './pages/TaskOverviewPage/ui/TaskOverviewPage.tsx'
 import LoginPage from './pages/LoginPage/ui/LoginPage.tsx'
+import NotFoundPage from './pages/NotFoundPage/ui/NotFoundPage.tsx'
 import AuthGate from './features/Auth/ui/AuthGate.tsx'
 
 function App() {
@@ -44,6 +45,7 @@ function App() {
             path="stockpiles/:id/deposit/:item_id"
             element={<DepositSpecifiedResourcePage />}
           />
+          <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Route>
     </Routes>

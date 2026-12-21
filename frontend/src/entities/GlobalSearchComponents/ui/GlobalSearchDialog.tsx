@@ -30,13 +30,6 @@ export interface GlobalSearchDialogProps {
   errorMessage?: string | null
 }
 
-const chipOptions: { value: GlobalSearchFilterId; label: string }[] = [
-  { value: 'everywhere', label: 'Везде' },
-  { value: 'projects', label: 'Проекты' },
-  { value: 'tasks', label: 'Задачи' },
-  { value: 'stockpiles', label: 'Склады' },
-]
-
 const focusableSelector =
   'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])'
 
@@ -74,8 +67,6 @@ function SearchGlyph({ size }: { size: number }) {
 export function GlobalSearchDialog({
   query,
   onQueryChange,
-  activeFilter,
-  onFilterChange,
   sections,
   activeIndex,
   onActiveIndexChange,
