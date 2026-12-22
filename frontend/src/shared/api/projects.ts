@@ -1,5 +1,11 @@
 import { request } from './http'
-import type { ProjectDTO, CreateProjectInputDTO, ProjectPageDTO } from '../../shared/generated/dto'
+import type {
+  CreateProjectInputDTO,
+  ProjectDTO,
+  ProjectPageDTO,
+  ReplaceProjectTasksInputDTO,
+  UpdateProjectInputDTO,
+} from '../../shared/generated/dto'
 
 export interface ListProjectsParams {
   page?: number
@@ -22,4 +28,23 @@ export function createProject(input: CreateProjectInputDTO): Promise<ProjectDTO>
 
 export function getProject(id: number): Promise<ProjectDTO> {
   return request<ProjectDTO>(`/api/projects/${id}`)
+}
+
+export function updateProject(id: number, input: UpdateProjectInputDTO): Promise<ProjectDTO> {
+  return request<ProjectDTO>(`/api/projects/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export function replaceProjectTasks(
+  id: number,
+  input: ReplaceProjectTasksInputDTO,
+): Promise<ProjectDTO> {
+  return request<ProjectDTO>(`/api/projects/${id}/tasks`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
 }

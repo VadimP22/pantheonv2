@@ -25,3 +25,14 @@ type ProjectPageDTO struct {
 	PageSize   int          `json:"page_size"`
 	TotalPages int          `json:"total_pages"`
 }
+
+type UpdateProjectInputDTO struct {
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	IconID      *string `json:"icon_id"`
+	Priority    *int    `json:"priority"`
+}
+
+type ReplaceProjectTasksInputDTO struct {
+	TaskIDs *[]int64 `json:"task_ids"`
+}

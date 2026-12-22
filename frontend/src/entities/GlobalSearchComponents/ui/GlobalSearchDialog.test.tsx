@@ -4,6 +4,7 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import GlobalSearchDialog from './GlobalSearchDialog.tsx'
+import type { GlobalSearchFilterId } from './GlobalSearchDialog.tsx'
 import type { GlobalSearchSectionDTO } from '../../../shared/generated/dto.ts'
 
 const sampleSections: readonly GlobalSearchSectionDTO[] = [
@@ -34,16 +35,20 @@ function SearchHarness({
   isLoading = false,
   isError = false,
   errorMessage = null,
+  onFilterChangeSpy,
 }: {
   sections?: readonly GlobalSearchSectionDTO[]
   isLoading?: boolean
   isError?: boolean
   errorMessage?: string | null
+  onFilterChangeSpy?: (filter: GlobalSearchFilterId) => void
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const [returnFocusTarget, setReturnFocusTarget] =
     useState<HTMLElement | null>(null)
   const [activeIndex, setActiveIndex] = useState(-1)
+  const [activeFilter, setActiveFilter] =
+    useState<GlobalSearchFilterId>('everywhere')
 
   const openDialog = () => {
     setReturnFocusTarget(document.activeElement as HTMLElement | null)
@@ -59,8 +64,11 @@ function SearchHarness({
         <GlobalSearchDialog
           query=""
           onQueryChange={() => undefined}
-          activeFilter="everywhere"
-          onFilterChange={() => undefined}
+          activeFilter={activeFilter}
+          onFilterChange={(filter) => {
+            setActiveFilter(filter)
+            onFilterChangeSpy?.(filter)
+          }}
           sections={sections}
           activeIndex={activeIndex}
           onActiveIndexChange={setActiveIndex}
@@ -79,7 +87,12 @@ function SearchHarness({
 
 function renderSearchHarness(
   sections: readonly GlobalSearchSectionDTO[] = [],
-  options: { isLoading?: boolean; isError?: boolean; errorMessage?: string | null } = {},
+  options: {
+    isLoading?: boolean
+    isError?: boolean
+    errorMessage?: string | null
+    onFilterChangeSpy?: (filter: GlobalSearchFilterId) => void
+  } = {},
 ) {
   const container = document.createElement('div')
   document.body.append(container)
@@ -472,5 +485,49 @@ describe('GlobalSearchDialog focus management', () => {
     expect(labels).toContain('Задачи')
     expect(labels).toContain('Склады')
     expect(labels).not.toContain('Участники')
+  })
+
+  it('вызывает onFilterChange и переключает aria-pressed при клике по чипсу', () => {
+    const onFilterChangeSpy = vi.fn()
+    const rendered = renderSearchHarness(sampleSections, { onFilterChangeSpy })
+    mountedRoot = rendered.root
+    mountedContainer = rendered.container
+
+    act(() => {
+      rendered.opener.click()
+    })
+
+    const getChip = (label: string) =>
+      Array.from(
+        rendered.container.querySelectorAll<HTMLButtonElement>('button'),
+      ).find((button) => button.textContent?.trim() === label)
+
+    const everywhereChip = getChip('Везде')
+    const projectsChip = getChip('Проекты')
+    const tasksChip = getChip('Задачи')
+    const stockpilesChip = getChip('Склады')
+
+    expect(everywhereChip?.getAttribute('aria-pressed')).toBe('true')
+    expect(projectsChip?.getAttribute('aria-pressed')).toBe('false')
+    expect(tasksChip?.getAttribute('aria-pressed')).toBe('false')
+    expect(stockpilesChip?.getAttribute('aria-pressed')).toBe('false')
+
+    act(() => {
+      projectsChip?.click()
+    })
+
+    expect(onFilterChangeSpy).toHaveBeenCalledWith('projects')
+    expect(projectsChip?.getAttribute('aria-pressed')).toBe('true')
+    expect(everywhereChip?.getAttribute('aria-pressed')).toBe('false')
+    expect(tasksChip?.getAttribute('aria-pressed')).toBe('false')
+    expect(stockpilesChip?.getAttribute('aria-pressed')).toBe('false')
+
+    act(() => {
+      everywhereChip?.click()
+    })
+
+    expect(onFilterChangeSpy).toHaveBeenLastCalledWith('everywhere')
+    expect(everywhereChip?.getAttribute('aria-pressed')).toBe('true')
+    expect(projectsChip?.getAttribute('aria-pressed')).toBe('false')
   })
 })

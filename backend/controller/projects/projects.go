@@ -13,9 +13,11 @@ import (
 )
 
 const (
-	projectsListPattern   = "GET /api/projects"
-	projectsCreatePattern = "POST /api/projects"
-	projectsGetPattern    = "GET /api/projects/{id}"
+	projectsListPattern         = "GET /api/projects"
+	projectsCreatePattern       = "POST /api/projects"
+	projectsGetPattern          = "GET /api/projects/{id}"
+	projectsUpdatePattern       = "PUT /api/projects/{id}"
+	projectsReplaceTasksPattern = "PUT /api/projects/{id}/tasks"
 )
 
 type ProjectsController struct {
@@ -30,6 +32,8 @@ func (c *ProjectsController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(projectsListPattern, c.handleList)
 	mux.HandleFunc(projectsCreatePattern, c.handleCreate)
 	mux.HandleFunc(projectsGetPattern, c.handleGetByID)
+	mux.HandleFunc(projectsUpdatePattern, c.handleUpdate)
+	mux.HandleFunc(projectsReplaceTasksPattern, c.handleReplaceTasks)
 }
 
 func (c *ProjectsController) handleList(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +93,48 @@ func (c *ProjectsController) handleGetByID(w http.ResponseWriter, r *http.Reques
 	lib.WriteJSON(w, http.StatusOK, toDTO(p))
 }
 
+func (c *ProjectsController) handleUpdate(w http.ResponseWriter, r *http.Request) {
+	id, err := lib.ParseID(r, "id")
+	if err != nil {
+		lib.WriteError(w, http.StatusBadRequest, err)
+		return
+	}
+	var in dto.UpdateProjectInputDTO
+	if err := lib.DecodeJSON(r, &in); err != nil {
+		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid body: %w", err))
+		return
+	}
+	m, err := c.svc.Update(id, toUpdateModel(in))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	lib.WriteJSON(w, http.StatusOK, toDTO(m))
+}
+
+func (c *ProjectsController) handleReplaceTasks(w http.ResponseWriter, r *http.Request) {
+	id, err := lib.ParseID(r, "id")
+	if err != nil {
+		lib.WriteError(w, http.StatusBadRequest, err)
+		return
+	}
+	var in dto.ReplaceProjectTasksInputDTO
+	if err := lib.DecodeJSON(r, &in); err != nil {
+		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid body: %w", err))
+		return
+	}
+	var taskIDs []int64
+	if in.TaskIDs != nil {
+		taskIDs = *in.TaskIDs
+	}
+	m, err := c.svc.ReplaceTasks(id, taskIDs)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	lib.WriteJSON(w, http.StatusOK, toDTO(m))
+}
+
 func writeServiceError(w http.ResponseWriter, err error) {
 	if errors.Is(err, svcprojects.ErrNotFound) {
 		lib.WriteError(w, http.StatusNotFound, fmt.Errorf("%w", svcprojects.ErrNotFound))
@@ -134,6 +180,15 @@ func toDTOList(items []model.Project, total int64, page, pageSize, totalPages in
 
 func toCreateModel(in dto.CreateProjectInputDTO) model.CreateProjectInput {
 	return model.CreateProjectInput{
+		Name:        in.Name,
+		Description: in.Description,
+		IconID:      in.IconID,
+		Priority:    in.Priority,
+	}
+}
+
+func toUpdateModel(in dto.UpdateProjectInputDTO) model.UpdateProjectInput {
+	return model.UpdateProjectInput{
 		Name:        in.Name,
 		Description: in.Description,
 		IconID:      in.IconID,
