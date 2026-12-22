@@ -217,7 +217,7 @@ func TestListByStockpileOrdering(t *testing.T) {
 		{"a", 5},
 		{"b", 5},
 		{"c", 9},
-		{"a", 5},
+		{"d", 5},
 	} {
 		if _, err := db.Exec(
 			"INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)",
@@ -238,8 +238,8 @@ func TestListByStockpileOrdering(t *testing.T) {
 	}{
 		{"c", 9},
 		{"a", 5},
-		{"a", 5},
 		{"b", 5},
+		{"d", 5},
 	}
 	if len(items) != len(want) {
 		t.Fatalf("получено %d записей, ожидается %d: %+v", len(items), len(want), items)

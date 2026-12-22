@@ -13,6 +13,7 @@ import (
 var (
 	ErrNotFound     = errors.New("stockpiles: not found")
 	ErrInvalidInput = errors.New("stockpiles: invalid input")
+	ErrConflict     = errors.New("stockpiles: conflict")
 )
 
 type StockpilesService struct {
@@ -38,7 +39,7 @@ func (s *StockpilesService) Create(in model.Stockpile) (model.Stockpile, error) 
 	}
 
 	if err := s.repo.Create(&m); err != nil {
-		return model.Stockpile{}, fmt.Errorf("create stockpile: %w", err)
+		return model.Stockpile{}, fmt.Errorf("create stockpile: %w", mapConflict(err))
 	}
 
 	return m, nil
@@ -51,25 +52,43 @@ func (s *StockpilesService) GetByID(id int64) (model.Stockpile, error) {
 		return *res, nil
 	case errors.Is(err, sql.ErrNoRows):
 		return model.Stockpile{}, ErrNotFound
+	case errors.Is(err, repo.ErrConflict):
+		return model.Stockpile{}, fmt.Errorf("%w: %v", ErrConflict, err)
 	default:
 		return model.Stockpile{}, err
 	}
 }
 
 func (s *StockpilesService) List() ([]model.Stockpile, error) {
-	return s.repo.List()
+	items, err := s.repo.List()
+	if err != nil {
+		return nil, mapConflict(err)
+	}
+	return items, nil
 }
 
 func (s *StockpilesService) ListPaged(limit, offset int) ([]model.Stockpile, error) {
-	return s.repo.ListPaged(limit, offset)
+	items, err := s.repo.ListPaged(limit, offset)
+	if err != nil {
+		return nil, mapConflict(err)
+	}
+	return items, nil
 }
 
 func (s *StockpilesService) Count() (int64, error) {
-	return s.repo.Count()
+	n, err := s.repo.Count()
+	if err != nil {
+		return 0, mapConflict(err)
+	}
+	return n, nil
 }
 
 func (s *StockpilesService) Search(query string) ([]model.Stockpile, error) {
-	return s.repo.Search(query)
+	items, err := s.repo.Search(query)
+	if err != nil {
+		return nil, mapConflict(err)
+	}
+	return items, nil
 }
 
 func (s *StockpilesService) Update(id int64, in model.UpdateStockpileInput) (model.Stockpile, error) {
@@ -80,21 +99,33 @@ func (s *StockpilesService) Update(id int64, in model.UpdateStockpileInput) (mod
 		return model.Stockpile{}, fmt.Errorf("%w: dimension is required", ErrInvalidInput)
 	}
 
-	updated, err := s.repo.Update(id, in)
+	updated, err := s.repo.UpdateReturning(id, in)
 	switch {
 	case errors.Is(err, repo.ErrNoUpdateFields):
 		return model.Stockpile{}, ErrInvalidInput
+	case errors.Is(err, repo.ErrNotFound):
+		return model.Stockpile{}, ErrNotFound
+	case errors.Is(err, repo.ErrConflict):
+		return model.Stockpile{}, fmt.Errorf("%w: %v", ErrConflict, err)
 	case err != nil:
 		return model.Stockpile{}, err
-	case !updated:
-		return model.Stockpile{}, ErrNotFound
 	}
 
-	return s.GetByID(id)
+	return updated, nil
 }
 
 func (s *StockpilesService) Delete(id int64) error {
-	return s.repo.Delete(id)
+	if err := s.repo.Delete(id); err != nil {
+		return mapConflict(err)
+	}
+	return nil
+}
+
+func mapConflict(err error) error {
+	if errors.Is(err, repo.ErrConflict) {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	return err
 }
 
 func validateRequired(in model.Stockpile) error {

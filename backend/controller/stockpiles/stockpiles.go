@@ -46,12 +46,12 @@ func (c *StockpilesController) handleList(w http.ResponseWriter, r *http.Request
 	offset := (page - 1) * pageSize
 	items, err := c.svc.ListPaged(pageSize, offset)
 	if err != nil {
-		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("list stockpiles: %w", err))
+		writeStockpileListError(w, "list stockpiles", err)
 		return
 	}
 	total, err := c.svc.Count()
 	if err != nil {
-		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("count stockpiles: %w", err))
+		writeStockpileListError(w, "count stockpiles", err)
 		return
 	}
 
@@ -136,10 +136,27 @@ func (c *StockpilesController) handleDelete(w http.ResponseWriter, r *http.Reque
 	}
 
 	if err := c.svc.Delete(id); err != nil {
-		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("delete stockpile %d: %w", id, err))
+		writeStockpileDeleteError(w, id, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeStockpileListError(w http.ResponseWriter, context string, err error) {
+	wrapped := fmt.Errorf("%s: %w", context, err)
+	if errors.Is(err, svc.ErrConflict) {
+		lib.WriteError(w, http.StatusConflict, wrapped)
+		return
+	}
+	lib.WriteError(w, http.StatusInternalServerError, wrapped)
+}
+
+func writeStockpileDeleteError(w http.ResponseWriter, id int64, err error) {
+	if errors.Is(err, svc.ErrConflict) {
+		lib.WriteError(w, http.StatusConflict, err)
+		return
+	}
+	lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("delete stockpile %d: %w", id, err))
 }
 
 func toDTOList(items []model.Stockpile) []dto.StockpileDTO {
@@ -187,6 +204,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		lib.WriteError(w, http.StatusNotFound, err)
 	case errors.Is(err, svc.ErrInvalidInput):
 		lib.WriteError(w, http.StatusBadRequest, err)
+	case errors.Is(err, svc.ErrConflict):
+		lib.WriteError(w, http.StatusConflict, err)
 	default:
 		lib.WriteError(w, http.StatusInternalServerError, err)
 	}

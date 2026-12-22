@@ -260,6 +260,7 @@ func TestWriteServiceError(t *testing.T) {
 	}{
 		{"не найдено", svc.ErrNotFound, http.StatusNotFound},
 		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
+		{"конфликт", svc.ErrConflict, http.StatusConflict},
 		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
 	}
 
@@ -277,6 +278,70 @@ func TestWriteServiceError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWriteStockpileDeleteError(t *testing.T) {
+	t.Run("конфликт", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		writeStockpileDeleteError(rec, 1, svc.ErrConflict)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		body := decode[map[string]string](t, rec)
+		if _, ok := body["error"]; !ok {
+			t.Fatalf("в теле нет ключа error: %v", body)
+		}
+	})
+
+	t.Run("обычная ошибка", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		writeStockpileDeleteError(rec, 1, errors.New("boom"))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "delete stockpile 1: boom" {
+			t.Fatalf("error = %q, ожидается delete stockpile 1: boom", body["error"])
+		}
+	})
+}
+
+func TestWriteStockpileListError(t *testing.T) {
+	t.Run("конфликт", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		writeStockpileListError(rec, "list stockpiles", svc.ErrConflict)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		body := decode[map[string]string](t, rec)
+		if !strings.Contains(body["error"], "list stockpiles:") {
+			t.Fatalf("error = %q, ожидается префикс list stockpiles:", body["error"])
+		}
+	})
+
+	t.Run("конфликт count", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		writeStockpileListError(rec, "count stockpiles", svc.ErrConflict)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		body := decode[map[string]string](t, rec)
+		if !strings.Contains(body["error"], "count stockpiles:") {
+			t.Fatalf("error = %q, ожидается префикс count stockpiles:", body["error"])
+		}
+	})
+
+	t.Run("обычная ошибка", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		writeStockpileListError(rec, "list stockpiles", errors.New("boom"))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "list stockpiles: boom" {
+			t.Fatalf("error = %q, ожидается list stockpiles: boom", body["error"])
+		}
+	})
 }
 
 func itoa(id int64) string {

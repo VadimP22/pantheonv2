@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS ux_stockpile_resources_stockpile_item;

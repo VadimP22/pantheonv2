@@ -1,6 +1,7 @@
 package stockpiles
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -50,19 +51,23 @@ func (r *StockpilesRepository) Create(s *model.Stockpile) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?)`
 
 	now := time.Now().UTC()
-
-	res, err := r.db.Exec(query,
-		s.Name, s.Dimension, s.IconName, s.X, s.Y, s.Z, formatTime(now),
-	)
+	var id int64
+	err := withTx(r.db, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(context.Background(), query,
+			s.Name, s.Dimension, s.IconName, s.X, s.Y, s.Z, formatTime(now),
+		)
+		if err != nil {
+			return fmt.Errorf("insert stockpile: %w", err)
+		}
+		id, err = res.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("get stockpile last insert id: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("insert stockpile: %w", err)
+		return err
 	}
-
-	id, err := res.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("get stockpile last insert id: %w", err)
-	}
-
 	s.ID = id
 	s.UpdatedAt = now
 	return nil
@@ -71,43 +76,60 @@ func (r *StockpilesRepository) Create(s *model.Stockpile) error {
 func (r *StockpilesRepository) GetByID(id int64) (*model.Stockpile, error) {
 	query := buildSelect("WHERE " + colID + " = ?")
 
-	s, err := scanStockpile(r.db.QueryRow(query, id))
+	var out model.Stockpile
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		s, err := scanStockpile(conn.QueryRowContext(context.Background(), query, id))
+		if err != nil {
+			return fmt.Errorf("get stockpile by id %d: %w", id, err)
+		}
+		out = s
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("get stockpile by id %d: %w", id, err)
+		return nil, err
 	}
-
-	return &s, nil
+	return &out, nil
 }
 
 func (r *StockpilesRepository) List() ([]model.Stockpile, error) {
 	query := buildSelect("ORDER BY " + colID)
 
-	rows, err := r.db.Query(query)
-	if err != nil {
-		return nil, fmt.Errorf("list stockpiles: %w", err)
-	}
-	defer rows.Close()
-
-	items := make([]model.Stockpile, 0)
-	for rows.Next() {
-		s, err := scanStockpile(rows)
+	var out []model.Stockpile
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(context.Background(), query)
 		if err != nil {
-			return nil, err
+			return fmt.Errorf("list stockpiles: %w", err)
 		}
-		items = append(items, s)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate stockpiles: %w", err)
-	}
+		defer rows.Close()
 
-	return items, nil
+		items := make([]model.Stockpile, 0)
+		for rows.Next() {
+			s, err := scanStockpile(rows)
+			if err != nil {
+				return err
+			}
+			items = append(items, s)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterate stockpiles: %w", err)
+		}
+		out = items
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *StockpilesRepository) Count() (int64, error) {
 	const query = `SELECT COUNT(*) FROM stockpiles`
 
 	var n int64
-	if err := r.db.QueryRow(query).Scan(&n); err != nil {
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		return conn.QueryRowContext(context.Background(), query).Scan(&n)
+	})
+	if err != nil {
 		return 0, fmt.Errorf("count stockpiles: %w", err)
 	}
 	return n, nil
@@ -116,55 +138,73 @@ func (r *StockpilesRepository) Count() (int64, error) {
 func (r *StockpilesRepository) ListPaged(limit, offset int) ([]model.Stockpile, error) {
 	query := buildSelect("ORDER BY " + colID + " LIMIT ? OFFSET ?")
 
-	rows, err := r.db.Query(query, limit, offset)
-	if err != nil {
-		return nil, fmt.Errorf("list stockpiles page: %w", err)
-	}
-	defer rows.Close()
-
-	items := make([]model.Stockpile, 0)
-	for rows.Next() {
-		s, err := scanStockpile(rows)
+	var out []model.Stockpile
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(context.Background(), query, limit, offset)
 		if err != nil {
-			return nil, err
+			return fmt.Errorf("list stockpiles page: %w", err)
 		}
-		items = append(items, s)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate stockpiles: %w", err)
-	}
+		defer rows.Close()
 
-	return items, nil
+		items := make([]model.Stockpile, 0)
+		for rows.Next() {
+			s, err := scanStockpile(rows)
+			if err != nil {
+				return err
+			}
+			items = append(items, s)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterate stockpiles: %w", err)
+		}
+		out = items
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *StockpilesRepository) Search(query string) ([]model.Stockpile, error) {
-	rows, err := r.db.Query(buildSelect("ORDER BY " + colID))
-	if err != nil {
-		return nil, fmt.Errorf("search stockpiles: %w", err)
-	}
-	defer rows.Close()
-
 	needle := strings.ToLower(query)
-	items := make([]model.Stockpile, 0)
-	for rows.Next() {
-		s, err := scanStockpile(rows)
+	var out []model.Stockpile
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(context.Background(), buildSelect("ORDER BY "+colID))
 		if err != nil {
-			return nil, fmt.Errorf("search stockpiles: %w", err)
+			return fmt.Errorf("search stockpiles: %w", err)
 		}
-		if strings.Contains(strings.ToLower(s.Name), needle) ||
-			strings.Contains(strings.ToLower(s.Dimension), needle) {
-			items = append(items, s)
+		defer rows.Close()
+
+		items := make([]model.Stockpile, 0)
+		for rows.Next() {
+			s, err := scanStockpile(rows)
+			if err != nil {
+				return fmt.Errorf("search stockpiles: %w", err)
+			}
+			if strings.Contains(strings.ToLower(s.Name), needle) ||
+				strings.Contains(strings.ToLower(s.Dimension), needle) {
+				items = append(items, s)
+			}
 		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterate stockpiles for search: %w", err)
+		}
+		out = items
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate stockpiles for search: %w", err)
-	}
-	return items, nil
+	return out, nil
 }
 
-var ErrNoUpdateFields = errors.New("stockpiles: no fields to update")
+var (
+	ErrNoUpdateFields = errors.New("stockpiles: no fields to update")
+	ErrNotFound       = errors.New("stockpiles: not found")
+)
 
-func (r *StockpilesRepository) Update(id int64, in model.UpdateStockpileInput) (bool, error) {
+func updateSets(in model.UpdateStockpileInput) ([]string, []any) {
 	sets := make([]string, 0, 7)
 	args := make([]any, 0, 8)
 
@@ -192,7 +232,11 @@ func (r *StockpilesRepository) Update(id int64, in model.UpdateStockpileInput) (
 		sets = append(sets, colZ+" = ?")
 		args = append(args, *in.Z)
 	}
+	return sets, args
+}
 
+func (r *StockpilesRepository) Update(id int64, in model.UpdateStockpileInput) (bool, error) {
+	sets, args := updateSets(in)
 	if len(sets) == 0 {
 		return false, ErrNoUpdateFields
 	}
@@ -203,41 +247,93 @@ func (r *StockpilesRepository) Update(id int64, in model.UpdateStockpileInput) (
 	query := "UPDATE stockpiles SET " + strings.Join(sets, ", ") + " WHERE id = ?"
 	args = append(args, id)
 
-	res, err := r.db.Exec(query, args...)
+	var updated bool
+	err := withTx(r.db, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(context.Background(), query, args...)
+		if err != nil {
+			return fmt.Errorf("update stockpile %d: %w", id, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("update stockpile %d rows affected: %w", id, err)
+		}
+		updated = n > 0
+		return nil
+	})
 	if err != nil {
-		return false, fmt.Errorf("update stockpile %d: %w", id, err)
+		return false, err
+	}
+	return updated, nil
+}
+
+func (r *StockpilesRepository) UpdateReturning(id int64, in model.UpdateStockpileInput) (model.Stockpile, error) {
+	sets, args := updateSets(in)
+	if len(sets) == 0 {
+		return model.Stockpile{}, ErrNoUpdateFields
 	}
 
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("update stockpile %d rows affected: %w", id, err)
-	}
+	sets = append(sets, colUpdatedAt+" = ?")
+	args = append(args, formatTime(time.Now()))
+	query := "UPDATE stockpiles SET " + strings.Join(sets, ", ") + " WHERE id = ?"
+	args = append(args, id)
 
-	return n > 0, nil
+	var out model.Stockpile
+	err := withTx(r.db, func(conn *sql.Conn) error {
+		res, err := conn.ExecContext(context.Background(), query, args...)
+		if err != nil {
+			return fmt.Errorf("update stockpile %d: %w", id, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("update stockpile %d rows affected: %w", id, err)
+		}
+		if n == 0 {
+			return fmt.Errorf("%w: stockpile %d", ErrNotFound, id)
+		}
+		updated, err := scanStockpile(conn.QueryRowContext(
+			context.Background(),
+			buildSelect("WHERE "+colID+" = ?"),
+			id,
+		))
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: stockpile %d", ErrNotFound, id)
+			}
+			return fmt.Errorf("get updated stockpile %d: %w", id, err)
+		}
+		out = updated
+		return nil
+	})
+	if err != nil {
+		return model.Stockpile{}, err
+	}
+	return out, nil
 }
 
 func (r *StockpilesRepository) Touch(id int64) error {
 	const query = `UPDATE stockpiles SET ` + colUpdatedAt + ` = ? WHERE id = ?`
 
-	if _, err := r.db.Exec(query, formatTime(time.Now()), id); err != nil {
-		return fmt.Errorf("touch stockpile %d: %w", id, err)
-	}
-	return nil
+	return withTx(r.db, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(context.Background(), query, formatTime(time.Now()), id); err != nil {
+			return fmt.Errorf("touch stockpile %d: %w", id, err)
+		}
+		return nil
+	})
 }
 
 func (r *StockpilesRepository) Delete(id int64) error {
-	const query = `DELETE FROM stockpiles WHERE id = ?`
-
-	res, err := r.db.Exec(query, id)
-	if err != nil {
-		return fmt.Errorf("delete stockpile %d: %w", id, err)
-	}
-
-	if _, err := res.RowsAffected(); err != nil {
-		return fmt.Errorf("delete stockpile %d rows affected: %w", id, err)
-	}
-
-	return nil
+	return withTx(r.db, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(context.Background(), `DELETE FROM stockpile_resources WHERE stockpile_id = ?`, id); err != nil {
+			return fmt.Errorf("delete stockpile resources %d: %w", id, err)
+		}
+		if _, err := conn.ExecContext(context.Background(), `UPDATE tasks SET stockpile_id = NULL WHERE stockpile_id = ?`, id); err != nil {
+			return fmt.Errorf("clear task stockpiles %d: %w", id, err)
+		}
+		if _, err := conn.ExecContext(context.Background(), `DELETE FROM stockpiles WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("delete stockpile %d: %w", id, err)
+		}
+		return nil
+	})
 }
 
 func buildSelect(tail string) string {

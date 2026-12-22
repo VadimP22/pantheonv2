@@ -129,9 +129,9 @@ func TestGetByIDAggregates(t *testing.T) {
 	other := seedStockpile(t, db, "другой склад")
 
 	seedResource(t, db, id, "minecraft:stone", 5)
-	seedResource(t, db, id, "minecraft:stone", 3)
-	seedResource(t, db, id, "minecraft:stick", 2)
-	seedResource(t, db, other, "minecraft:dirt", 100)
+	seedResource(t, db, id, "minecraft:stick", 3)
+	seedResource(t, db, id, "minecraft:dirt", 2)
+	seedResource(t, db, other, "minecraft:torch", 100)
 
 	got, err := r.GetByID(id)
 	if err != nil {
@@ -140,8 +140,8 @@ func TestGetByIDAggregates(t *testing.T) {
 	if got.ItemCount != 10 {
 		t.Fatalf("ItemCount = %d, ожидается 10", got.ItemCount)
 	}
-	if got.ItemTypeCount != 2 {
-		t.Fatalf("ItemTypeCount = %d, ожидается 2", got.ItemTypeCount)
+	if got.ItemTypeCount != 3 {
+		t.Fatalf("ItemTypeCount = %d, ожидается 3", got.ItemTypeCount)
 	}
 
 	t.Run("без ресурсов", func(t *testing.T) {
