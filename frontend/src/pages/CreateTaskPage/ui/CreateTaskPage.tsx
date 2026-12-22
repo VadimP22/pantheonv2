@@ -6,15 +6,14 @@ import AppCard from '../../../shared/AppCard/ui/AppCard.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import ItemPicker from '../../../features/itemCompletions/ui/ItemPicker.tsx'
+import StockpilePicker from '../../../features/StockpilePicker/ui/StockpilePicker.tsx'
 import AppNumericInput from '../../../shared/AppNumericInput/ui/AppNumericInput.tsx'
 import TabSelector from '../../../shared/TabSelector/ui/TabSelector.tsx'
 import AppDropDown from '../../../shared/AppDropDown/ui/AppDropDown.tsx'
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import { useCreateTask } from '../hooks/useCreateTask.ts'
-import { useStockpileOptions } from '../../../widgets/StockpileList/hooks/useStockpileOptions.ts'
 import { useProjectsOptions } from '../../../widgets/ProjectsList/hooks/useProjectsOptions.ts'
-import type { StockpileDTO } from '../../../shared/generated/dto.ts'
 import type { ProjectDTO } from '../../../shared/generated/dto.ts'
 import styles from './CreateTaskPage.module.css'
 
@@ -36,13 +35,15 @@ type Fields = typeof initialFields
 export function CreateTaskPage() {
   const navigate = useNavigate()
   const { mutate, isPending, isError, error } = useCreateTask()
-  const { data: stockpileData, isPending: stockpilesLoading } = useStockpileOptions()
   const { data: projectsData, isPending: projectsLoading } = useProjectsOptions()
-  const stockpiles: StockpileDTO[] = stockpileData?.items ?? []
   const projects: ProjectDTO[] = projectsData?.items ?? []
   const [fields, setFields] = useState<Fields>(initialFields)
 
   const [showStockpileError, setShowStockpileError] = useState(false)
+  const stockpileLabel =
+    fields.isCheckbox === 'true'
+      ? 'Целевой склад (необязательно)'
+      : 'Целевой склад'
 
   const setField = (key: keyof Fields) => (value: string) =>
     setFields((prev) => ({ ...prev, [key]: value }))
@@ -178,25 +179,20 @@ export function CreateTaskPage() {
         )}
 
           <div className={styles.field}>
-            <AppText className={styles.label}>{fields.isCheckbox === 'true' ? 'Целевой склад (необязательно)' : 'Целевой склад'}</AppText>
-            <AppDropDown
-              placeholder={stockpilesLoading ? 'Загрузка складов…' : 'Выберите склад…'}
-              value={fields.stockpileId}
-              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
-                const value = e.target.value
-                setField('stockpileId')(value)
-                if (value !== '') {
+            <AppText className={styles.label}>{stockpileLabel}</AppText>
+            <StockpilePicker
+              value={fields.stockpileId || null}
+              onChange={(next) => {
+                setField('stockpileId')(next ?? '')
+                if (next != null) {
                   setShowStockpileError(false)
                 }
               }}
-              disabled={stockpilesLoading}
-              aria-invalid={showStockpileError && fields.isCheckbox !== 'true' ? true : undefined}
-            >
-              <option value="">{'—'}</option>
-              {stockpiles.map((s) => (
-                <option key={s.id} value={String(s.id)}>{s.name}</option>
-              ))}
-            </AppDropDown>
+              optional={fields.isCheckbox === 'true'}
+              placeholder="Выберите склад…"
+              invalid={showStockpileError && fields.isCheckbox !== 'true'}
+              ariaLabel={stockpileLabel}
+            />
             {showStockpileError && fields.isCheckbox !== 'true' && (
               <AppText className={styles.error} role="alert">{'Выберите склад для ресурсной задачи'}</AppText>
             )}
