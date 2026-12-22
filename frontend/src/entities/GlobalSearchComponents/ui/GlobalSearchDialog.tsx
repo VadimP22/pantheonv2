@@ -276,6 +276,34 @@ export function GlobalSearchDialog({
         </div>
 
 
+        <div className={styles.chipsSlot}>
+          <button
+            type="button"
+            className={styles.sectionsButton}
+            aria-disabled="true"
+            tabIndex={-1}
+            disabled
+          >
+            Все разделы
+          </button>
+          <div className={styles.chips} role="group" aria-label="Фильтр по разделам">
+            {chipOptions.map((option) => {
+              const active = activeFilter === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={active ? `${styles.chip} ${styles.chipActive}` : styles.chip}
+                  aria-pressed={active}
+                  onClick={() => onFilterChange(option.value)}
+                >
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
         <div className={styles.resultsMeta}>
           <span className={styles.resultsLabel}>РЕЗУЛЬТАТЫ ПО РАЗДЕЛАМ</span>
           <span className={styles.resultsCount}>{summary}</span>

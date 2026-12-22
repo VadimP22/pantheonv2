@@ -11,11 +11,10 @@ import TabSelector from '../../../shared/TabSelector/ui/TabSelector.tsx'
 import AppDropDown from '../../../shared/AppDropDown/ui/AppDropDown.tsx'
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
+import ProjectPicker from '../../../features/ProjectPicker/ui/ProjectPicker.tsx'
 import { useCreateTask } from '../hooks/useCreateTask.ts'
 import { useStockpileOptions } from '../../../widgets/StockpileList/hooks/useStockpileOptions.ts'
-import { useProjectsOptions } from '../../../widgets/ProjectsList/hooks/useProjectsOptions.ts'
 import type { StockpileDTO } from '../../../shared/generated/dto.ts'
-import type { ProjectDTO } from '../../../shared/generated/dto.ts'
 import styles from './CreateTaskPage.module.css'
 
 const FORM_ID = 'create-task-form'
@@ -37,9 +36,7 @@ export function CreateTaskPage() {
   const navigate = useNavigate()
   const { mutate, isPending, isError, error } = useCreateTask()
   const { data: stockpileData, isPending: stockpilesLoading } = useStockpileOptions()
-  const { data: projectsData, isPending: projectsLoading } = useProjectsOptions()
   const stockpiles: StockpileDTO[] = stockpileData?.items ?? []
-  const projects: ProjectDTO[] = projectsData?.items ?? []
   const [fields, setFields] = useState<Fields>(initialFields)
 
   const [showStockpileError, setShowStockpileError] = useState(false)
@@ -204,17 +201,13 @@ export function CreateTaskPage() {
 
           <div className={styles.field}>
             <AppText className={styles.label}>Проект</AppText>
-            <AppDropDown
-              placeholder={projectsLoading ? 'Загрузка проектов…' : 'Выберите проект…'}
-              value={fields.projectId}
-              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setField('projectId')(e.target.value)}
-              disabled={projectsLoading}
-            >
-              <option value="">{'—'}</option>
-              {projects.map((p) => (
-                <option key={p.id} value={String(p.id)}>{p.name}</option>
-              ))}
-            </AppDropDown>
+            <ProjectPicker
+              value={fields.projectId === '' ? null : fields.projectId}
+              onChange={(next) => setField('projectId')(next ?? '')}
+              optional
+              placeholder="Выберите проект…"
+              ariaLabel="Проект"
+            />
           </div>
 
           {isError && <AppText className={styles.error}>{`Ошибка: ${error?.message}`}</AppText>}

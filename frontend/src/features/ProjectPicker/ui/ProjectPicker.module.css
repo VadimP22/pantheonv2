@@ -1,0 +1,100 @@
+.root {
+  position: relative;
+  display: block;
+}
+
+.dropdown {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  max-height: 320px;
+  overflow-y: auto;
+  z-index: 1000;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  box-sizing: border-box;
+}
+
+.dropdown[data-placement='below'] {
+  top: 100%;
+  bottom: auto;
+  border-top: none;
+}
+
+.dropdown[data-placement='above'] {
+  top: auto;
+  bottom: 100%;
+  border-bottom: none;
+}
+
+.listbox {
+  display: flex;
+  flex-direction: column;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.option:hover,
+.optionHighlighted {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.iconSpacer {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
+.optionText {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.optionTitle {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.optionDescription {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.option:hover .optionDescription,
+.optionHighlighted .optionDescription {
+  color: var(--text-on-accent);
+  opacity: 1;
+}
+
+.badgeNeutral {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--border-divider);
+  color: var(--text-secondary);
+}
+
+.statusLine {
+  padding: 6px 8px;
+  color: var(--text-secondary);
+  cursor: default;
+}
