@@ -15,6 +15,15 @@ var ruJSON []byte
 
 var itemKeyRe = regexp.MustCompile(`^(?:item|block)\.minecraft\.([a-z0-9_/]+)$`)
 
+type rowQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+type seedEntry struct {
+	itemID string
+	name   string
+}
+
 func Run(db *sql.DB) error {
 	seeded, err := isSeeded(db, "ru")
 	if err != nil {
@@ -28,16 +37,26 @@ func Run(db *sql.DB) error {
 }
 
 func seedRU(db *sql.DB) error {
-	var kv map[string]string
-	if err := json.Unmarshal(ruJSON, &kv); err != nil {
-		return fmt.Errorf("parse embedded ru.json: %w", err)
+	entries, err := prepareEntries()
+	if err != nil {
+		return err
 	}
+	total := len(entries)
 
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin seed tx: %w", err)
 	}
 	defer tx.Rollback()
+
+	seeded, err := isSeeded(tx, "ru")
+	if err != nil {
+		return err
+	}
+	if seeded {
+		log.Printf("seed ru: already seeded, skip")
+		return nil
+	}
 
 	stmt, err := tx.Prepare(
 		"INSERT OR IGNORE INTO item_localizations (lang, item_id, item_name) VALUES (?, ?, ?)")
@@ -46,25 +65,14 @@ func seedRU(db *sql.DB) error {
 	}
 	defer stmt.Close()
 
-	total, inserted := 0, 0
-	for _, prefix := range []string{"item.", "block."} {
-		for key, name := range kv {
-			if !strings.HasPrefix(key, prefix) {
-				continue
-			}
-			m := itemKeyRe.FindStringSubmatch(key)
-			if m == nil || name == "" {
-				continue
-			}
-			total++
-			itemID := "minecraft:" + m[1]
-			res, err := stmt.Exec("ru", itemID, name)
-			if err != nil {
-				return fmt.Errorf("seed insert lang=ru item=%q: %w", itemID, err)
-			}
-			if n, _ := res.RowsAffected(); n > 0 {
-				inserted++
-			}
+	inserted := 0
+	for _, entry := range entries {
+		res, err := stmt.Exec("ru", entry.itemID, entry.name)
+		if err != nil {
+			return fmt.Errorf("seed insert lang=ru item=%q: %w", entry.itemID, err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			inserted++
 		}
 	}
 
@@ -80,9 +88,34 @@ func seedRU(db *sql.DB) error {
 	return nil
 }
 
-func isSeeded(db *sql.DB, lang string) (bool, error) {
+func prepareEntries() ([]seedEntry, error) {
+	var kv map[string]string
+	if err := json.Unmarshal(ruJSON, &kv); err != nil {
+		return nil, fmt.Errorf("parse embedded ru.json: %w", err)
+	}
+
+	entries := make([]seedEntry, 0, len(kv))
+	for _, prefix := range []string{"item.", "block."} {
+		for key, name := range kv {
+			if !strings.HasPrefix(key, prefix) {
+				continue
+			}
+			m := itemKeyRe.FindStringSubmatch(key)
+			if m == nil || name == "" {
+				continue
+			}
+			entries = append(entries, seedEntry{
+				itemID: "minecraft:" + m[1],
+				name:   name,
+			})
+		}
+	}
+	return entries, nil
+}
+
+func isSeeded(q rowQuerier, lang string) (bool, error) {
 	var one int
-	err := db.QueryRow(
+	err := q.QueryRow(
 		"SELECT 1 FROM seeded_languages WHERE lang = ?", lang).Scan(&one)
 	if err == sql.ErrNoRows {
 		return false, nil

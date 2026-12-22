@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -62,15 +64,80 @@ func main() {
 //go:embed migrations
 var migrationsFS embed.FS
 
+const (
+	sqliteBusyTimeoutMS = 5000
+	sqliteMaxOpenConns  = 10
+	sqliteMaxIdleConns  = 10
+)
+
+func sqliteDSN(dbPath string) (string, error) {
+	base, rawQuery, _ := strings.Cut(dbPath, "?")
+	values, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return "", fmt.Errorf("parse sqlite dsn query: %w", err)
+	}
+
+	values.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", sqliteBusyTimeoutMS))
+	values.Add("_pragma", "foreign_keys(ON)")
+	values.Add("_pragma", "journal_mode(WAL)")
+	values.Set("_txlock", "immediate")
+	return base + "?" + values.Encode(), nil
+}
+
+func openDatabase(dbPath string) (*sql.DB, error) {
+	dsn, err := sqliteDSN(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("build sqlite dsn: %w", err)
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	db.SetMaxOpenConns(sqliteMaxOpenConns)
+	db.SetMaxIdleConns(sqliteMaxIdleConns)
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(0)
+	return db, nil
+}
+
+func migrateDatabase(db *sql.DB) (uint, bool, error) {
+	driver, err := sqlitemigrate.WithInstance(db, &sqlitemigrate.Config{})
+	if err != nil {
+		return 0, false, fmt.Errorf("migrate database driver: %w", err)
+	}
+
+	src, err := migrations.NewSource(migrationsFS)
+	if err != nil {
+		return 0, false, fmt.Errorf("init embedded migrations source: %w", err)
+	}
+	m, err := migrate.NewWithInstance(migrations.SourceName, src, "sqlite", driver)
+	if err != nil {
+		return 0, false, fmt.Errorf("init migrations: %w", err)
+	}
+
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		return 0, false, fmt.Errorf("apply migrations: %w", err)
+	}
+
+	ver, dirty, err := m.Version()
+	if err != nil && !errors.Is(err, migrate.ErrNilVersion) {
+		return 0, false, fmt.Errorf("get migrations version: %w", err)
+	}
+	if errors.Is(err, migrate.ErrNilVersion) {
+		return 0, false, nil
+	}
+	return ver, dirty, nil
+}
+
 func run() error {
 	dbPath := "backend.db"
 	if p := os.Getenv("DATABASE_PATH"); p != "" {
 		dbPath = p
 	}
 
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := openDatabase(dbPath)
 	if err != nil {
-		return fmt.Errorf("open sqlite: %w", err)
+		return err
 	}
 	defer db.Close()
 
@@ -78,28 +145,9 @@ func run() error {
 		return fmt.Errorf("ping sqlite: %w", err)
 	}
 
-	driver, err := sqlitemigrate.WithInstance(db, &sqlitemigrate.Config{})
+	ver, dirty, err := migrateDatabase(db)
 	if err != nil {
-		return fmt.Errorf("migrate database driver: %w", err)
-	}
-
-	src, err := migrations.NewSource(migrationsFS)
-	if err != nil {
-		return fmt.Errorf("init embedded migrations source: %w", err)
-	}
-	m, err := migrate.NewWithInstance(migrations.SourceName, src, "sqlite", driver)
-	if err != nil {
-		return fmt.Errorf("init migrations: %w", err)
-	}
-	defer m.Close()
-
-	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("apply migrations: %w", err)
-	}
-
-	ver, dirty, err := m.Version()
-	if err != nil && !errors.Is(err, migrate.ErrNilVersion) {
-		return fmt.Errorf("get migrations version: %w", err)
+		return err
 	}
 	log.Printf("migrations up to date (version=%d dirty=%v)", ver, dirty)
 
