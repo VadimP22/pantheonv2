@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { request } from './http.ts'
+import { ApiError, request } from './http.ts'
 
 describe('http', () => {
   beforeEach(() => {
@@ -41,7 +41,10 @@ describe('http', () => {
       }),
     )
 
-    await expect(request('/api/stockpiles')).rejects.toThrow(new Error('неверный запрос'))
+    const error = await request('/api/stockpiles').catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toBeInstanceOf(Error)
+    expect(error).toMatchObject({ message: 'неверный запрос', status: 400 })
   })
 
   it('бросает ошибку со статусом и statusText при не-JSON теле не-2xx ответа', async () => {
@@ -52,8 +55,11 @@ describe('http', () => {
       }),
     )
 
-    await expect(request('/api/stockpiles')).rejects.toThrow(
-      new Error('HTTP 500 Internal Server Error'),
-    )
+    const error = await request('/api/stockpiles').catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({
+      message: 'HTTP 500 Internal Server Error',
+      status: 500,
+    })
   })
 })

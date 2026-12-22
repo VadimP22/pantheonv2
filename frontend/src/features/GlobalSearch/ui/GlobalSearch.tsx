@@ -24,6 +24,7 @@ export function GlobalSearch() {
 
   const handleOpen = useCallback(() => {
     if (isOpen) return
+    if (document.querySelector('[role="dialog"][aria-modal="true"]') != null) return
     const active = document.activeElement
     const target =
       active != null && active !== document.body && active instanceof HTMLElement

@@ -14,6 +14,7 @@ import AppBadge from '../../../shared/AppBadge/ui/AppBadge.tsx'
 import InventorySlotWithItem from '../../../entities/InventoryComponents/ui/InventorySlotWithItem.tsx'
 import { useTask } from '../../../features/Task/hooks/useTask.ts'
 import { useDepositTask } from '../../../features/Task/hooks/useDepositTask.ts'
+import { TaskProjectLinkAction } from '../../../features/TaskProjectLink/ui/TaskProjectLinkAction.tsx'
 import { useParticipantCount } from '../../../features/Task/hooks/useParticipantCount.ts'
 import { useMyParticipation } from '../../../features/Task/hooks/useMyParticipation.ts'
 import { useToggleParticipation } from '../../../features/Task/hooks/useToggleParticipation.ts'
@@ -62,6 +63,7 @@ export function TaskOverviewPage() {
         actions={
           isValidId && task ? (
             <>
+              <TaskProjectLinkAction task={task} />
               <ParticipantButton taskId={id} />
               <AppButton onClick={() => navigate('/tasks')}>{'К задачам'}</AppButton>
             </>

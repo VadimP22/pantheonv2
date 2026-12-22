@@ -171,6 +171,45 @@ describe('GlobalSearch shortcut integration', () => {
     expect(document.activeElement).toBe(rendered.opener)
   })
 
+  it.each([
+    { name: 'Ctrl+K', ctrlKey: true, metaKey: false },
+    { name: 'Cmd+K', ctrlKey: false, metaKey: true },
+  ])('не открывает поиск по $name при открытом модальном диалоге', ({ ctrlKey, metaKey }) => {
+    const rendered = renderGlobalSearch()
+    mountedRoot = rendered.root
+    mountedContainer = rendered.container
+    const externalModal = document.createElement('div')
+    externalModal.setAttribute('role', 'dialog')
+    externalModal.setAttribute('aria-modal', 'true')
+    const externalInput = document.createElement('input')
+    externalModal.append(externalInput)
+    document.body.append(externalModal)
+
+    try {
+      act(() => {
+        externalInput.focus()
+      })
+      const shortcutEvent = new KeyboardEvent('keydown', {
+        key: 'k',
+        code: 'KeyK',
+        ctrlKey,
+        metaKey,
+        bubbles: true,
+        cancelable: true,
+      })
+      act(() => {
+        window.dispatchEvent(shortcutEvent)
+      })
+
+      expect(shortcutEvent.defaultPrevented).toBe(true)
+      expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+      expect(rendered.container.querySelector('input[aria-label="Поиск по штабу"]')).toBeNull()
+      expect(document.activeElement).toBe(externalInput)
+    } finally {
+      externalModal.remove()
+    }
+  })
+
   it('resets query, filter and active index after close and reopen', async () => {
     searchGlobalMock.mockResolvedValue(projectResponse)
     const rendered = renderGlobalSearch()

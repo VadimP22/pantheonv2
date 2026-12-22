@@ -11,7 +11,7 @@ import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
 import { useProject } from '../../../features/Project/hooks/useProject.ts'
-import { useAllTasks } from '../hooks/useAllTasks.ts'
+import { useAllTasks } from '../../../features/Task/hooks/useAllTasks.ts'
 import { useUpdateProject } from '../hooks/useUpdateProject.ts'
 import {
   describeProjectLoadError,
