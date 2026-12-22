@@ -30,6 +30,13 @@ export interface GlobalSearchDialogProps {
   errorMessage?: string | null
 }
 
+const chipOptions: { value: GlobalSearchFilterId; label: string }[] = [
+  { value: 'everywhere', label: 'Везде' },
+  { value: 'projects', label: 'Проекты' },
+  { value: 'tasks', label: 'Задачи' },
+  { value: 'stockpiles', label: 'Склады' },
+]
+
 const focusableSelector =
   'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])'
 
@@ -67,6 +74,8 @@ function SearchGlyph({ size }: { size: number }) {
 export function GlobalSearchDialog({
   query,
   onQueryChange,
+  activeFilter,
+  onFilterChange,
   sections,
   activeIndex,
   onActiveIndexChange,
@@ -266,6 +275,34 @@ export function GlobalSearchDialog({
           <span className={styles.focusLine} aria-hidden="true" />
         </div>
 
+
+        <div className={styles.chipsSlot}>
+          <button
+            type="button"
+            className={styles.sectionsButton}
+            aria-disabled="true"
+            tabIndex={-1}
+            disabled
+          >
+            Все разделы
+          </button>
+          <div className={styles.chips} role="group" aria-label="Фильтр по разделам">
+            {chipOptions.map((option) => {
+              const active = activeFilter === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={active ? `${styles.chip} ${styles.chipActive}` : styles.chip}
+                  aria-pressed={active}
+                  onClick={() => onFilterChange(option.value)}
+                >
+                  {option.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
 
         <div className={styles.resultsMeta}>
           <span className={styles.resultsLabel}>РЕЗУЛЬТАТЫ ПО РАЗДЕЛАМ</span>
