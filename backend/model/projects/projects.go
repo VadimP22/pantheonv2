@@ -21,3 +21,10 @@ type CreateProjectInput struct {
 	ID          int64
 	UpdatedAt   time.Time
 }
+
+type UpdateProjectInput struct {
+	Name        *string
+	Description *string
+	IconID      *string
+	Priority    *int
+}

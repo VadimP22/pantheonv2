@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	model "backend/model/projects"
@@ -74,6 +75,69 @@ func (s *ProjectsService) Search(query string) ([]*model.Project, error) {
 
 func normalizeQuery(query string) string {
 	return strings.TrimSpace(query)
+}
+
+func (s *ProjectsService) Update(id int64, in model.UpdateProjectInput) (model.Project, error) {
+	if !hasProjectUpdateFields(in) {
+		return model.Project{}, fmt.Errorf("%w: no fields to update", ErrInvalidInput)
+	}
+	if in.Name != nil && *in.Name == "" {
+		return model.Project{}, fmt.Errorf("%w: name is required", ErrInvalidInput)
+	}
+	if in.Priority != nil && (*in.Priority < 1 || *in.Priority > 3) {
+		return model.Project{}, fmt.Errorf("%w: priority must be 1..3", ErrInvalidInput)
+	}
+
+	updated, err := s.repo.Update(id, in)
+	switch {
+	case errors.Is(err, repo.ErrNoUpdateFields):
+		return model.Project{}, fmt.Errorf("%w: no fields to update", ErrInvalidInput)
+	case err != nil:
+		return model.Project{}, err
+	case !updated:
+		return model.Project{}, ErrNotFound
+	}
+	return s.GetByID(id)
+}
+
+func hasProjectUpdateFields(in model.UpdateProjectInput) bool {
+	return in.Name != nil ||
+		in.Description != nil ||
+		in.IconID != nil ||
+		in.Priority != nil
+}
+
+func (s *ProjectsService) ReplaceTasks(projectID int64, taskIDs []int64) (model.Project, error) {
+	if taskIDs == nil {
+		return model.Project{}, fmt.Errorf("%w: task_ids is required", ErrInvalidInput)
+	}
+
+	unique := dedupeTaskIDs(taskIDs)
+	if err := s.repo.ReplaceTasks(projectID, unique); err != nil {
+		switch {
+		case errors.Is(err, repo.ErrProjectNotFound):
+			return model.Project{}, ErrNotFound
+		case errors.Is(err, repo.ErrTaskNotFound), errors.Is(err, repo.ErrTaskInAnotherProject):
+			return model.Project{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		default:
+			return model.Project{}, err
+		}
+	}
+	return s.GetByID(projectID)
+}
+
+func dedupeTaskIDs(taskIDs []int64) []int64 {
+	seen := make(map[int64]struct{}, len(taskIDs))
+	out := make([]int64, 0, len(taskIDs))
+	for _, id := range taskIDs {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }
 
 func (s *ProjectsService) LinkTask(projectID, taskID int64) error {

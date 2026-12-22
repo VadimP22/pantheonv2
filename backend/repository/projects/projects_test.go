@@ -490,3 +490,238 @@ func TestProjectsSearchNoLimit(t *testing.T) {
 		t.Fatal("результаты не отсортированы по ID")
 	}
 }
+
+func ptr[T any](v T) *T { return &v }
+
+func countProjectTaskLinks(t *testing.T, db *sql.DB, projectID int64) int {
+	t.Helper()
+
+	var count int
+	if err := db.QueryRow(
+		"SELECT COUNT(*) FROM project_tasks WHERE project_id = ?",
+		projectID,
+	).Scan(&count); err != nil {
+		t.Fatalf("посчитать связи проекта: %v", err)
+	}
+	return count
+}
+
+func isTaskLinkedToProject(t *testing.T, db *sql.DB, projectID, taskID int64) bool {
+	t.Helper()
+
+	var count int
+	if err := db.QueryRow(
+		"SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND task_id = ?",
+		projectID, taskID,
+	).Scan(&count); err != nil {
+		t.Fatalf("проверить связь задачи: %v", err)
+	}
+	return count > 0
+}
+
+func TestUpdatePartialFields(t *testing.T) {
+	r, db := newRepo(t)
+	id := createProject(t, r, "проект")
+	if _, err := db.Exec(
+		"UPDATE projects SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?", id,
+	); err != nil {
+		t.Fatalf("выставить старое updated_at: %v", err)
+	}
+
+	updated, err := r.Update(id, model.UpdateProjectInput{Description: ptr("новое описание")})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if !updated {
+		t.Fatal("Update вернул false для существующего проекта")
+	}
+
+	got, err := r.GetByID(id)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.Name != "проект" || got.Description != "новое описание" ||
+		got.IconID != "minecraft:chest" || got.Priority != 1 {
+		t.Fatalf("получено %+v", *got)
+	}
+	if got.UpdatedAt.IsZero() || got.UpdatedAt.Year() == 2000 {
+		t.Fatalf("updated_at не обновился: %v", got.UpdatedAt)
+	}
+}
+
+func TestUpdateNoFields(t *testing.T) {
+	r, _ := newRepo(t)
+	id := createProject(t, r, "проект")
+
+	if _, err := r.Update(id, model.UpdateProjectInput{}); !errors.Is(err, ErrNoUpdateFields) {
+		t.Fatalf("err = %v, ожидается ErrNoUpdateFields", err)
+	}
+}
+
+func TestUpdateNotFound(t *testing.T) {
+	r, _ := newRepo(t)
+
+	updated, err := r.Update(999, model.UpdateProjectInput{Name: ptr("x")})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if updated {
+		t.Fatal("Update вернул true для несуществующего проекта")
+	}
+}
+
+func TestReplaceTasks(t *testing.T) {
+	t.Run("привязка и замена набора", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		a := seedTask(t, db, 0, 0, false)
+		b := seedTask(t, db, 3, 10, false)
+		c := seedTask(t, db, 1, 10, false)
+
+		if err := r.ReplaceTasks(projectID, []int64{a, b}); err != nil {
+			t.Fatalf("ReplaceTasks [a,b]: %v", err)
+		}
+		if countProjectTaskLinks(t, db, projectID) != 2 {
+			t.Fatalf("связей = %d, ожидается 2", countProjectTaskLinks(t, db, projectID))
+		}
+
+		if err := r.ReplaceTasks(projectID, []int64{b, c}); err != nil {
+			t.Fatalf("ReplaceTasks [b,c]: %v", err)
+		}
+		if countProjectTaskLinks(t, db, projectID) != 2 {
+			t.Fatalf("связей = %d, ожидается 2", countProjectTaskLinks(t, db, projectID))
+		}
+		if isTaskLinkedToProject(t, db, projectID, a) {
+			t.Fatal("задача a осталась привязанной")
+		}
+		if !isTaskLinkedToProject(t, db, projectID, b) || !isTaskLinkedToProject(t, db, projectID, c) {
+			t.Fatal("задачи b и c должны быть привязаны")
+		}
+
+		got, err := r.GetByID(projectID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.TaskCount != 2 || got.ProgressPercent != 20 {
+			t.Fatalf("агрегаты = %d/%d, ожидается 2/20", got.TaskCount, got.ProgressPercent)
+		}
+	})
+
+	t.Run("пустой набор отвязывает все", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		taskID := seedTask(t, db, 0, 0, false)
+		if err := r.ReplaceTasks(projectID, []int64{taskID}); err != nil {
+			t.Fatalf("ReplaceTasks: %v", err)
+		}
+
+		if err := r.ReplaceTasks(projectID, []int64{}); err != nil {
+			t.Fatalf("ReplaceTasks []: %v", err)
+		}
+		if countProjectTaskLinks(t, db, projectID) != 0 {
+			t.Fatalf("связей = %d, ожидается 0", countProjectTaskLinks(t, db, projectID))
+		}
+		got, err := r.GetByID(projectID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.TaskCount != 0 {
+			t.Fatalf("TaskCount = %d, ожидается 0", got.TaskCount)
+		}
+	})
+
+	t.Run("идемпотентность и обновление updated_at", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		taskID := seedTask(t, db, 0, 0, false)
+		if err := r.ReplaceTasks(projectID, []int64{taskID}); err != nil {
+			t.Fatalf("первый ReplaceTasks: %v", err)
+		}
+		if _, err := db.Exec(
+			"UPDATE projects SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?", projectID,
+		); err != nil {
+			t.Fatalf("выставить старое updated_at: %v", err)
+		}
+
+		if err := r.ReplaceTasks(projectID, []int64{taskID}); err != nil {
+			t.Fatalf("повторный ReplaceTasks: %v", err)
+		}
+		if countProjectTaskLinks(t, db, projectID) != 1 {
+			t.Fatalf("связей = %d, ожидается 1", countProjectTaskLinks(t, db, projectID))
+		}
+		got, err := r.GetByID(projectID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.UpdatedAt.IsZero() || got.UpdatedAt.Year() == 2000 {
+			t.Fatalf("updated_at не обновился: %v", got.UpdatedAt)
+		}
+	})
+
+	t.Run("неизвестная задача откатывает изменения", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		a := seedTask(t, db, 0, 0, false)
+		b := seedTask(t, db, 0, 0, false)
+		linkTaskToProject(t, db, projectID, a)
+		if _, err := db.Exec(
+			"UPDATE projects SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?", projectID,
+		); err != nil {
+			t.Fatalf("выставить старое updated_at: %v", err)
+		}
+
+		err := r.ReplaceTasks(projectID, []int64{b, 999})
+		if !errors.Is(err, ErrTaskNotFound) {
+			t.Fatalf("err = %v, ожидается ErrTaskNotFound", err)
+		}
+		if !isTaskLinkedToProject(t, db, projectID, a) || countProjectTaskLinks(t, db, projectID) != 1 {
+			t.Fatal("связи проекта изменились после ошибки")
+		}
+		got, err := r.GetByID(projectID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.UpdatedAt.Year() != 2000 {
+			t.Fatalf("updated_at изменился после отката: %v", got.UpdatedAt)
+		}
+	})
+
+	t.Run("удалённая задача", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		deleted := seedTask(t, db, 0, 0, true)
+
+		if err := r.ReplaceTasks(projectID, []int64{deleted}); !errors.Is(err, ErrTaskNotFound) {
+			t.Fatalf("err = %v, ожидается ErrTaskNotFound", err)
+		}
+	})
+
+	t.Run("задача другого проекта", func(t *testing.T) {
+		r, db := newRepo(t)
+		p1 := createProject(t, r, "p1")
+		p2 := createProject(t, r, "p2")
+		a := seedTask(t, db, 0, 0, false)
+		foreign := seedTask(t, db, 0, 0, false)
+		linkTaskToProject(t, db, p1, a)
+		linkTaskToProject(t, db, p2, foreign)
+
+		err := r.ReplaceTasks(p1, []int64{a, foreign})
+		if !errors.Is(err, ErrTaskInAnotherProject) {
+			t.Fatalf("err = %v, ожидается ErrTaskInAnotherProject", err)
+		}
+		if !isTaskLinkedToProject(t, db, p1, a) || countProjectTaskLinks(t, db, p1) != 1 {
+			t.Fatal("связи первого проекта изменились после ошибки")
+		}
+		if !isTaskLinkedToProject(t, db, p2, foreign) {
+			t.Fatal("связь задачи с другим проектом была потеряна")
+		}
+	})
+
+	t.Run("несуществующий проект", func(t *testing.T) {
+		r, _ := newRepo(t)
+
+		if err := r.ReplaceTasks(999, []int64{}); !errors.Is(err, ErrProjectNotFound) {
+			t.Fatalf("err = %v, ожидается ErrProjectNotFound", err)
+		}
+	})
+}

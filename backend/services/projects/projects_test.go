@@ -204,3 +204,271 @@ func TestSearchPropagatesRepositoryError(t *testing.T) {
 		t.Fatalf("Search = %+v (err=%v), ожидается ошибка репозитория", items, err)
 	}
 }
+
+func newServiceWithDB(t *testing.T) (*ProjectsService, *sql.DB) {
+	t.Helper()
+	db := testdb.New(t)
+	return New(repo.New(db)), db
+}
+
+func seedTaskWithCounts(t *testing.T, db *sql.DB, itemCount, targetItemCount int64, deleted bool) int64 {
+	t.Helper()
+	deletedFlag := 0
+	if deleted {
+		deletedFlag = 1
+	}
+	res, err := db.Exec(
+		"INSERT INTO tasks (name, icon_item_name, item_count, target_item_count, deleted) VALUES ('t', 'minecraft:stick', ?, ?, ?)",
+		itemCount, targetItemCount, deletedFlag,
+	)
+	if err != nil {
+		t.Fatalf("засеять задачу: %v", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("id задачи: %v", err)
+	}
+	return id
+}
+
+func TestUpdateValidation(t *testing.T) {
+	svc := newService(t)
+
+	tests := []struct {
+		name string
+		in   model.UpdateProjectInput
+	}{
+		{"нет полей", model.UpdateProjectInput{}},
+		{"пустое имя", model.UpdateProjectInput{Name: ptr("")}},
+		{"priority = 0", model.UpdateProjectInput{Priority: ptr(0)}},
+		{"priority > 3", model.UpdateProjectInput{Priority: ptr(4)}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := svc.Update(1, tc.in); !errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("Update: ожидалась ErrInvalidInput, получено %v", err)
+			}
+		})
+	}
+}
+
+func TestUpdateWhitespaceNameAllowed(t *testing.T) {
+	svc := newService(t)
+	created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if _, err := svc.Update(created.ID, model.UpdateProjectInput{Name: ptr("   ")}); err != nil {
+		t.Fatalf("Update с пробельным именем вернул ошибку: %v", err)
+	}
+	got, err := svc.GetByID(created.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.Name != "   " {
+		t.Fatalf("Name = %q, ожидается пробельное имя", got.Name)
+	}
+}
+
+func TestUpdateClearsOptionalFields(t *testing.T) {
+	svc := newService(t)
+	created, err := svc.Create(model.CreateProjectInput{
+		Name: "проект", Description: "d", IconID: "i", Priority: 2,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	updated, err := svc.Update(created.ID, model.UpdateProjectInput{
+		Description: ptr(""), IconID: ptr(""),
+	})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if updated.Name != "проект" || updated.Priority != 2 || updated.Description != "" || updated.IconID != "" {
+		t.Fatalf("Update = %+v, ожидается очистка description и icon_id", updated)
+	}
+}
+
+func TestUpdatePartialAndAggregates(t *testing.T) {
+	svc, db := newServiceWithDB(t)
+	created, err := svc.Create(model.CreateProjectInput{
+		Name: "проект", Description: "d", IconID: "i", Priority: 2,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	taskID := seedTaskWithCounts(t, db, 3, 10, false)
+	if err := svc.LinkTask(created.ID, taskID); err != nil {
+		t.Fatalf("LinkTask: %v", err)
+	}
+
+	updated, err := svc.Update(created.ID, model.UpdateProjectInput{Name: ptr("новое")})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if updated.Name != "новое" || updated.Description != "d" || updated.IconID != "i" || updated.Priority != 2 {
+		t.Fatalf("Update = %+v, ожидается частичное обновление", updated)
+	}
+	if updated.UpdatedAt.IsZero() {
+		t.Fatal("UpdatedAt пустой")
+	}
+	if updated.TaskCount != 1 || updated.ProgressPercent != 30 {
+		t.Fatalf("агрегаты = %d/%d, ожидается 1/30", updated.TaskCount, updated.ProgressPercent)
+	}
+}
+
+func TestUpdateNotFound(t *testing.T) {
+	svc := newService(t)
+
+	if _, err := svc.Update(999, model.UpdateProjectInput{Name: ptr("x")}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, ожидается ErrNotFound", err)
+	}
+}
+
+func TestReplaceTasks(t *testing.T) {
+	t.Run("nil task_ids", func(t *testing.T) {
+		svc := newService(t)
+		if _, err := svc.ReplaceTasks(1, nil); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("err = %v, ожидается ErrInvalidInput", err)
+		}
+	})
+
+	t.Run("пустой набор отвязывает все", func(t *testing.T) {
+		svc, db := newServiceWithDB(t)
+		created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		taskID := seedTaskWithCounts(t, db, 0, 0, false)
+		if err := svc.LinkTask(created.ID, taskID); err != nil {
+			t.Fatalf("LinkTask: %v", err)
+		}
+
+		updated, err := svc.ReplaceTasks(created.ID, []int64{})
+		if err != nil {
+			t.Fatalf("ReplaceTasks: %v", err)
+		}
+		if updated.TaskCount != 0 {
+			t.Fatalf("TaskCount = %d, ожидается 0", updated.TaskCount)
+		}
+	})
+
+	t.Run("привязка, дубликаты и идемпотентность", func(t *testing.T) {
+		svc, db := newServiceWithDB(t)
+		created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		a := seedTaskWithCounts(t, db, 0, 0, false)
+		b := seedTaskWithCounts(t, db, 3, 10, false)
+
+		updated, err := svc.ReplaceTasks(created.ID, []int64{a, b})
+		if err != nil {
+			t.Fatalf("ReplaceTasks: %v", err)
+		}
+		if updated.TaskCount != 2 || updated.ProgressPercent != 30 {
+			t.Fatalf("агрегаты = %d/%d, ожидается 2/30", updated.TaskCount, updated.ProgressPercent)
+		}
+
+		if _, err := db.Exec(
+			"UPDATE projects SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?", created.ID,
+		); err != nil {
+			t.Fatalf("выставить старое updated_at: %v", err)
+		}
+		updated, err = svc.ReplaceTasks(created.ID, []int64{a, a, b})
+		if err != nil {
+			t.Fatalf("повторный ReplaceTasks: %v", err)
+		}
+		if updated.TaskCount != 2 {
+			t.Fatalf("TaskCount = %d, ожидается 2", updated.TaskCount)
+		}
+		if updated.UpdatedAt.IsZero() || updated.UpdatedAt.Year() == 2000 {
+			t.Fatalf("UpdatedAt не обновился: %v", updated.UpdatedAt)
+		}
+	})
+
+	t.Run("неизвестная задача", func(t *testing.T) {
+		svc, db := newServiceWithDB(t)
+		created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		a := seedTaskWithCounts(t, db, 0, 0, false)
+		if err := svc.LinkTask(created.ID, a); err != nil {
+			t.Fatalf("LinkTask: %v", err)
+		}
+
+		if _, err := svc.ReplaceTasks(created.ID, []int64{999}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("err = %v, ожидается ErrInvalidInput", err)
+		}
+		got, err := svc.GetByID(created.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.TaskCount != 1 {
+			t.Fatalf("TaskCount = %d, связи должны сохраниться", got.TaskCount)
+		}
+	})
+
+	t.Run("удалённая задача", func(t *testing.T) {
+		svc, db := newServiceWithDB(t)
+		created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		deleted := seedTaskWithCounts(t, db, 0, 0, true)
+
+		if _, err := svc.ReplaceTasks(created.ID, []int64{deleted}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("err = %v, ожидается ErrInvalidInput", err)
+		}
+	})
+
+	t.Run("задача другого проекта", func(t *testing.T) {
+		svc, db := newServiceWithDB(t)
+		p1, err := svc.Create(model.CreateProjectInput{Name: "p1", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create p1: %v", err)
+		}
+		p2, err := svc.Create(model.CreateProjectInput{Name: "p2", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create p2: %v", err)
+		}
+		a := seedTaskWithCounts(t, db, 0, 0, false)
+		foreign := seedTaskWithCounts(t, db, 0, 0, false)
+		if err := svc.LinkTask(p1.ID, a); err != nil {
+			t.Fatalf("LinkTask p1: %v", err)
+		}
+		if err := svc.LinkTask(p2.ID, foreign); err != nil {
+			t.Fatalf("LinkTask p2: %v", err)
+		}
+
+		if _, err := svc.ReplaceTasks(p1.ID, []int64{a, foreign}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("err = %v, ожидается ErrInvalidInput", err)
+		}
+		got1, err := svc.GetByID(p1.ID)
+		if err != nil {
+			t.Fatalf("GetByID p1: %v", err)
+		}
+		if got1.TaskCount != 1 {
+			t.Fatalf("TaskCount p1 = %d, ожидается 1", got1.TaskCount)
+		}
+		got2, err := svc.GetByID(p2.ID)
+		if err != nil {
+			t.Fatalf("GetByID p2: %v", err)
+		}
+		if got2.TaskCount != 1 {
+			t.Fatalf("TaskCount p2 = %d, ожидается 1", got2.TaskCount)
+		}
+	})
+
+	t.Run("несуществующий проект", func(t *testing.T) {
+		svc := newService(t)
+
+		if _, err := svc.ReplaceTasks(999, []int64{}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("err = %v, ожидается ErrNotFound", err)
+		}
+	})
+}
