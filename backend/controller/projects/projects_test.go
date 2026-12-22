@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -44,6 +43,40 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 		t.Fatalf("декодировать тело: %v (body=%q)", err, rec.Body.String())
 	}
 	return v
+}
+
+func jsonBody(t *testing.T, value any) string {
+	t.Helper()
+
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("сериализовать json: %v", err)
+	}
+	return string(data)
+}
+
+func getProjectVersion(t *testing.T, h http.Handler, id int64) string {
+	t.Helper()
+
+	rec := do(t, h, http.MethodGet, "/api/projects/"+itoa(id), "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("получить проект: статус = %d, ожидается %d", rec.Code, http.StatusOK)
+	}
+	p := decode[dto.ProjectDTO](t, rec)
+	if p.Version == "" {
+		t.Fatal("версия проекта пуста")
+	}
+	return p.Version
+}
+
+func currentUpdatedAt(t *testing.T, db *sql.DB, id int64) string {
+	t.Helper()
+
+	var updatedAt string
+	if err := db.QueryRow("SELECT updated_at FROM projects WHERE id = ?", id).Scan(&updatedAt); err != nil {
+		t.Fatalf("прочитать updated_at: %v", err)
+	}
+	return updatedAt
 }
 
 func insertProject(t *testing.T, db *sql.DB, name string) int64 {
@@ -109,8 +142,16 @@ func TestProjectsCreate(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusCreated)
 		}
 		got := decode[dto.ProjectDTO](t, rec)
-		if got.ID == 0 || got.Name != "Проект" || got.Priority != 2 {
-			t.Fatalf("ответ = %+v, ожидается непустой id и совпадающие поля", got)
+		if got.ID == 0 || got.Name != "Проект" || got.Priority != 2 || got.Version == "" {
+			t.Fatalf("ответ = %+v, ожидается непустой id, version и совпадающие поля", got)
+		}
+		getRec := do(t, mux, http.MethodGet, "/api/projects/"+itoa(got.ID), "")
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("GET после создания: статус = %d", getRec.Code)
+		}
+		fetched := decode[dto.ProjectDTO](t, getRec)
+		if fetched.Version != got.Version {
+			t.Fatalf("версия создания = %q, версия GET = %q", got.Version, fetched.Version)
 		}
 	})
 
@@ -152,8 +193,8 @@ func TestProjectsGetByID(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
 		}
 		got := decode[dto.ProjectDTO](t, rec)
-		if got.ID != id {
-			t.Fatalf("id = %d, ожидается %d", got.ID, id)
+		if got.ID != id || got.Version == "" {
+			t.Fatalf("id = %d, version = %q, ожидается id %d и непустая версия", got.ID, got.Version, id)
 		}
 	})
 
@@ -173,6 +214,7 @@ func TestWriteServiceError(t *testing.T) {
 	}{
 		{"не найдено", svc.ErrNotFound, http.StatusNotFound},
 		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
+		{"конфликт", svc.ErrConflict, http.StatusConflict},
 		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
 	}
 
@@ -249,8 +291,8 @@ func TestProjectsUpdate(t *testing.T) {
 		}
 		got := decode[dto.ProjectDTO](t, rec)
 		if got.ID != id || got.Name != "Проект" || got.Description != "новое описание" ||
-			got.Priority != 1 || got.TaskCount != 1 || got.UpdatedAt == "" {
-			t.Fatalf("ответ = %+v, ожидается обновлённый проект с агрегатами", got)
+			got.Priority != 1 || got.TaskCount != 1 || got.UpdatedAt == "" || got.Version == "" {
+			t.Fatalf("ответ = %+v, ожидается обновлённый проект с агрегатами и версией", got)
 		}
 	})
 
@@ -299,15 +341,16 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		id := insertProject(t, db, "Проект")
 		a := insertTask(t, db, "A", false)
 		b := insertTask(t, db, "B", false)
+		version := getProjectVersion(t, mux, id)
 
-		body := fmt.Sprintf(`{"task_ids":[%d,%d]}`, a, b)
+		body := jsonBody(t, map[string]any{"task_ids": []int64{a, b}, "expected_version": version})
 		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", body)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("статус = %d, ожидается %d (body=%s)", rec.Code, http.StatusOK, rec.Body.String())
 		}
 		got := decode[dto.ProjectDTO](t, rec)
-		if got.ID != id || got.TaskCount != 2 || got.UpdatedAt == "" {
-			t.Fatalf("ответ = %+v, ожидается проект с 2 задачами", got)
+		if got.ID != id || got.TaskCount != 2 || got.UpdatedAt == "" || got.Version == "" || got.Version == version {
+			t.Fatalf("ответ = %+v, ожидается проект с 2 задачами и новой версией", got)
 		}
 		if countProjectTaskLinks(t, db, id) != 2 {
 			t.Fatalf("связей = %d, ожидается 2", countProjectTaskLinks(t, db, id))
@@ -322,8 +365,9 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		c := insertTask(t, db, "C", false)
 		linkTaskToProject(t, db, id, a)
 		linkTaskToProject(t, db, id, b)
+		version := getProjectVersion(t, mux, id)
 
-		body := fmt.Sprintf(`{"task_ids":[%d,%d]}`, b, c)
+		body := jsonBody(t, map[string]any{"task_ids": []int64{b, c}, "expected_version": version})
 		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", body)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
@@ -342,8 +386,10 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		id := insertProject(t, db, "Проект")
 		taskID := insertTask(t, db, "A", false)
 		linkTaskToProject(t, db, id, taskID)
+		version := getProjectVersion(t, mux, id)
 
-		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", `{"task_ids":[]}`)
+		body := jsonBody(t, map[string]any{"task_ids": []int64{}, "expected_version": version})
+		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", body)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
 		}
@@ -360,13 +406,16 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		mux, db := newTestMux(t)
 		id := insertProject(t, db, "Проект")
 		taskID := insertTask(t, db, "A", false)
-		body := fmt.Sprintf(`{"task_ids":[%d]}`, taskID)
+		version := getProjectVersion(t, mux, id)
 
-		first := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", body)
+		firstBody := jsonBody(t, map[string]any{"task_ids": []int64{taskID}, "expected_version": version})
+		first := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", firstBody)
 		if first.Code != http.StatusOK {
 			t.Fatalf("первый статус = %d, ожидается %d", first.Code, http.StatusOK)
 		}
-		second := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", body)
+		firstProject := decode[dto.ProjectDTO](t, first)
+		secondBody := jsonBody(t, map[string]any{"task_ids": []int64{taskID}, "expected_version": firstProject.Version})
+		second := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", secondBody)
 		if second.Code != http.StatusOK {
 			t.Fatalf("повторный статус = %d, ожидается %d", second.Code, http.StatusOK)
 		}
@@ -406,7 +455,7 @@ func TestProjectsReplaceTasks(t *testing.T) {
 
 	t.Run("несуществующий проект", func(t *testing.T) {
 		mux, _ := newTestMux(t)
-		rec := do(t, mux, http.MethodPut, "/api/projects/999/tasks", `{"task_ids":[]}`)
+		rec := do(t, mux, http.MethodPut, "/api/projects/999/tasks", `{"task_ids":[],"expected_version":"v"}`)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
@@ -418,8 +467,9 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		p2 := insertProject(t, db, "p2")
 		foreign := insertTask(t, db, "Чужая", false)
 		linkTaskToProject(t, db, p2, foreign)
+		version := getProjectVersion(t, mux, p1)
 
-		body := fmt.Sprintf(`{"task_ids":[%d]}`, foreign)
+		body := jsonBody(t, map[string]any{"task_ids": []int64{foreign}, "expected_version": version})
 		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(p1)+"/tasks", body)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
@@ -429,7 +479,9 @@ func TestProjectsReplaceTasks(t *testing.T) {
 	t.Run("неизвестная задача", func(t *testing.T) {
 		mux, db := newTestMux(t)
 		id := insertProject(t, db, "Проект")
-		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", `{"task_ids":[999]}`)
+		version := getProjectVersion(t, mux, id)
+		body := jsonBody(t, map[string]any{"task_ids": []int64{999}, "expected_version": version})
+		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", body)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
@@ -439,10 +491,194 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		mux, db := newTestMux(t)
 		id := insertProject(t, db, "Проект")
 		deleted := insertTask(t, db, "Удалённая", true)
-		body := fmt.Sprintf(`{"task_ids":[%d]}`, deleted)
+		version := getProjectVersion(t, mux, id)
+		body := jsonBody(t, map[string]any{"task_ids": []int64{deleted}, "expected_version": version})
 		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", body)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("без expected_version", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		id := insertProject(t, db, "Проект")
+		taskID := insertTask(t, db, "A", false)
+		body := jsonBody(t, map[string]any{"task_ids": []int64{taskID}})
+		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("устаревшая версия", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		id := insertProject(t, db, "Проект")
+		a := insertTask(t, db, "A", false)
+		b := insertTask(t, db, "B", false)
+		linkTaskToProject(t, db, id, a)
+		oldVersion := getProjectVersion(t, mux, id)
+		firstBody := jsonBody(t, map[string]any{"task_ids": []int64{a, b}, "expected_version": oldVersion})
+		first := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", firstBody)
+		if first.Code != http.StatusOK {
+			t.Fatalf("первое изменение: статус = %d", first.Code)
+		}
+
+		staleBody := jsonBody(t, map[string]any{"task_ids": []int64{a}, "expected_version": oldVersion})
+		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id)+"/tasks", staleBody)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		if body := rec.Body.String(); strings.Contains(body, "SQLITE") || strings.Contains(body, "UNIQUE") || !strings.Contains(body, "projects: conflict") {
+			t.Fatalf("неожиданное тело конфликта: %s", body)
+		}
+		if countProjectTaskLinks(t, db, id) != 2 {
+			t.Fatalf("связей = %d, ожидается 2", countProjectTaskLinks(t, db, id))
+		}
+	})
+}
+
+func TestProjectsCombinedUpdate(t *testing.T) {
+	t.Run("поля и задачи одной транзакцией", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		id := insertProject(t, db, "Проект")
+		a := insertTask(t, db, "A", false)
+		b := insertTask(t, db, "B", false)
+		linkTaskToProject(t, db, id, a)
+		if _, err := db.Exec("UPDATE projects SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?", id); err != nil {
+			t.Fatalf("выставить старое updated_at: %v", err)
+		}
+		version := getProjectVersion(t, mux, id)
+		body := jsonBody(t, map[string]any{
+			"name":             "Новое имя",
+			"description":      "Новое описание",
+			"priority":         3,
+			"task_ids":         []int64{b},
+			"expected_version": version,
+		})
+		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id), body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d (body=%s)", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		got := decode[dto.ProjectDTO](t, rec)
+		if got.Name != "Новое имя" || got.Description != "Новое описание" || got.Priority != 3 ||
+			got.TaskCount != 1 || got.Version == "" || got.Version == version || got.UpdatedAt == "" {
+			t.Fatalf("ответ = %+v", got)
+		}
+		if currentUpdatedAt(t, db, id) == "2000-01-01T00:00:00Z" {
+			t.Fatal("updated_at не обновился")
+		}
+		if countProjectTaskLinks(t, db, id) != 1 {
+			t.Fatalf("связей = %d, ожидается 1", countProjectTaskLinks(t, db, id))
+		}
+		var linked int64
+		if err := db.QueryRow("SELECT task_id FROM project_tasks WHERE project_id = ?", id).Scan(&linked); err != nil {
+			t.Fatalf("прочитать связь: %v", err)
+		}
+		if linked != b {
+			t.Fatalf("привязана задача %d, ожидается %d", linked, b)
+		}
+	})
+
+	t.Run("ошибка задачи откатывает поля", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		id := insertProject(t, db, "Проект")
+		a := insertTask(t, db, "A", false)
+		linkTaskToProject(t, db, id, a)
+		if _, err := db.Exec("UPDATE projects SET description = 'старое', updated_at = '2000-01-01T00:00:00Z' WHERE id = ?", id); err != nil {
+			t.Fatalf("подготовить проект: %v", err)
+		}
+		version := getProjectVersion(t, mux, id)
+		body := jsonBody(t, map[string]any{
+			"name":             "Должно откатиться",
+			"description":      "новое",
+			"task_ids":         []int64{a, 999},
+			"expected_version": version,
+		})
+		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id), body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+		var name, description, updatedAt string
+		if err := db.QueryRow("SELECT name, description, updated_at FROM projects WHERE id = ?", id).Scan(&name, &description, &updatedAt); err != nil {
+			t.Fatalf("прочитать проект: %v", err)
+		}
+		if name != "Проект" || description != "старое" || updatedAt != "2000-01-01T00:00:00Z" {
+			t.Fatalf("проект изменился после отката: name=%q description=%q updated_at=%q", name, description, updatedAt)
+		}
+		if countProjectTaskLinks(t, db, id) != 1 {
+			t.Fatalf("связи изменились после отката: %d", countProjectTaskLinks(t, db, id))
+		}
+	})
+
+	t.Run("устаревшая версия не меняет проект", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		id := insertProject(t, db, "Проект")
+		a := insertTask(t, db, "A", false)
+		linkTaskToProject(t, db, id, a)
+		oldVersion := getProjectVersion(t, mux, id)
+		first := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id), `{"description":"первое"}`)
+		if first.Code != http.StatusOK {
+			t.Fatalf("первое обновление: статус = %d", first.Code)
+		}
+		if _, err := db.Exec("UPDATE projects SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?", id); err != nil {
+			t.Fatalf("выставить старое updated_at: %v", err)
+		}
+		body := jsonBody(t, map[string]any{
+			"name":             "Второе",
+			"task_ids":         []int64{},
+			"expected_version": oldVersion,
+		})
+		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id), body)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		if body := rec.Body.String(); strings.Contains(body, "SQLITE") || !strings.Contains(body, "projects: conflict") {
+			t.Fatalf("неожиданное тело конфликта: %s", body)
+		}
+		var name, description string
+		if err := db.QueryRow("SELECT name, description FROM projects WHERE id = ?", id).Scan(&name, &description); err != nil {
+			t.Fatalf("прочитать проект: %v", err)
+		}
+		if name != "Проект" || description != "первое" {
+			t.Fatalf("проект изменился после конфликта: name=%q description=%q", name, description)
+		}
+		if currentUpdatedAt(t, db, id) != "2000-01-01T00:00:00Z" {
+			t.Fatalf("updated_at изменился после конфликта: %q", currentUpdatedAt(t, db, id))
+		}
+		if countProjectTaskLinks(t, db, id) != 1 {
+			t.Fatalf("связи изменились после конфликта: %d", countProjectTaskLinks(t, db, id))
+		}
+	})
+
+	t.Run("без expected_version при task_ids", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		id := insertProject(t, db, "Проект")
+		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id), `{"name":"Новое","task_ids":[]}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+		var name string
+		if err := db.QueryRow("SELECT name FROM projects WHERE id = ?", id).Scan(&name); err != nil {
+			t.Fatalf("прочитать имя: %v", err)
+		}
+		if name != "Проект" {
+			t.Fatalf("имя изменилось: %q", name)
+		}
+	})
+
+	t.Run("поля без task_ids с неверной версией", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		id := insertProject(t, db, "Проект")
+		rec := do(t, mux, http.MethodPut, "/api/projects/"+itoa(id), `{"name":"Новое","expected_version":"неверная"}`)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		var name string
+		if err := db.QueryRow("SELECT name FROM projects WHERE id = ?", id).Scan(&name); err != nil {
+			t.Fatalf("прочитать имя: %v", err)
+		}
+		if name != "Проект" {
+			t.Fatalf("имя изменилось: %q", name)
 		}
 	})
 }

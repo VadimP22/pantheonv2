@@ -1,9 +1,16 @@
 package projects
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
+	"runtime"
 	"testing"
+
+	"github.com/golang-migrate/migrate/v4"
+	sqlitemigrate "github.com/golang-migrate/migrate/v4/database/sqlite"
+	_ "github.com/golang-migrate/migrate/v4/source/file"
 
 	"backend/internal/testdb"
 	model "backend/model/projects"
@@ -15,6 +22,40 @@ func ptr[T any](v T) *T { return &v }
 func newService(t *testing.T) *ProjectsService {
 	t.Helper()
 	return New(repo.New(testdb.New(t)))
+}
+
+func newFileService(t *testing.T) (*ProjectsService, *sql.DB) {
+	t.Helper()
+
+	dbPath := filepath.Join(t.TempDir(), "projects.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("открыть файловую sqlite: %v", err)
+	}
+	db.SetMaxOpenConns(4)
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+	driver, err := sqlitemigrate.WithInstance(db, &sqlitemigrate.Config{})
+	if err != nil {
+		t.Fatalf("драйвер миграций: %v", err)
+	}
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("не удалось определить путь тестового файла")
+	}
+	abs, err := filepath.Abs(filepath.Join(filepath.Dir(file), "..", "..", "migrations"))
+	if err != nil {
+		t.Fatalf("абсолютный путь миграций: %v", err)
+	}
+	m, err := migrate.NewWithDatabaseInstance("file://"+filepath.ToSlash(abs), "sqlite", driver)
+	if err != nil {
+		t.Fatalf("инициализация миграций: %v", err)
+	}
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		t.Fatalf("применение миграций: %v", err)
+	}
+	return New(repo.New(db)), db
 }
 
 func seedTask(t *testing.T, db *sql.DB) int64 {
@@ -56,6 +97,33 @@ func TestCreateWhitespaceNameAccepted(t *testing.T) {
 
 	if _, err := svc.Create(model.CreateProjectInput{Name: "   ", Priority: 1}); err != nil {
 		t.Fatalf("Create с пробельным именем вернул ошибку: %v", err)
+	}
+}
+
+func TestCreateWithVersionService(t *testing.T) {
+	svc := newService(t)
+
+	created, version, err := svc.CreateWithVersion(model.CreateProjectInput{
+		Name:        "проект",
+		Description: "d",
+		IconID:      "minecraft:chest",
+		Priority:    2,
+	})
+	if err != nil {
+		t.Fatalf("CreateWithVersion: %v", err)
+	}
+	if created.ID == 0 || version == "" {
+		t.Fatalf("проект = %+v, версия = %q", created, version)
+	}
+	_, fetchedVersion, err := svc.GetByIDWithVersion(created.ID)
+	if err != nil {
+		t.Fatalf("GetByIDWithVersion: %v", err)
+	}
+	if fetchedVersion != version {
+		t.Fatalf("версия = %q, после чтения = %q", version, fetchedVersion)
+	}
+	if _, _, err := svc.CreateWithVersion(model.CreateProjectInput{Name: "", Priority: 1}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("err = %v, ожидается ErrInvalidInput", err)
 	}
 }
 
@@ -471,4 +539,150 @@ func TestReplaceTasks(t *testing.T) {
 			t.Fatalf("err = %v, ожидается ErrNotFound", err)
 		}
 	})
+}
+
+func TestGetByIDWithVersionService(t *testing.T) {
+	svc := newService(t)
+	created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	got, version, err := svc.GetByIDWithVersion(created.ID)
+	if err != nil {
+		t.Fatalf("GetByIDWithVersion: %v", err)
+	}
+	if got.ID != created.ID || version == "" {
+		t.Fatalf("проект = %+v, версия = %q", got, version)
+	}
+	if _, _, err := svc.GetByIDWithVersion(999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, ожидается ErrNotFound", err)
+	}
+}
+
+func TestSaveServiceValidationAndConflict(t *testing.T) {
+	t.Run("strict expected_version при задачах", func(t *testing.T) {
+		svc, db := newServiceWithDB(t)
+		created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		a := seedTaskWithCounts(t, db, 0, 0, false)
+
+		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{}, &[]int64{a}, nil); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("без версии err = %v, ожидается ErrInvalidInput", err)
+		}
+		empty := "   "
+		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{}, &[]int64{a}, &empty); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("пустая версия err = %v, ожидается ErrInvalidInput", err)
+		}
+		var nilSlice []int64
+		_, version, err := svc.GetByIDWithVersion(created.ID)
+		if err != nil {
+			t.Fatalf("GetByIDWithVersion: %v", err)
+		}
+		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{}, &nilSlice, &version); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("nil task_ids err = %v, ожидается ErrInvalidInput", err)
+		}
+	})
+
+	t.Run("combined успех дедупликация и новая версия", func(t *testing.T) {
+		svc, db := newServiceWithDB(t)
+		created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		a := seedTaskWithCounts(t, db, 0, 0, false)
+		b := seedTaskWithCounts(t, db, 0, 0, false)
+		_, version, err := svc.GetByIDWithVersion(created.ID)
+		if err != nil {
+			t.Fatalf("GetByIDWithVersion: %v", err)
+		}
+		updated, next, err := svc.Save(
+			created.ID,
+			model.UpdateProjectInput{Name: ptr("новое")},
+			&[]int64{b, a, b},
+			&version,
+		)
+		if err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		if updated.Name != "новое" || updated.TaskCount != 2 || next == version || next == "" {
+			t.Fatalf("проект = %+v, версия = %q, была %q", updated, next, version)
+		}
+	})
+
+	t.Run("устаревшая версия и откат задачи", func(t *testing.T) {
+		svc, db := newServiceWithDB(t)
+		created, err := svc.Create(model.CreateProjectInput{Name: "проект", Description: "d", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		a := seedTaskWithCounts(t, db, 0, 0, false)
+		_, version, err := svc.GetByIDWithVersion(created.ID)
+		if err != nil {
+			t.Fatalf("GetByIDWithVersion: %v", err)
+		}
+		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{Description: ptr("новое")}, &[]int64{a}, &version); err != nil {
+			t.Fatalf("первый Save: %v", err)
+		}
+		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{Description: ptr("второе")}, &[]int64{}, &version); !errors.Is(err, ErrConflict) {
+			t.Fatalf("устаревшая версия err = %v, ожидается ErrConflict", err)
+		}
+		_, currentVersion, err := svc.GetByIDWithVersion(created.ID)
+		if err != nil {
+			t.Fatalf("GetByIDWithVersion: %v", err)
+		}
+		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{Description: ptr("третье")}, &[]int64{999}, &currentVersion); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("неизвестная задача err = %v, ожидается ErrInvalidInput", err)
+		}
+		got, err := svc.GetByID(created.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.Description != "новое" || got.TaskCount != 1 {
+			t.Fatalf("состояние изменилось после ошибки: %+v", got)
+		}
+	})
+
+	t.Run("пустой запрос", func(t *testing.T) {
+		svc := newService(t)
+		created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{}, nil, nil); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("err = %v, ожидается ErrInvalidInput", err)
+		}
+	})
+}
+
+func TestLegacyConflictMapping(t *testing.T) {
+	svc, db := newFileService(t)
+	created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	taskID := seedTaskWithCounts(t, db, 0, 0, false)
+
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("BEGIN IMMEDIATE: %v", err)
+	}
+	if _, err := svc.Update(created.ID, model.UpdateProjectInput{Name: ptr("новое")}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("Update err = %v, ожидается ErrConflict", err)
+	}
+	if _, err := svc.ReplaceTasks(created.ID, []int64{}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("ReplaceTasks err = %v, ожидается ErrConflict", err)
+	}
+	if err := svc.LinkTask(created.ID, taskID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("LinkTask err = %v, ожидается ErrConflict", err)
+	}
+	if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+		t.Fatalf("ROLLBACK: %v", err)
+	}
 }

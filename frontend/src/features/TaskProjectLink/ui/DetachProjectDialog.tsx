@@ -1,10 +1,14 @@
+import { useState } from 'react'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
+import { ApiError } from '../../../shared/api/http.ts'
 import type { TaskDTO } from '../../../shared/generated/dto.ts'
 import { useReplaceProjectTasks } from '../hooks/useReplaceProjectTasks.ts'
+import { useTaskLinkProject } from '../hooks/useTaskLinkProject.ts'
 import { useTaskProjectLinkTasks } from '../hooks/useTaskProjectLinkTasks.ts'
 import { describeTaskProjectLinkError } from '../lib/taskProjectLinkErrors.ts'
 import TaskProjectLinkDialog from './TaskProjectLinkDialog.tsx'
+import TaskProjectLinkProjectStatus from './TaskProjectLinkProjectStatus.tsx'
 import TaskProjectLinkTasksStatus from './TaskProjectLinkTasksStatus.tsx'
 import styles from './TaskProjectLink.module.css'
 
@@ -21,25 +25,41 @@ export function DetachProjectDialog({
   onClose,
   returnFocusTarget,
 }: DetachProjectDialogProps) {
-  const {
-    allTasks,
-    isTasksPending,
-    isTasksFetching,
-    isTasksError,
-    tasksReady,
-    refetch,
-  } = useTaskProjectLinkTasks(task.id)
+  const [isRecovering, setIsRecovering] = useState(false)
   const {
     mutate,
     isPending: isMutating,
     isError: isMutationError,
     error: mutationError,
   } = useReplaceProjectTasks()
-
-  const canConfirm = tasksReady && !isMutating
+  const {
+    data: project,
+    isPending: isProjectPending,
+    isFetching: isProjectFetching,
+    isError: isProjectError,
+    refetch: refetchProject,
+  } = useTaskLinkProject('detach', projectId)
+  const projectVersion =
+    project?.version != null && project.version !== '' ? project.version : null
+  const projectReady =
+    project != null &&
+    projectVersion != null &&
+    !isProjectPending &&
+    !isProjectFetching &&
+    !isProjectError
+  const {
+    allTasks,
+    isTasksPending,
+    isTasksFetching,
+    isTasksError,
+    tasksReady,
+    refetch: refetchTasks,
+  } = useTaskProjectLinkTasks('detach', task.id, projectId, projectReady)
+  const busy = isMutating || isRecovering
+  const canConfirm = projectReady && tasksReady && !busy
 
   const handleConfirm = () => {
-    if (!canConfirm || allTasks == null) return
+    if (!canConfirm || allTasks == null || projectVersion == null) return
     const taskIds = Array.from(
       new Set(
         allTasks
@@ -47,7 +67,24 @@ export function DetachProjectDialog({
           .map((item) => item.id),
       ),
     ).sort((a, b) => a - b)
-    mutate({ projectId, taskIds }, { onSuccess: () => onClose() })
+    mutate(
+      { projectId, taskIds, expectedVersion: projectVersion },
+      {
+        onSuccess: () => onClose(),
+        onError: async (error) => {
+          if (!(error instanceof ApiError) || error.status !== 409) return
+          setIsRecovering(true)
+          try {
+            const projectResult = await refetchProject()
+            if (projectResult.isError || projectResult.data == null) return
+            const tasksResult = await refetchTasks()
+            if (tasksResult.isError) return
+          } finally {
+            setIsRecovering(false)
+          }
+        },
+      },
+    )
   }
 
   return (
@@ -55,8 +92,8 @@ export function DetachProjectDialog({
       title="Отвязать от проекта"
       description={`Отвязать задачу «${task.name}» от проекта? Задача останется в списке задач.`}
       onClose={onClose}
-      closeDisabled={isMutating}
-      busy={isMutating}
+      closeDisabled={busy}
+      busy={busy}
       busyLabel="Отвязка…"
       returnFocusTarget={returnFocusTarget}
       initialFocusSelector="[data-dialog-cancel]"
@@ -64,7 +101,7 @@ export function DetachProjectDialog({
         <>
           <AppButton
             data-dialog-cancel="true"
-            disabled={isMutating}
+            disabled={busy}
             onClick={onClose}
           >
             {'Отмена'}
@@ -80,7 +117,15 @@ export function DetachProjectDialog({
         isFetching={isTasksFetching}
         isError={isTasksError}
         onRetry={() => {
-          void refetch()
+          void refetchTasks()
+        }}
+      />
+      <TaskProjectLinkProjectStatus
+        isPending={isProjectPending}
+        isFetching={isProjectFetching}
+        isError={isProjectError}
+        onRetry={() => {
+          void refetchProject()
         }}
       />
       {isMutationError && (

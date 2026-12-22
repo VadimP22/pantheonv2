@@ -14,6 +14,7 @@ import (
 var (
 	ErrNotFound     = errors.New("projects: not found")
 	ErrInvalidInput = errors.New("projects: invalid input")
+	ErrConflict     = errors.New("projects: conflict")
 )
 
 type ProjectsService struct {
@@ -24,12 +25,12 @@ func New(r *repo.ProjectsRepository) *ProjectsService {
 	return &ProjectsService{repo: r}
 }
 
-func (s *ProjectsService) Create(in model.CreateProjectInput) (model.Project, error) {
+func (s *ProjectsService) CreateWithVersion(in model.CreateProjectInput) (model.Project, string, error) {
 	if in.Name == "" {
-		return model.Project{}, fmt.Errorf("%w: name is required", ErrInvalidInput)
+		return model.Project{}, "", fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
 	if in.Priority < 1 || in.Priority > 3 {
-		return model.Project{}, fmt.Errorf("%w: priority must be 1..3", ErrInvalidInput)
+		return model.Project{}, "", fmt.Errorf("%w: priority must be 1..3", ErrInvalidInput)
 	}
 	m := model.CreateProjectInput{
 		Name:        in.Name,
@@ -37,8 +38,9 @@ func (s *ProjectsService) Create(in model.CreateProjectInput) (model.Project, er
 		IconID:      in.IconID,
 		Priority:    in.Priority,
 	}
-	if err := s.repo.Create(&m); err != nil {
-		return model.Project{}, fmt.Errorf("create project: %w", err)
+	version, err := s.repo.CreateWithVersion(&m)
+	if err != nil {
+		return model.Project{}, "", fmt.Errorf("create project: %w", err)
 	}
 	return model.Project{
 		ID:          m.ID,
@@ -47,18 +49,31 @@ func (s *ProjectsService) Create(in model.CreateProjectInput) (model.Project, er
 		IconID:      m.IconID,
 		Priority:    m.Priority,
 		UpdatedAt:   m.UpdatedAt,
-	}, nil
+	}, version, nil
+}
+
+func (s *ProjectsService) Create(in model.CreateProjectInput) (model.Project, error) {
+	project, _, err := s.CreateWithVersion(in)
+	return project, err
+}
+
+func (s *ProjectsService) GetByIDWithVersion(id int64) (model.Project, string, error) {
+	p, version, err := s.repo.GetByIDWithVersion(id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.Project{}, "", ErrNotFound
+		}
+		if errors.Is(err, repo.ErrVersionConflict) || errors.Is(err, repo.ErrConcurrentUpdate) {
+			return model.Project{}, "", fmt.Errorf("%w: %v", ErrConflict, err)
+		}
+		return model.Project{}, "", fmt.Errorf("get project by id %d with version: %w", id, err)
+	}
+	return *p, version, nil
 }
 
 func (s *ProjectsService) GetByID(id int64) (model.Project, error) {
-	p, err := s.repo.GetByID(id)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return model.Project{}, ErrNotFound
-		}
-		return model.Project{}, fmt.Errorf("get project by id %d: %w", id, err)
-	}
-	return *p, nil
+	p, _, err := s.GetByIDWithVersion(id)
+	return p, err
 }
 
 func (s *ProjectsService) ListPaged(limit, offset int, query string) ([]*model.Project, error) {
@@ -81,17 +96,16 @@ func (s *ProjectsService) Update(id int64, in model.UpdateProjectInput) (model.P
 	if !hasProjectUpdateFields(in) {
 		return model.Project{}, fmt.Errorf("%w: no fields to update", ErrInvalidInput)
 	}
-	if in.Name != nil && *in.Name == "" {
-		return model.Project{}, fmt.Errorf("%w: name is required", ErrInvalidInput)
-	}
-	if in.Priority != nil && (*in.Priority < 1 || *in.Priority > 3) {
-		return model.Project{}, fmt.Errorf("%w: priority must be 1..3", ErrInvalidInput)
+	if err := validateProjectFields(in); err != nil {
+		return model.Project{}, err
 	}
 
 	updated, err := s.repo.Update(id, in)
 	switch {
 	case errors.Is(err, repo.ErrNoUpdateFields):
 		return model.Project{}, fmt.Errorf("%w: no fields to update", ErrInvalidInput)
+	case errors.Is(err, repo.ErrVersionConflict), errors.Is(err, repo.ErrConcurrentUpdate):
+		return model.Project{}, fmt.Errorf("%w: %v", ErrConflict, err)
 	case err != nil:
 		return model.Project{}, err
 	case !updated:
@@ -100,11 +114,67 @@ func (s *ProjectsService) Update(id int64, in model.UpdateProjectInput) (model.P
 	return s.GetByID(id)
 }
 
+func validateProjectFields(in model.UpdateProjectInput) error {
+	if in.Name != nil && *in.Name == "" {
+		return fmt.Errorf("%w: name is required", ErrInvalidInput)
+	}
+	if in.Priority != nil && (*in.Priority < 1 || *in.Priority > 3) {
+		return fmt.Errorf("%w: priority must be 1..3", ErrInvalidInput)
+	}
+	return nil
+}
+
 func hasProjectUpdateFields(in model.UpdateProjectInput) bool {
 	return in.Name != nil ||
 		in.Description != nil ||
 		in.IconID != nil ||
 		in.Priority != nil
+}
+
+func (s *ProjectsService) Save(id int64, fields model.UpdateProjectInput, taskIDs *[]int64, expectedVersion *string) (model.Project, string, error) {
+	if !hasProjectUpdateFields(fields) && taskIDs == nil {
+		return model.Project{}, "", fmt.Errorf("%w: no fields to update", ErrInvalidInput)
+	}
+	if err := validateProjectFields(fields); err != nil {
+		return model.Project{}, "", err
+	}
+
+	version := ""
+	var normalizedTaskIDs *[]int64
+	if taskIDs != nil {
+		if expectedVersion == nil || strings.TrimSpace(*expectedVersion) == "" {
+			return model.Project{}, "", fmt.Errorf("%w: expected_version is required", ErrInvalidInput)
+		}
+		if *taskIDs == nil {
+			return model.Project{}, "", fmt.Errorf("%w: task_ids is required", ErrInvalidInput)
+		}
+		unique := dedupeTaskIDs(*taskIDs)
+		normalizedTaskIDs = &unique
+		version = *expectedVersion
+	} else if expectedVersion != nil {
+		if strings.TrimSpace(*expectedVersion) == "" {
+			return model.Project{}, "", fmt.Errorf("%w: expected_version must not be empty", ErrInvalidInput)
+		}
+		version = *expectedVersion
+	}
+
+	project, newVersion, err := s.repo.Save(id, fields, normalizedTaskIDs, version)
+	if err != nil {
+		switch {
+		case errors.Is(err, repo.ErrProjectNotFound):
+			return model.Project{}, "", ErrNotFound
+		case errors.Is(err, repo.ErrTaskNotFound),
+			errors.Is(err, repo.ErrTaskInAnotherProject),
+			errors.Is(err, repo.ErrNoUpdateFields):
+			return model.Project{}, "", fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		case errors.Is(err, repo.ErrVersionConflict),
+			errors.Is(err, repo.ErrConcurrentUpdate):
+			return model.Project{}, "", fmt.Errorf("%w: %v", ErrConflict, err)
+		default:
+			return model.Project{}, "", err
+		}
+	}
+	return *project, newVersion, nil
 }
 
 func (s *ProjectsService) ReplaceTasks(projectID int64, taskIDs []int64) (model.Project, error) {
@@ -119,6 +189,8 @@ func (s *ProjectsService) ReplaceTasks(projectID int64, taskIDs []int64) (model.
 			return model.Project{}, ErrNotFound
 		case errors.Is(err, repo.ErrTaskNotFound), errors.Is(err, repo.ErrTaskInAnotherProject):
 			return model.Project{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		case errors.Is(err, repo.ErrVersionConflict), errors.Is(err, repo.ErrConcurrentUpdate):
+			return model.Project{}, fmt.Errorf("%w: %v", ErrConflict, err)
 		default:
 			return model.Project{}, err
 		}
@@ -143,6 +215,12 @@ func dedupeTaskIDs(taskIDs []int64) []int64 {
 func (s *ProjectsService) LinkTask(projectID, taskID int64) error {
 	err := s.repo.LinkTask(projectID, taskID)
 	if err != nil {
+		if errors.Is(err, repo.ErrProjectNotFound) {
+			return ErrNotFound
+		}
+		if errors.Is(err, repo.ErrVersionConflict) || errors.Is(err, repo.ErrConcurrentUpdate) {
+			return fmt.Errorf("%w: %v", ErrConflict, err)
+		}
 		text := err.Error()
 		for {
 			if text == "" {

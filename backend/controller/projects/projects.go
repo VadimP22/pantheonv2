@@ -71,12 +71,12 @@ func (c *ProjectsController) handleCreate(w http.ResponseWriter, r *http.Request
 		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid body: %w", err))
 		return
 	}
-	m, err := c.svc.Create(toCreateModel(in))
+	p, version, err := c.svc.CreateWithVersion(toCreateModel(in))
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	lib.WriteJSON(w, http.StatusCreated, toDTO(m))
+	lib.WriteJSON(w, http.StatusCreated, toDTOWithVersion(p, version))
 }
 
 func (c *ProjectsController) handleGetByID(w http.ResponseWriter, r *http.Request) {
@@ -85,12 +85,12 @@ func (c *ProjectsController) handleGetByID(w http.ResponseWriter, r *http.Reques
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return
 	}
-	p, err := c.svc.GetByID(id)
+	p, version, err := c.svc.GetByIDWithVersion(id)
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	lib.WriteJSON(w, http.StatusOK, toDTO(p))
+	lib.WriteJSON(w, http.StatusOK, toDTOWithVersion(p, version))
 }
 
 func (c *ProjectsController) handleUpdate(w http.ResponseWriter, r *http.Request) {
@@ -104,12 +104,12 @@ func (c *ProjectsController) handleUpdate(w http.ResponseWriter, r *http.Request
 		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid body: %w", err))
 		return
 	}
-	m, err := c.svc.Update(id, toUpdateModel(in))
+	m, version, err := c.svc.Save(id, toUpdateModel(in), in.TaskIDs, in.ExpectedVersion)
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	lib.WriteJSON(w, http.StatusOK, toDTO(m))
+	lib.WriteJSON(w, http.StatusOK, toDTOWithVersion(m, version))
 }
 
 func (c *ProjectsController) handleReplaceTasks(w http.ResponseWriter, r *http.Request) {
@@ -123,16 +123,12 @@ func (c *ProjectsController) handleReplaceTasks(w http.ResponseWriter, r *http.R
 		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid body: %w", err))
 		return
 	}
-	var taskIDs []int64
-	if in.TaskIDs != nil {
-		taskIDs = *in.TaskIDs
-	}
-	m, err := c.svc.ReplaceTasks(id, taskIDs)
+	m, version, err := c.svc.Save(id, model.UpdateProjectInput{}, in.TaskIDs, in.ExpectedVersion)
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	lib.WriteJSON(w, http.StatusOK, toDTO(m))
+	lib.WriteJSON(w, http.StatusOK, toDTOWithVersion(m, version))
 }
 
 func writeServiceError(w http.ResponseWriter, err error) {
@@ -144,7 +140,17 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("%w", svcprojects.ErrInvalidInput))
 		return
 	}
+	if errors.Is(err, svcprojects.ErrConflict) {
+		lib.WriteError(w, http.StatusConflict, fmt.Errorf("%w", svcprojects.ErrConflict))
+		return
+	}
 	lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("internal error"))
+}
+
+func toDTOWithVersion(m model.Project, version string) dto.ProjectDTO {
+	out := toDTO(m)
+	out.Version = version
+	return out
 }
 
 func toDTO(m model.Project) dto.ProjectDTO {

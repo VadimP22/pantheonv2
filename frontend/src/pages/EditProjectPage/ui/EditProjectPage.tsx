@@ -10,14 +10,17 @@ import AppDropDown from '../../../shared/AppDropDown/ui/AppDropDown.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
-import { useProject } from '../../../features/Project/hooks/useProject.ts'
-import { useAllTasks } from '../../../features/Task/hooks/useAllTasks.ts'
+import { useEditProject } from '../hooks/useEditProject.ts'
+import { useProjectTasks } from '../hooks/useProjectTasks.ts'
 import { useUpdateProject } from '../hooks/useUpdateProject.ts'
 import {
   describeProjectLoadError,
-  describeSaveError,
   describeTasksLoadError,
 } from '../../../features/Project/lib/projectErrors.ts'
+import {
+  describeProjectSaveError,
+  isProjectSaveConflict,
+} from '../lib/projectSaveErrors.ts'
 import type { ProjectDTO, TaskDTO, UpdateProjectInputDTO } from '../../../shared/generated/dto.ts'
 import styles from './EditProjectPage.module.css'
 
@@ -48,35 +51,96 @@ export function EditProjectPage() {
 
   const {
     data: project,
+    isPending: isProjectPending,
+    isFetching: isProjectFetching,
     isError: isProjectError,
     error: projectError,
-  } = useProject(id)
+    refetch: refetchProject,
+  } = useEditProject(id)
+  const projectVersion =
+    project?.version != null && project.version !== '' ? project.version : null
+  const projectSettled =
+    isValidId &&
+    !isProjectPending &&
+    !isProjectFetching &&
+    !isProjectError &&
+    project != null
+  const hasProjectVersion = projectVersion != null
+  const isVersionMissing = projectSettled && !hasProjectVersion
+  const initialTasksEnabled = projectSettled && hasProjectVersion
   const {
-    data: tasks,
-    isError: isTasksError,
-  } = useAllTasks(id)
+    allTasks: tasks,
+    isTasksPending,
+    isTasksFetching,
+    isTasksError,
+    refetch: refetchTasks,
+  } = useProjectTasks(id, initialTasksEnabled)
   const {
     mutate,
     isPending,
     isError: isSaveError,
     error: saveError,
   } = useUpdateProject(id)
+  const [formGeneration, setFormGeneration] = useState(0)
+  const [isRecovering, setIsRecovering] = useState(false)
 
-  const isReady =
-    isValidId && !isProjectError && !isTasksError && project != null && tasks != null
+  const hasDraftData =
+    isValidId &&
+    !isProjectError &&
+    !isTasksError &&
+    project != null &&
+    projectVersion != null &&
+    tasks != null
+  const isSavingDisabled =
+    !hasDraftData ||
+    isPending ||
+    isRecovering ||
+    isProjectPending ||
+    isProjectFetching ||
+    isTasksPending ||
+    isTasksFetching ||
+    isProjectError ||
+    isTasksError
 
   const description = !isValidId
     ? 'Некорректный идентификатор проекта.'
     : isProjectError
       ? describeProjectLoadError(projectError)
-      : isTasksError
-        ? describeTasksLoadError()
-        : isReady
-          ? 'Измените параметры проекта и привязку задач.'
-          : 'Загрузка данных проекта…'
+      : isVersionMissing
+        ? 'Не удалось определить версию проекта. Обновите страницу.'
+        : isTasksError
+          ? describeTasksLoadError()
+          : !hasDraftData
+            ? 'Загрузка данных проекта…'
+            : 'Измените параметры проекта и привязку задач.'
 
   const handleSave = (fields: UpdateProjectInputDTO, taskIds: number[]) => {
-    mutate({ fields, taskIds })
+    if (isSavingDisabled || projectVersion == null) return
+    const submittedVersion = projectVersion
+    mutate(
+      { fields, taskIds, expectedVersion: submittedVersion },
+      {
+        onError: async (error) => {
+          if (!isProjectSaveConflict(error)) return
+          setIsRecovering(true)
+          try {
+            const projectResult = await refetchProject()
+            if (projectResult.isError || projectResult.data == null) return
+            const refreshedVersion =
+              projectResult.data.version != null && projectResult.data.version !== ''
+                ? projectResult.data.version
+                : null
+            const tasksResult = await refetchTasks()
+            if (tasksResult.isError) return
+            if (refreshedVersion !== submittedVersion) {
+              setFormGeneration((prev) => prev + 1)
+            }
+          } finally {
+            setIsRecovering(false)
+          }
+        },
+      },
+    )
   }
 
   return (
@@ -87,7 +151,7 @@ export function EditProjectPage() {
         description={description}
         actions={
           <>
-            <AppButton primary type="submit" form={FORM_ID} disabled={!isReady || isPending}>
+            <AppButton primary type="submit" form={FORM_ID} disabled={isSavingDisabled}>
               {'Сохранить'}
             </AppButton>
             <AppButton onClick={() => navigate(isValidId ? `/projects/${id}` : '/projects')}>
@@ -96,12 +160,12 @@ export function EditProjectPage() {
           </>
         }
       />
-      {isReady && project != null && tasks != null && (
+      {hasDraftData && project != null && tasks != null && (
         <EditProjectForm
-          key={project.id}
+          key={`${project.id}:${formGeneration}`}
           project={project}
           tasks={tasks}
-          errorMessage={isSaveError ? describeSaveError(saveError) : null}
+          errorMessage={isSaveError ? describeProjectSaveError(saveError) : null}
           onSave={handleSave}
         />
       )}
