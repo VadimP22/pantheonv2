@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+
+	"modernc.org/sqlite"
 
 	model "backend/model/tasks"
 	regrepo "backend/repository/item_registry"
@@ -16,21 +19,28 @@ import (
 var (
 	ErrNotFound     = errors.New("tasks: not found")
 	ErrInvalidInput = errors.New("tasks: invalid input")
+	ErrConflict     = errors.New("tasks: conflict")
 )
 
 type TasksService struct {
-	repo      *repo.TasksRepository
-	resources *svcresources.StockpileResourcesService
-	reg       *regrepo.ItemRegistryRepository
-	projects  *svcprojects.ProjectsService
+	repo *repo.TasksRepository
+	reg  *regrepo.ItemRegistryRepository
 }
 
-func New(r *repo.TasksRepository, resources *svcresources.StockpileResourcesService, reg *regrepo.ItemRegistryRepository, projects *svcprojects.ProjectsService) *TasksService {
-	return &TasksService{repo: r, resources: resources, reg: reg, projects: projects}
+func New(r *repo.TasksRepository, _ *svcresources.StockpileResourcesService, reg *regrepo.ItemRegistryRepository, _ *svcprojects.ProjectsService) *TasksService {
+	return &TasksService{repo: r, reg: reg}
 }
 
 func (s *TasksService) ensureItemExists(itemID string) error {
-	exists, err := s.reg.ExistsByItemID(itemID)
+	if s.reg == nil {
+		return fmt.Errorf("item registry unavailable")
+	}
+	var exists bool
+	err := withRegistryRetry(func() error {
+		var err error
+		exists, err = s.reg.ExistsByItemID(itemID)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("check item %q: %w", itemID, err)
 	}
@@ -40,6 +50,41 @@ func (s *TasksService) ensureItemExists(itemID string) error {
 	return nil
 }
 
+const (
+	registryMaxAttempts = 20
+	registryBaseBackoff = 10 * time.Millisecond
+	registryMaxBackoff  = 100 * time.Millisecond
+)
+
+func withRegistryRetry(fn func() error) error {
+	for attempt := 0; ; attempt++ {
+		err := fn()
+		if err == nil {
+			return nil
+		}
+		if !isSQLiteBusyError(err) {
+			return err
+		}
+		if attempt+1 >= registryMaxAttempts {
+			return fmt.Errorf("%w: %v", ErrConflict, err)
+		}
+		d := registryBaseBackoff << attempt
+		if d <= 0 || d > registryMaxBackoff {
+			d = registryMaxBackoff
+		}
+		time.Sleep(d)
+	}
+}
+
+func isSQLiteBusyError(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	code := se.Code() & 0xff
+	return code == 5 || code == 6
+}
+
 func hasStockpile(id *int64) bool {
 	return id != nil && *id > 0
 }
@@ -47,15 +92,6 @@ func hasStockpile(id *int64) bool {
 func (s *TasksService) Create(in model.CreateTaskInput) (int64, error) {
 	if strings.TrimSpace(in.Name) == "" {
 		return 0, fmt.Errorf("%w: name is required", ErrInvalidInput)
-	}
-
-	if in.ProjectID != nil && *in.ProjectID != 0 {
-		if _, err := s.projects.GetByID(*in.ProjectID); err != nil {
-			if errors.Is(err, svcprojects.ErrNotFound) {
-				return 0, fmt.Errorf("%w: unknown project %d", ErrInvalidInput, *in.ProjectID)
-			}
-			return 0, fmt.Errorf("check project %d: %w", *in.ProjectID, err)
-		}
 	}
 
 	iconItemName := in.IconItemName
@@ -79,17 +115,10 @@ func (s *TasksService) Create(in model.CreateTaskInput) (int64, error) {
 		}
 	}
 
-	id, err := s.repo.Create(in.Name, in.Description, iconItemName, in.IsCheckbox, false, in.ItemID, in.ItemCount, in.TargetItemCount, in.StockpileID)
+	id, err := s.repo.CreateAtomic(in.Name, in.Description, iconItemName, in.IsCheckbox, false, in.ItemID, in.ItemCount, in.TargetItemCount, in.StockpileID, in.ProjectID)
 	if err != nil {
-		return 0, fmt.Errorf("create task: %w", err)
+		return 0, fmt.Errorf("create task: %w", mapRepoError(err))
 	}
-
-	if in.ProjectID != nil && *in.ProjectID != 0 {
-		if err := s.projects.LinkTask(*in.ProjectID, id); err != nil {
-			return 0, fmt.Errorf("link task %d to project %d: %w", id, *in.ProjectID, err)
-		}
-	}
-
 	return id, nil
 }
 
@@ -98,37 +127,59 @@ func (s *TasksService) GetByID(id int64) (model.Task, error) {
 	switch {
 	case err == nil:
 		return *res, nil
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, repo.ErrNotFound):
 		return model.Task{}, ErrNotFound
+	case errors.Is(err, repo.ErrConflict):
+		return model.Task{}, fmt.Errorf("%w: %v", ErrConflict, err)
 	default:
 		return model.Task{}, err
 	}
 }
 
 func (s *TasksService) ListPaged(limit, offset int) ([]model.Task, error) {
-	return s.repo.ListPaged(limit, offset)
+	items, err := s.repo.ListPaged(limit, offset)
+	if err != nil {
+		return nil, mapReadError(err)
+	}
+	return items, nil
 }
 
 func (s *TasksService) Count() (int64, error) {
-	return s.repo.Count()
+	n, err := s.repo.Count()
+	if err != nil {
+		return 0, mapReadError(err)
+	}
+	return n, nil
 }
 
 func (s *TasksService) Search(query string) ([]model.Task, error) {
-	return s.repo.Search(query)
+	items, err := s.repo.Search(query)
+	if err != nil {
+		return nil, mapReadError(err)
+	}
+	return items, nil
 }
 
 func (s *TasksService) ListPagedByUser(limit, offset int, userID int64) ([]model.Task, error) {
-	return s.repo.ListPagedByUser(limit, offset, userID)
+	items, err := s.repo.ListPagedByUser(limit, offset, userID)
+	if err != nil {
+		return nil, mapReadError(err)
+	}
+	return items, nil
 }
 
 func (s *TasksService) CountByUser(userID int64) (int64, error) {
-	return s.repo.CountByUser(userID)
+	n, err := s.repo.CountByUser(userID)
+	if err != nil {
+		return 0, mapReadError(err)
+	}
+	return n, nil
 }
 
 func (s *TasksService) Delete(id int64) error {
 	ok, err := s.repo.Delete(id)
 	if err != nil {
-		return fmt.Errorf("tasks: delete %d: %w", id, err)
+		return fmt.Errorf("tasks: delete %d: %w", id, mapRepoError(err))
 	}
 	if !ok {
 		return ErrNotFound
@@ -140,36 +191,11 @@ func (s *TasksService) Deposit(id int64, count int64) (model.Task, error) {
 	if count < 1 {
 		return model.Task{}, fmt.Errorf("tasks: deposit count %d: %w", count, ErrInvalidInput)
 	}
-	t, err := s.repo.GetByID(id)
+	res, err := s.repo.Deposit(id, count)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return model.Task{}, fmt.Errorf("tasks: deposit %d: %w", id, ErrNotFound)
-		}
-		return model.Task{}, fmt.Errorf("tasks: deposit get %d: %w", id, err)
+		return model.Task{}, fmt.Errorf("tasks: deposit %d: %w", id, mapRepoError(err))
 	}
-	if t.IsCheckbox {
-		return model.Task{}, fmt.Errorf("tasks: deposit %d is checkbox: %w", id, ErrInvalidInput)
-	}
-	if t.StockpileID == nil {
-		return model.Task{}, fmt.Errorf("tasks: deposit %d has no stockpile: %w", id, ErrInvalidInput)
-	}
-	trimmed := strings.TrimSpace(t.ItemID)
-	if trimmed == "" {
-		return model.Task{}, fmt.Errorf("tasks: deposit %d has empty item_id: %w", id, ErrInvalidInput)
-	}
-	if _, err := s.resources.Deposit(*t.StockpileID, trimmed, count); err != nil {
-		return model.Task{}, fmt.Errorf("tasks: deposit stockpile write %d: %w", id, err)
-	}
-	if ok, err := s.repo.AddItemCount(id, count); err != nil {
-		return model.Task{}, fmt.Errorf("tasks: deposit add count %d: %w", id, err)
-	} else if !ok {
-		return model.Task{}, fmt.Errorf("tasks: deposit %d not found after write: %w", id, ErrNotFound)
-	}
-	res, err := s.repo.GetByID(id)
-	if err != nil {
-		return model.Task{}, fmt.Errorf("tasks: deposit get after write %d: %w", id, err)
-	}
-	return *res, nil
+	return res, nil
 }
 
 func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, error) {
@@ -201,37 +227,34 @@ func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, e
 		return model.Task{}, fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
 
-	current, err := s.repo.GetByID(id)
+	updated, err := s.repo.UpdateAtomic(id, in)
+	if err != nil {
+		return model.Task{}, mapRepoError(err)
+	}
+	return updated, nil
+}
+
+func mapReadError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, repo.ErrConflict) {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	return err
+}
+
+func mapRepoError(err error) error {
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return model.Task{}, ErrNotFound
-	case err != nil:
-		return model.Task{}, fmt.Errorf("get task %d: %w", id, err)
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, repo.ErrNotFound):
+		return fmt.Errorf("%w: %v", ErrNotFound, err)
+	case errors.Is(err, repo.ErrInvalidInput), errors.Is(err, repo.ErrNoUpdateFields):
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	case errors.Is(err, repo.ErrConflict):
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	default:
+		return err
 	}
-
-	finalIsCheckbox := current.IsCheckbox
-	if in.IsCheckbox != nil {
-		finalIsCheckbox = *in.IsCheckbox
-	}
-	finalStockpileID := current.StockpileID
-	if in.StockpileID != nil {
-		finalStockpileID = in.StockpileID
-	}
-	if !finalIsCheckbox && !hasStockpile(finalStockpileID) {
-		return model.Task{}, fmt.Errorf("%w: stockpile_id is required for resource tasks", ErrInvalidInput)
-	}
-
-	updated, err := s.repo.Update(id, in)
-	switch {
-	case errors.Is(err, repo.ErrNoUpdateFields):
-		return model.Task{}, ErrInvalidInput
-	case err != nil:
-		return model.Task{}, err
-	case !updated:
-		return model.Task{}, ErrNotFound
-	}
-
-	return s.GetByID(id)
 }
 
 func hasUpdateFields(in model.UpdateTaskInput) bool {

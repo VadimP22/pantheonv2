@@ -293,6 +293,7 @@ func TestWriteServiceError(t *testing.T) {
 	}{
 		{"не найдено", svc.ErrNotFound, http.StatusNotFound},
 		{"недостаточно", svc.ErrInsufficient, http.StatusConflict},
+		{"конфликт", svc.ErrConflict, http.StatusConflict},
 		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
 		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
 	}

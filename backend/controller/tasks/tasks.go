@@ -104,20 +104,20 @@ func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 		items, err = c.svc.ListPaged(pageSize, offset)
 	}
 	if err != nil {
-		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("list tasks: %w", err))
+		writeTaskListError(w, "list tasks", err)
 		return
 	}
 
 	if mine {
 		activeTotal, err = c.svc.CountByUser(user.ID)
 		if err != nil {
-			lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("count my tasks: %w", err))
+			writeTaskListError(w, "count my tasks", err)
 			return
 		}
 		totalMine := activeTotal
 		totalAll, err := c.svc.Count()
 		if err != nil {
-			lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("count tasks: %w", err))
+			writeTaskListError(w, "count tasks", err)
 			return
 		}
 		writeTaskPage(w, items, activeTotal, totalAll, totalMine, page, pageSize)
@@ -126,15 +126,24 @@ func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 
 	activeTotal, err = c.svc.Count()
 	if err != nil {
-		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("count tasks: %w", err))
+		writeTaskListError(w, "count tasks", err)
 		return
 	}
 	totalMine, err := c.svc.CountByUser(user.ID)
 	if err != nil {
-		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("count my tasks: %w", err))
+		writeTaskListError(w, "count my tasks", err)
 		return
 	}
 	writeTaskPage(w, items, activeTotal, activeTotal, totalMine, page, pageSize)
+}
+
+func writeTaskListError(w http.ResponseWriter, context string, err error) {
+	wrapped := fmt.Errorf("%s: %w", context, err)
+	if errors.Is(err, svc.ErrConflict) {
+		lib.WriteError(w, http.StatusConflict, wrapped)
+		return
+	}
+	lib.WriteError(w, http.StatusInternalServerError, wrapped)
 }
 
 func writeTaskPage(w http.ResponseWriter, items []model.Task, total, totalAll, totalMine int64, page, pageSize int) {
@@ -283,6 +292,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		lib.WriteError(w, http.StatusNotFound, err)
 	case errors.Is(err, svc.ErrInvalidInput):
 		lib.WriteError(w, http.StatusBadRequest, err)
+	case errors.Is(err, svc.ErrConflict):
+		lib.WriteError(w, http.StatusConflict, err)
 	default:
 		lib.WriteError(w, http.StatusInternalServerError, err)
 	}

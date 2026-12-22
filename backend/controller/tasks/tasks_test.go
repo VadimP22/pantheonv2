@@ -336,8 +336,9 @@ func TestTasksCreate(t *testing.T) {
 	t.Run("ресурсная", func(t *testing.T) {
 		mux, db := newTestMux(t)
 		insertItem(t, db, "minecraft:stone", "Камень")
+		stockID := insertStockpile(t, db)
 
-		rec := do(t, mux, http.MethodPost, "/api/tasks", `{"name":"Копать","is_checkbox":false,"item_id":"minecraft:stone","stockpile_id":1}`)
+		rec := do(t, mux, http.MethodPost, "/api/tasks", `{"name":"Копать","is_checkbox":false,"item_id":"minecraft:stone","stockpile_id":`+itoa(stockID)+`}`)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusCreated)
 		}
@@ -355,6 +356,8 @@ func TestTasksCreate(t *testing.T) {
 		{"неизвестный предмет", `{"name":"x","is_checkbox":false,"item_id":"minecraft:nope","stockpile_id":1}`},
 		{"ресурсная без склада", `{"name":"x","is_checkbox":false,"item_id":"minecraft:stone"}`},
 		{"ресурсная без предмета", `{"name":"x","is_checkbox":false,"stockpile_id":1}`},
+		{"ресурсная с неизвестным складом", `{"name":"x","is_checkbox":false,"item_id":"minecraft:stone","stockpile_id":999}`},
+		{"checkbox с неизвестным складом", `{"name":"x","is_checkbox":true,"icon_item_name":"minecraft:stick","stockpile_id":999}`},
 	}
 
 	for _, tc := range tests {
@@ -444,6 +447,13 @@ func TestTasksUpdate(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
 	})
+
+	t.Run("неизвестный склад", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/tasks/"+itoa(id), `{"stockpile_id":999}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
 }
 
 func TestTasksDeposit(t *testing.T) {
@@ -501,6 +511,20 @@ func TestTasksDeposit(t *testing.T) {
 		}
 	})
 
+	t.Run("у задачи отсутствует строка склада", func(t *testing.T) {
+		legacyID := insertTaskRow(t, db, "legacy")
+		if _, err := db.Exec(
+			"UPDATE tasks SET item_id = ?, stockpile_id = ? WHERE id = ?",
+			"minecraft:stone", int64(999), legacyID,
+		); err != nil {
+			t.Fatalf("подготовить задачу: %v", err)
+		}
+		rec := do(t, mux, http.MethodPost, "/api/tasks/"+itoa(legacyID)+"/deposit", `{"count":1}`)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+
 	t.Run("битый json", func(t *testing.T) {
 		rec := do(t, mux, http.MethodPost, base, `{`)
 		if rec.Code != http.StatusBadRequest {
@@ -543,6 +567,7 @@ func TestWriteServiceError(t *testing.T) {
 	}{
 		{"не найдено", svc.ErrNotFound, http.StatusNotFound},
 		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
+		{"конфликт", svc.ErrConflict, http.StatusConflict},
 		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
 	}
 
@@ -560,4 +585,30 @@ func TestWriteServiceError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWriteTaskListError(t *testing.T) {
+	t.Run("конфликт", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		writeTaskListError(rec, "list tasks", svc.ErrConflict)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		body := decode[map[string]string](t, rec)
+		if !strings.Contains(body["error"], "list tasks:") {
+			t.Fatalf("error = %q, ожидается префикс list tasks:", body["error"])
+		}
+	})
+
+	t.Run("обычная ошибка", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		writeTaskListError(rec, "list tasks", errors.New("boom"))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "list tasks: boom" {
+			t.Fatalf("error = %q, ожидается list tasks: boom", body["error"])
+		}
+	})
 }

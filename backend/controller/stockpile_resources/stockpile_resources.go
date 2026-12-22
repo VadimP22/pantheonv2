@@ -111,6 +111,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		lib.WriteError(w, http.StatusNotFound, err)
 	case errors.Is(err, svc.ErrInsufficient):
 		lib.WriteError(w, http.StatusConflict, err)
+	case errors.Is(err, svc.ErrConflict):
+		lib.WriteError(w, http.StatusConflict, err)
 	case errors.Is(err, svc.ErrInvalidInput):
 		lib.WriteError(w, http.StatusBadRequest, err)
 	default:

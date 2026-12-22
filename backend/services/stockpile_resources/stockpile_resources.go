@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
+	"time"
 
+	"modernc.org/sqlite"
+
+	itemmodel "backend/model/item_registry"
 	model "backend/model/stockpile_resources"
 	regrepo "backend/repository/item_registry"
 	repo "backend/repository/stockpile_resources"
@@ -18,13 +21,13 @@ var (
 	ErrNotFound     = errors.New("stockpile_resources: not found")
 	ErrInvalidInput = errors.New("stockpile_resources: invalid input")
 	ErrInsufficient = errors.New("stockpile_resources: insufficient amount")
+	ErrConflict     = errors.New("stockpile_resources: conflict")
 )
 
 type StockpileResourcesService struct {
 	resources  *repo.StockpileResourcesRepository
 	stockpiles *stockpilesrepo.StockpilesRepository
 	reg        *regrepo.ItemRegistryRepository
-	mu         sync.Mutex
 }
 
 func New(resources *repo.StockpileResourcesRepository, stockpiles *stockpilesrepo.StockpilesRepository, reg *regrepo.ItemRegistryRepository) *StockpileResourcesService {
@@ -32,108 +35,42 @@ func New(resources *repo.StockpileResourcesRepository, stockpiles *stockpilesrep
 }
 
 func (s *StockpileResourcesService) Deposit(stockpileID int64, itemID string, count int64) (model.StockpileResource, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	itemID, err := s.validate(stockpileID, itemID, count)
 	if err != nil {
 		return model.StockpileResource{}, err
 	}
 
-	exists, err := s.reg.ExistsByItemID(itemID)
-	if err != nil {
+	var exists bool
+	if err := withRegistryRetry(func() error {
+		var err error
+		exists, err = s.reg.ExistsByItemID(itemID)
+		return err
+	}); err != nil {
 		return model.StockpileResource{}, fmt.Errorf("check item %q: %w", itemID, err)
 	}
 	if !exists {
 		return model.StockpileResource{}, fmt.Errorf("%w: unknown item %q", ErrInvalidInput, itemID)
 	}
 
-	rec, err := s.find(stockpileID, itemID)
+	rec, err := s.resources.Deposit(stockpileID, itemID, count)
 	if err != nil {
-		return model.StockpileResource{}, err
+		return model.StockpileResource{}, mapRepoError(err)
 	}
-
-	if rec == nil {
-		created := model.StockpileResource{
-			StockpileID: stockpileID,
-			ItemID:      itemID,
-			ItemCount:   count,
-		}
-		if err := s.resources.Create(&created); err != nil {
-			return model.StockpileResource{}, fmt.Errorf("deposit resource: %w", err)
-		}
-		if err := s.stockpiles.Touch(stockpileID); err != nil {
-			return model.StockpileResource{}, fmt.Errorf("deposit resource: %w", err)
-		}
-		return created, nil
-	}
-
-	total := rec.ItemCount + count
-	updated, err := s.resources.Update(rec.ID, model.UpdateStockpileResourceInput{ItemCount: &total})
-	switch {
-	case err != nil:
-		return model.StockpileResource{}, fmt.Errorf("deposit resource: %w", err)
-	case !updated:
-		return model.StockpileResource{}, fmt.Errorf("%w: resource %d disappeared", ErrNotFound, rec.ID)
-	}
-
-	if err := s.stockpiles.Touch(stockpileID); err != nil {
-		return model.StockpileResource{}, fmt.Errorf("deposit resource: %w", err)
-	}
-
-	rec.ItemCount = total
-	return *rec, nil
+	return rec, nil
 }
 
 func (s *StockpileResourcesService) Withdraw(stockpileID int64, itemID string, count int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	itemID, err := s.validate(stockpileID, itemID, count)
 	if err != nil {
 		return err
 	}
-
-	rec, err := s.find(stockpileID, itemID)
-	if err != nil {
-		return err
-	}
-	if rec == nil {
-		return fmt.Errorf("%w: resource %q in stockpile %d", ErrNotFound, itemID, stockpileID)
-	}
-	if rec.ItemCount < count {
-		return fmt.Errorf("%w: have %d, requested %d", ErrInsufficient, rec.ItemCount, count)
-	}
-
-	rest := rec.ItemCount - count
-	if rest == 0 {
-		if err := s.resources.Delete(rec.ID); err != nil {
-			return fmt.Errorf("withdraw resource: %w", err)
-		}
-		if err := s.stockpiles.Touch(stockpileID); err != nil {
-			return fmt.Errorf("withdraw resource: %w", err)
-		}
-		return nil
-	}
-
-	updated, err := s.resources.Update(rec.ID, model.UpdateStockpileResourceInput{ItemCount: &rest})
-	switch {
-	case err != nil:
-		return fmt.Errorf("withdraw resource: %w", err)
-	case !updated:
-		return fmt.Errorf("%w: resource %d disappeared", ErrNotFound, rec.ID)
-	}
-
-	if err := s.stockpiles.Touch(stockpileID); err != nil {
-		return fmt.Errorf("withdraw resource: %w", err)
+	if err := s.resources.Withdraw(stockpileID, itemID, count); err != nil {
+		return mapRepoError(err)
 	}
 	return nil
 }
 
 func (s *StockpileResourcesService) ListByStockpile(stockpileID int64, query string) ([]model.StockpileResource, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	if stockpileID < 1 {
 		return nil, fmt.Errorf("%w: stockpile id must be positive", ErrInvalidInput)
 	}
@@ -143,7 +80,7 @@ func (s *StockpileResourcesService) ListByStockpile(stockpileID int64, query str
 
 	items, err := s.resources.ListByStockpile(stockpileID)
 	if err != nil {
-		return nil, err
+		return nil, mapRepoError(err)
 	}
 
 	if ql := strings.ToLower(strings.TrimSpace(query)); ql != "" {
@@ -166,8 +103,12 @@ func (s *StockpileResourcesService) ListByStockpile(stockpileID int64, query str
 }
 
 func (s *StockpileResourcesService) filterByQuery(items []model.StockpileResource, ql string) ([]model.StockpileResource, error) {
-	candidates, err := s.reg.AllLocalizations()
-	if err != nil {
+	var candidates []itemmodel.ItemLocalization
+	if err := withRegistryRetry(func() error {
+		var err error
+		candidates, err = s.reg.AllLocalizations()
+		return err
+	}); err != nil {
 		return nil, fmt.Errorf("list candidates: %w", err)
 	}
 
@@ -211,18 +152,59 @@ func (s *StockpileResourcesService) ensureStockpile(id int64) error {
 		return nil
 	case errors.Is(err, sql.ErrNoRows):
 		return fmt.Errorf("%w: stockpile %d", ErrNotFound, id)
+	case errors.Is(err, stockpilesrepo.ErrConflict):
+		return fmt.Errorf("%w: %v", ErrConflict, err)
 	default:
 		return fmt.Errorf("get stockpile %d: %w", id, err)
 	}
 }
 
-func (s *StockpileResourcesService) find(stockpileID int64, itemID string) (*model.StockpileResource, error) {
-	rec, err := s.resources.GetByStockpileAndItem(stockpileID, itemID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
+const (
+	registryMaxAttempts = 20
+	registryBaseBackoff = 10 * time.Millisecond
+	registryMaxBackoff  = 100 * time.Millisecond
+)
+
+func withRegistryRetry(fn func() error) error {
+	for attempt := 0; ; attempt++ {
+		err := fn()
+		if err == nil {
+			return nil
 		}
-		return nil, err
+		if !isSQLiteBusyError(err) {
+			return err
+		}
+		if attempt+1 >= registryMaxAttempts {
+			return fmt.Errorf("%w: %v", ErrConflict, err)
+		}
+		d := registryBaseBackoff << attempt
+		if d <= 0 || d > registryMaxBackoff {
+			d = registryMaxBackoff
+		}
+		time.Sleep(d)
 	}
-	return rec, nil
+}
+
+func isSQLiteBusyError(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	code := se.Code() & 0xff
+	return code == 5 || code == 6
+}
+
+func mapRepoError(err error) error {
+	switch {
+	case errors.Is(err, repo.ErrNotFound):
+		return fmt.Errorf("%w: %v", ErrNotFound, err)
+	case errors.Is(err, repo.ErrInvalidInput):
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	case errors.Is(err, repo.ErrInsufficient):
+		return fmt.Errorf("%w: %v", ErrInsufficient, err)
+	case errors.Is(err, repo.ErrConflict):
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	default:
+		return err
+	}
 }
