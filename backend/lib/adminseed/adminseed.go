@@ -39,12 +39,29 @@ func Run(db *sql.DB) error {
 		return fmt.Errorf("hash admin password: %w", err)
 	}
 
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin admin seed tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := tx.QueryRow("SELECT COUNT(*) FROM users").Scan(&count); err != nil {
+		return fmt.Errorf("count users: %w", err)
+	}
+	if count > 0 {
+		log.Printf("seed admin: users exist, skip")
+		return nil
+	}
+
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := db.Exec(
+	if _, err := tx.Exec(
 		"INSERT INTO users (nickname, password_hash, created_at) VALUES (?, ?, ?)",
 		nickname, string(hash), now,
 	); err != nil {
 		return fmt.Errorf("insert admin user: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit admin seed tx: %w", err)
 	}
 
 	log.Printf("seed admin: создан пользователь %q", nickname)
