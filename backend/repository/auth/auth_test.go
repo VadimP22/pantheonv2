@@ -16,6 +16,16 @@ func newRepo(t *testing.T) (*AuthRepository, *sql.DB) {
 	return New(db), db
 }
 
+func countSessions(t *testing.T, db *sql.DB) int {
+	t.Helper()
+
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&n); err != nil {
+		t.Fatalf("посчитать сессии: %v", err)
+	}
+	return n
+}
+
 func TestCountUsers(t *testing.T) {
 	r, _ := newRepo(t)
 
@@ -79,11 +89,23 @@ func TestCreateUser(t *testing.T) {
 	})
 
 	t.Run("повторный никнейм", func(t *testing.T) {
+		before, err := r.CountUsers()
+		if err != nil {
+			t.Fatalf("CountUsers: %v", err)
+		}
 		if _, err := r.CreateUser("duplicate", "hash"); err != nil {
 			t.Fatalf("первый CreateUser: %v", err)
 		}
-		if _, err := r.CreateUser("duplicate", "hash"); err == nil {
-			t.Fatal("повторный CreateUser с тем же никнеймом не вернул ошибку")
+		_, err = r.CreateUser("duplicate", "hash")
+		if !errors.Is(err, ErrNicknameTaken) {
+			t.Fatalf("повторный CreateUser: err = %v, ожидается ErrNicknameTaken", err)
+		}
+		after, err := r.CountUsers()
+		if err != nil {
+			t.Fatalf("CountUsers: %v", err)
+		}
+		if after != before+1 {
+			t.Fatalf("пользователей = %d, ожидается %d", after, before+1)
 		}
 	})
 }
@@ -110,7 +132,7 @@ func TestGetUserByNickname(t *testing.T) {
 }
 
 func TestCreateSessionAndGetUserBySessionHash(t *testing.T) {
-	r, _ := newRepo(t)
+	r, db := newRepo(t)
 
 	user, err := r.CreateUser("nick", "hash")
 	if err != nil {
@@ -137,6 +159,9 @@ func TestCreateSessionAndGetUserBySessionHash(t *testing.T) {
 
 	if err := r.CreateSession("token-hash", user.ID, expiresAt, now); err == nil {
 		t.Fatal("повторный CreateSession с тем же хешем не вернул ошибку")
+	}
+	if n := countSessions(t, db); n != 1 {
+		t.Fatalf("сессий после дубликата = %d, ожидается 1", n)
 	}
 }
 
@@ -204,4 +229,162 @@ func TestExpiredSessionIsReadable(t *testing.T) {
 	if !exp.Before(time.Now().UTC()) {
 		t.Fatal("сессия должна быть просроченной")
 	}
+}
+
+func TestCreateSessionRequiresExistingUser(t *testing.T) {
+	t.Run("FK выключен", func(t *testing.T) {
+		r, db := newRepo(t)
+		now := time.Now().UTC().Truncate(time.Second)
+
+		err := r.CreateSession("token-hash", 999, now.Add(time.Hour), now)
+		if !errors.Is(err, ErrUserNotFound) {
+			t.Fatalf("CreateSession: err = %v, ожидается ErrUserNotFound", err)
+		}
+		if n := countSessions(t, db); n != 0 {
+			t.Fatalf("сессий = %d, ожидается 0", n)
+		}
+
+		user, err := r.CreateUser("nick", "hash")
+		if err != nil {
+			t.Fatalf("CreateUser: %v", err)
+		}
+		if _, err := db.Exec("DELETE FROM users WHERE id = ?", user.ID); err != nil {
+			t.Fatalf("удалить пользователя: %v", err)
+		}
+		err = r.CreateSession("token-hash-deleted", user.ID, now.Add(time.Hour), now)
+		if !errors.Is(err, ErrUserNotFound) {
+			t.Fatalf("CreateSession удалённого: err = %v, ожидается ErrUserNotFound", err)
+		}
+		if n := countSessions(t, db); n != 0 {
+			t.Fatalf("сессий после удалённого = %d, ожидается 0", n)
+		}
+	})
+
+	t.Run("FK включён", func(t *testing.T) {
+		r, db := newRepo(t)
+		if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
+			t.Fatalf("включить foreign_keys: %v", err)
+		}
+		now := time.Now().UTC().Truncate(time.Second)
+
+		err := r.CreateSession("token-hash", 999, now.Add(time.Hour), now)
+		if !errors.Is(err, ErrUserNotFound) {
+			t.Fatalf("CreateSession: err = %v, ожидается ErrUserNotFound", err)
+		}
+		if n := countSessions(t, db); n != 0 {
+			t.Fatalf("сессий = %d, ожидается 0", n)
+		}
+
+		user, err := r.CreateUser("nick", "hash")
+		if err != nil {
+			t.Fatalf("CreateUser: %v", err)
+		}
+		if err := r.CreateSession("token-hash", user.ID, now.Add(time.Hour), now); err != nil {
+			t.Fatalf("CreateSession существующего: %v", err)
+		}
+		if n := countSessions(t, db); n != 1 {
+			t.Fatalf("сессий = %d, ожидается 1", n)
+		}
+	})
+}
+
+func TestDeleteExpiredSession(t *testing.T) {
+	r, db := newRepo(t)
+	user, err := r.CreateUser("nick", "hash")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	expiresAt := now.Add(time.Hour)
+	if err := r.CreateSession("token-hash", user.ID, expiresAt, now); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	if err := r.DeleteExpiredSession("token-hash", expiresAt.Add(-time.Nanosecond)); err != nil {
+		t.Fatalf("DeleteExpiredSession до срока: %v", err)
+	}
+	if n := countSessions(t, db); n != 1 {
+		t.Fatalf("сессий до срока = %d, ожидается 1", n)
+	}
+
+	if err := r.DeleteExpiredSession("token-hash", expiresAt); err != nil {
+		t.Fatalf("DeleteExpiredSession на границе: %v", err)
+	}
+	if n := countSessions(t, db); n != 0 {
+		t.Fatalf("сессий на границе = %d, ожидается 0", n)
+	}
+
+	if err := r.DeleteExpiredSession("token-hash", expiresAt); err != nil {
+		t.Fatalf("повторный DeleteExpiredSession: %v", err)
+	}
+	if err := r.DeleteExpiredSession("нет-такого", expiresAt); err != nil {
+		t.Fatalf("DeleteExpiredSession неизвестного токена: %v", err)
+	}
+}
+
+func TestDeleteOrphanSession(t *testing.T) {
+	t.Run("осиротевшая сессия при FK выключен", func(t *testing.T) {
+		r, db := newRepo(t)
+		user, err := r.CreateUser("nick", "hash")
+		if err != nil {
+			t.Fatalf("CreateUser: %v", err)
+		}
+		now := time.Now().UTC().Truncate(time.Second)
+		if err := r.CreateSession("token-hash", user.ID, now.Add(time.Hour), now); err != nil {
+			t.Fatalf("CreateSession: %v", err)
+		}
+		if _, err := db.Exec("DELETE FROM users WHERE id = ?", user.ID); err != nil {
+			t.Fatalf("удалить пользователя: %v", err)
+		}
+		if n := countSessions(t, db); n != 1 {
+			t.Fatalf("сессий до очистки = %d, ожидается 1", n)
+		}
+
+		if err := r.DeleteOrphanSession("token-hash"); err != nil {
+			t.Fatalf("DeleteOrphanSession: %v", err)
+		}
+		if n := countSessions(t, db); n != 0 {
+			t.Fatalf("сессий после очистки = %d, ожидается 0", n)
+		}
+		if err := r.DeleteOrphanSession("token-hash"); err != nil {
+			t.Fatalf("повторный DeleteOrphanSession: %v", err)
+		}
+	})
+
+	t.Run("неизвестный токен не пишет", func(t *testing.T) {
+		r, db := newRepo(t)
+		if _, err := db.Exec("PRAGMA query_only = ON"); err != nil {
+			t.Fatalf("включить query_only: %v", err)
+		}
+		if err := r.DeleteOrphanSession("нет-такого"); err != nil {
+			t.Fatalf("DeleteOrphanSession неизвестного токена: %v", err)
+		}
+		if _, err := db.Exec("PRAGMA query_only = OFF"); err != nil {
+			t.Fatalf("выключить query_only: %v", err)
+		}
+	})
+
+	t.Run("сессия существующего пользователя сохраняется", func(t *testing.T) {
+		r, db := newRepo(t)
+		user, err := r.CreateUser("nick", "hash")
+		if err != nil {
+			t.Fatalf("CreateUser: %v", err)
+		}
+		now := time.Now().UTC().Truncate(time.Second)
+		if err := r.CreateSession("token-hash", user.ID, now.Add(time.Hour), now); err != nil {
+			t.Fatalf("CreateSession: %v", err)
+		}
+		if _, err := db.Exec("PRAGMA query_only = ON"); err != nil {
+			t.Fatalf("включить query_only: %v", err)
+		}
+		if err := r.DeleteOrphanSession("token-hash"); err != nil {
+			t.Fatalf("DeleteOrphanSession существующей сессии: %v", err)
+		}
+		if _, err := db.Exec("PRAGMA query_only = OFF"); err != nil {
+			t.Fatalf("выключить query_only: %v", err)
+		}
+		if n := countSessions(t, db); n != 1 {
+			t.Fatalf("сессий = %d, ожидается 1", n)
+		}
+	})
 }
