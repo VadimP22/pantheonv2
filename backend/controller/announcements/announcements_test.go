@@ -1,30 +1,46 @@
 package announcements
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 
+	ctrlmarkrepo "backend/controller/markdown_files"
 	"backend/dto"
 	"backend/internal/testdb"
 	annrepo "backend/repository/announcements"
 	markrepo "backend/repository/markdown_files"
 	svc "backend/services/announcements"
+	marksvc "backend/services/markdown_files"
 )
 
 func newTestMux(t *testing.T) (*http.ServeMux, *sql.DB) {
 	t.Helper()
 
+	mux, db, _ := newTestMuxWithDir(t)
+	return mux, db
+}
+
+func newTestMuxWithDir(t *testing.T) (*http.ServeMux, *sql.DB, string) {
+	t.Helper()
+
 	db := testdb.New(t)
-	ctrl := New(svc.New(annrepo.New(db), markrepo.New(db, t.TempDir())))
+	dir := t.TempDir()
+	markdownRepo := markrepo.New(db, dir)
+	ctrl := New(svc.New(annrepo.New(db), markdownRepo))
+	markdownCtrl := ctrlmarkrepo.New(marksvc.New(markdownRepo))
 	mux := http.NewServeMux()
 	ctrl.Register(mux)
-	return mux, db
+	markdownCtrl.Register(mux)
+	return mux, db, dir
 }
 
 func do(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
@@ -49,7 +65,8 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 func insertMarkdown(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 
-	res, err := db.Exec(`INSERT INTO markdown_files (file_hash) VALUES ('x')`)
+	sum := sha256.Sum256([]byte("content"))
+	res, err := db.Exec(`INSERT INTO markdown_files (file_hash) VALUES (?)`, hex.EncodeToString(sum[:]))
 	if err != nil {
 		t.Fatalf("вставить markdown-файл: %v", err)
 	}
@@ -139,6 +156,105 @@ func TestAnnouncementsCreate(t *testing.T) {
 	})
 }
 
+func TestAnnouncementsCreateWithContent(t *testing.T) {
+	t.Run("успешное создание с markdown", func(t *testing.T) {
+		mux, db, _ := newTestMuxWithDir(t)
+
+		rec := do(t, mux, http.MethodPost, "/api/announcements", `{"title":"Новость","description":"Описание","content":"# Текст"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusCreated, rec.Body.String())
+		}
+		got := decode[dto.AnnouncementDTO](t, rec)
+		if got.ID == 0 || got.MarkdownFileID == 0 || got.Title != "Новость" || got.Description != "Описание" {
+			t.Fatalf("ответ = %+v", got)
+		}
+
+		mdRec := do(t, mux, http.MethodGet, "/api/markdownfiles/"+itoa(got.MarkdownFileID), "")
+		if mdRec.Code != http.StatusOK {
+			t.Fatalf("статус markdown = %d, ожидается %d", mdRec.Code, http.StatusOK)
+		}
+		md := decode[dto.MarkdownFileDTO](t, mdRec)
+		if md.ID != got.MarkdownFileID || md.Content != "# Текст" {
+			t.Fatalf("markdown = %+v", md)
+		}
+
+		var announcements, markdownFiles int
+		if err := db.QueryRow("SELECT COUNT(*) FROM announcements").Scan(&announcements); err != nil {
+			t.Fatalf("посчитать объявления: %v", err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files").Scan(&markdownFiles); err != nil {
+			t.Fatalf("посчитать markdown-строки: %v", err)
+		}
+		if announcements != 1 || markdownFiles != 1 {
+			t.Fatalf("announcements=%d markdown_files=%d", announcements, markdownFiles)
+		}
+	})
+
+	t.Run("пустой content допустим", func(t *testing.T) {
+		mux, _, _ := newTestMuxWithDir(t)
+
+		rec := do(t, mux, http.MethodPost, "/api/announcements", `{"title":"Новость","content":""}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusCreated, rec.Body.String())
+		}
+		got := decode[dto.AnnouncementDTO](t, rec)
+		mdRec := do(t, mux, http.MethodGet, "/api/markdownfiles/"+itoa(got.MarkdownFileID), "")
+		if mdRec.Code != http.StatusOK {
+			t.Fatalf("статус markdown = %d", mdRec.Code)
+		}
+		md := decode[dto.MarkdownFileDTO](t, mdRec)
+		if md.Content != "" {
+			t.Fatalf("content = %q, ожидается пустая строка", md.Content)
+		}
+	})
+
+	t.Run("оба поля запрещены", func(t *testing.T) {
+		mux, db, _ := newTestMuxWithDir(t)
+		mdID := insertMarkdown(t, db)
+		body := `{"title":"Новость","markdown_file_id":` + itoa(mdID) + `,"content":"x"}`
+		rec := do(t, mux, http.MethodPost, "/api/announcements", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("ни одно поле не задано", func(t *testing.T) {
+		mux, _, _ := newTestMuxWithDir(t)
+		rec := do(t, mux, http.MethodPost, "/api/announcements", `{"title":"Новость"}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("ошибка вставки объявления очищает markdown", func(t *testing.T) {
+		mux, db, dir := newTestMuxWithDir(t)
+		if _, err := db.Exec("CREATE TRIGGER fail_announcement_insert BEFORE INSERT ON announcements BEGIN SELECT RAISE(ABORT, 'fail'); END"); err != nil {
+			t.Fatalf("создать триггер: %v", err)
+		}
+		rec := do(t, mux, http.MethodPost, "/api/announcements", `{"title":"Новость","content":"# Текст"}`)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+		}
+		var announcements, markdownFiles int
+		if err := db.QueryRow("SELECT COUNT(*) FROM announcements").Scan(&announcements); err != nil {
+			t.Fatalf("посчитать объявления: %v", err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files").Scan(&markdownFiles); err != nil {
+			t.Fatalf("посчитать markdown-строки: %v", err)
+		}
+		if announcements != 0 || markdownFiles != 0 {
+			t.Fatalf("announcements=%d markdown_files=%d", announcements, markdownFiles)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("прочитать каталог: %v", err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("остались файлы: %v", entries)
+		}
+	})
+}
+
 func TestAnnouncementsGet(t *testing.T) {
 	mux, db := newTestMux(t)
 	mdID := insertMarkdown(t, db)
@@ -192,6 +308,20 @@ func TestAnnouncementsUpdate(t *testing.T) {
 
 	t.Run("не найдено", func(t *testing.T) {
 		rec := do(t, mux, http.MethodPut, "/api/announcements/999", `{"title":"x"}`)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("неизвестный markdown у существующего объявления", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/announcements/"+itoa(id), `{"markdown_file_id":999}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("отсутствуют и объявление, и markdown", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/announcements/999", `{"markdown_file_id":999}`)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}

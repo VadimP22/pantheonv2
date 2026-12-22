@@ -90,8 +90,9 @@ func TestUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if updated.Content != "новое" {
-		t.Fatalf("Update.Content = %q, ожидается новое", updated.Content)
+	wantHash := hashHex("новое")
+	if updated.Content != "новое" || updated.FileHash != wantHash {
+		t.Fatalf("Update = %+v, ожидается Content=новое FileHash=%q", updated, wantHash)
 	}
 
 	got, err := svc.GetByID(created.ID)
@@ -101,8 +102,8 @@ func TestUpdate(t *testing.T) {
 	if got.Content != "новое" {
 		t.Fatalf("после Update Content = %q, ожидается новое", got.Content)
 	}
-	if got.FileHash != created.FileHash {
-		t.Fatalf("FileHash изменился: %q -> %q", created.FileHash, got.FileHash)
+	if got.FileHash != wantHash {
+		t.Fatalf("FileHash после Update = %q, ожидается %q", got.FileHash, wantHash)
 	}
 }
 
@@ -111,5 +112,50 @@ func TestUpdateNotFound(t *testing.T) {
 
 	if _, err := svc.Update(999, model.UpdateMarkdownFileInput{Content: "x"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ожидалась ErrNotFound, получено %v", err)
+	}
+}
+
+func TestGetByIDRepairsLegacyHashMismatch(t *testing.T) {
+	svc, dir := newEnv(t)
+	originalContent := "исходное"
+	actualContent := "новое полное содержимое"
+	originalHash := hashHex(originalContent)
+	actualHash := hashHex(actualContent)
+
+	created, err := svc.Create(model.CreateMarkdownFileInput{Content: originalContent})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, originalHash+".md"), []byte(actualContent), 0o644); err != nil {
+		t.Fatalf("смоделировать legacy-порчу: %v", err)
+	}
+
+	got, err := svc.GetByID(created.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.FileHash != actualHash || got.Content != actualContent {
+		t.Fatalf("GetByID = %+v, ожидается FileHash=%q Content=%q", got, actualHash, actualContent)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, actualHash+".md"))
+	if err != nil {
+		t.Fatalf("прочитать восстановленный файл: %v", err)
+	}
+	if string(data) != actualContent {
+		t.Fatalf("содержимое восстановленного файла = %q", string(data))
+	}
+	again, err := svc.GetByID(created.ID)
+	if err != nil {
+		t.Fatalf("повторный GetByID: %v", err)
+	}
+	if again != got {
+		t.Fatalf("повторный GetByID = %+v, ожидается %+v", again, got)
+	}
+	updated, err := svc.Update(created.ID, model.UpdateMarkdownFileInput{Content: "после"})
+	if err != nil {
+		t.Fatalf("Update после восстановления: %v", err)
+	}
+	if updated.FileHash != hashHex("после") || updated.Content != "после" {
+		t.Fatalf("Update = %+v", updated)
 	}
 }

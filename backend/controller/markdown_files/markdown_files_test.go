@@ -1,10 +1,15 @@
 package markdown_files
 
 import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,11 +23,24 @@ import (
 func newTestMux(t *testing.T) *http.ServeMux {
 	t.Helper()
 
+	mux, _, _ := newTestMuxWithEnv(t)
+	return mux
+}
+
+func newTestMuxWithEnv(t *testing.T) (*http.ServeMux, *sql.DB, string) {
+	t.Helper()
+
 	db := testdb.New(t)
-	ctrl := New(svc.New(repo.New(db, t.TempDir())))
+	dir := t.TempDir()
+	ctrl := New(svc.New(repo.New(db, dir)))
 	mux := http.NewServeMux()
 	ctrl.Register(mux)
-	return mux
+	return mux, db, dir
+}
+
+func hashHex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 func do(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
@@ -119,12 +137,86 @@ func TestMarkdownUpdate(t *testing.T) {
 		if got.Content != "новое" {
 			t.Fatalf("content = %q, ожидается новое", got.Content)
 		}
+
+		getRec := do(t, mux, http.MethodGet, "/api/markdownfiles/"+itoa(id), "")
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("статус GET = %d, ожидается %d", getRec.Code, http.StatusOK)
+		}
+		gotAfter := decode[dto.MarkdownFileDTO](t, getRec)
+		if gotAfter.Content != "новое" {
+			t.Fatalf("GET после update: content = %q, ожидается новое", gotAfter.Content)
+		}
 	})
 
 	t.Run("не найден", func(t *testing.T) {
 		rec := do(t, mux, http.MethodPut, "/api/markdownfiles/999", `{"content":"x"}`)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+}
+
+func TestMarkdownGetRepairsLegacyRow(t *testing.T) {
+	mux, db, dir := newTestMuxWithEnv(t)
+	originalContent := "исходное"
+	actualContent := "новое полное содержимое"
+	originalHash := hashHex(originalContent)
+	actualHash := hashHex(actualContent)
+
+	created := do(t, mux, http.MethodPost, "/api/markdownfiles", `{"content":"`+originalContent+`"}`)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("статус создания = %d, ожидается %d", created.Code, http.StatusCreated)
+	}
+	id := decode[dto.MarkdownFileDTO](t, created).ID
+	if err := os.WriteFile(filepath.Join(dir, originalHash+".md"), []byte(actualContent), 0o644); err != nil {
+		t.Fatalf("смоделировать legacy-порчу: %v", err)
+	}
+
+	t.Run("GET возвращает восстановленное содержимое", func(t *testing.T) {
+		rec := do(t, mux, http.MethodGet, "/api/markdownfiles/"+itoa(id), "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		got := decode[dto.MarkdownFileDTO](t, rec)
+		if got.ID != id || got.Content != actualContent {
+			t.Fatalf("ответ = %+v, ожидается Content=%q", got, actualContent)
+		}
+	})
+
+	t.Run("строка и файл восстановлены", func(t *testing.T) {
+		var fileHash string
+		if err := db.QueryRow("SELECT file_hash FROM markdown_files WHERE id = ?", id).Scan(&fileHash); err != nil {
+			t.Fatalf("прочитать file_hash: %v", err)
+		}
+		if fileHash != actualHash {
+			t.Fatalf("file_hash = %q, ожидается %q", fileHash, actualHash)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, actualHash+".md"))
+		if err != nil {
+			t.Fatalf("прочитать восстановленный файл: %v", err)
+		}
+		if string(data) != actualContent {
+			t.Fatalf("содержимое файла = %q, ожидается %q", string(data), actualContent)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("прочитать каталог: %v", err)
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".tmp-") {
+				t.Fatalf("остался temp-файл: %q", entry.Name())
+			}
+		}
+	})
+
+	t.Run("повторный GET согласован", func(t *testing.T) {
+		rec := do(t, mux, http.MethodGet, "/api/markdownfiles/"+itoa(id), "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		got := decode[dto.MarkdownFileDTO](t, rec)
+		if got.Content != actualContent {
+			t.Fatalf("content = %q, ожидается %q", got.Content, actualContent)
 		}
 	})
 }

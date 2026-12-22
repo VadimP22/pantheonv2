@@ -1,7 +1,9 @@
 package announcements
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -25,17 +27,6 @@ func New(r *repo.AnnouncementRepository, markdown *markrepo.MarkdownFileReposito
 	return &AnnouncementService{repo: r, markdown: markdown}
 }
 
-func (s *AnnouncementService) ensureMarkdownExists(markdownFileID int64) error {
-	exists, err := s.markdown.Exists(markdownFileID)
-	if err != nil {
-		return fmt.Errorf("check markdown file %d: %w", markdownFileID, err)
-	}
-	if !exists {
-		return fmt.Errorf("%w: unknown markdown file %d", ErrInvalidInput, markdownFileID)
-	}
-	return nil
-}
-
 func (s *AnnouncementService) List() ([]model.Announcement, error) {
 	return s.repo.List()
 }
@@ -55,37 +46,125 @@ func (s *AnnouncementService) Create(in model.CreateAnnouncementInput) (model.An
 	if strings.TrimSpace(in.Title) == "" {
 		return model.Announcement{}, fmt.Errorf("%w: title is required", ErrInvalidInput)
 	}
-	if err := s.ensureMarkdownExists(in.MarkdownFileID); err != nil {
+
+	var result model.Announcement
+	err := s.markdown.WithWriteLock(func(lm *markrepo.LockedMarkdownFileRepository) error {
+		return s.repo.WithTx(func(tx *sql.Tx) error {
+			id, err := s.repo.CreateTx(tx, in)
+			if err != nil {
+				if errors.Is(err, repo.ErrMarkdownFileNotFound) {
+					return fmt.Errorf("%w: unknown markdown file %d", ErrInvalidInput, in.MarkdownFileID)
+				}
+				return fmt.Errorf("create announcement: %w", err)
+			}
+			a, err := s.repo.GetByIDTx(tx, id)
+			if err != nil {
+				return fmt.Errorf("get created announcement %d: %w", id, err)
+			}
+			result = *a
+			return nil
+		})
+	})
+	if err != nil {
 		return model.Announcement{}, err
 	}
+	return result, nil
+}
 
-	id, err := s.repo.Create(in)
-	if err != nil {
-		return model.Announcement{}, fmt.Errorf("create announcement: %w", err)
+func (s *AnnouncementService) CreateWithMarkdownContent(title, description, content string) (model.Announcement, error) {
+	if strings.TrimSpace(title) == "" {
+		return model.Announcement{}, fmt.Errorf("%w: title is required", ErrInvalidInput)
 	}
-	return s.GetByID(id)
+
+	hash := sha256Hex(content)
+	var result model.Announcement
+	err := s.markdown.WithWriteLock(func(lm *markrepo.LockedMarkdownFileRepository) error {
+		created := false
+		var txErr error
+		func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					if created {
+						_ = lm.CleanupNewFile(hash)
+					}
+					panic(rec)
+				}
+			}()
+			txErr = s.repo.WithTx(func(tx *sql.Tx) error {
+				markdownID, err := lm.CreateTx(tx, hash, content, &created)
+				if err != nil {
+					return fmt.Errorf("create markdown file: %w", err)
+				}
+				announcementID, err := s.repo.CreateTx(tx, model.CreateAnnouncementInput{
+					Title:          title,
+					Description:    description,
+					MarkdownFileID: markdownID,
+				})
+				if err != nil {
+					if errors.Is(err, repo.ErrMarkdownFileNotFound) {
+						return fmt.Errorf("%w: unknown markdown file %d", ErrInvalidInput, markdownID)
+					}
+					return fmt.Errorf("create announcement: %w", err)
+				}
+				a, err := s.repo.GetByIDTx(tx, announcementID)
+				if err != nil {
+					return fmt.Errorf("get created announcement %d: %w", announcementID, err)
+				}
+				result = *a
+				return nil
+			})
+		}()
+		if txErr != nil {
+			if created {
+				if cleanupErr := lm.CleanupNewFile(hash); cleanupErr != nil {
+					return fmt.Errorf("create announcement with markdown: %w", errors.Join(txErr, cleanupErr))
+				}
+			}
+			return txErr
+		}
+		return nil
+	})
+	if err != nil {
+		return model.Announcement{}, err
+	}
+	return result, nil
 }
 
 func (s *AnnouncementService) Update(id int64, in model.UpdateAnnouncementInput) (model.Announcement, error) {
 	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
 		return model.Announcement{}, fmt.Errorf("%w: title is required", ErrInvalidInput)
 	}
-	if in.MarkdownFileID != nil {
-		if err := s.ensureMarkdownExists(*in.MarkdownFileID); err != nil {
-			return model.Announcement{}, err
-		}
-	}
 
-	updated, err := s.repo.Update(id, in)
-	switch {
-	case errors.Is(err, repo.ErrNoUpdateFields):
-		return model.Announcement{}, ErrInvalidInput
-	case err != nil:
-		return model.Announcement{}, fmt.Errorf("update announcement %d: %w", id, err)
-	case !updated:
-		return model.Announcement{}, ErrNotFound
+	var result model.Announcement
+	err := s.markdown.WithWriteLock(func(lm *markrepo.LockedMarkdownFileRepository) error {
+		return s.repo.WithTx(func(tx *sql.Tx) error {
+			updated, err := s.repo.UpdateTx(tx, id, in)
+			switch {
+			case errors.Is(err, repo.ErrNoUpdateFields):
+				return ErrInvalidInput
+			case errors.Is(err, repo.ErrMarkdownFileNotFound):
+				var markdownID int64
+				if in.MarkdownFileID != nil {
+					markdownID = *in.MarkdownFileID
+				}
+				return fmt.Errorf("%w: unknown markdown file %d", ErrInvalidInput, markdownID)
+			case err != nil:
+				return fmt.Errorf("update announcement %d: %w", id, err)
+			case !updated:
+				return ErrNotFound
+			}
+			a, err := s.repo.GetByIDTx(tx, id)
+			if err != nil {
+				return fmt.Errorf("get updated announcement %d: %w", id, err)
+			}
+			result = *a
+			return nil
+		})
+	})
+	if err != nil {
+		return model.Announcement{}, err
 	}
-	return s.GetByID(id)
+	return result, nil
 }
 
 func (s *AnnouncementService) Delete(id int64) error {
@@ -97,4 +176,9 @@ func (s *AnnouncementService) Delete(id int64) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
