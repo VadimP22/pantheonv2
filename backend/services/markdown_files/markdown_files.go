@@ -45,6 +45,7 @@ func (s *MarkdownFileService) GetByID(id int64) (model.MarkdownFile, error) {
 }
 
 func (s *MarkdownFileService) Update(id int64, in model.UpdateMarkdownFileInput) (model.MarkdownFile, error) {
+	newHash := sha256Hex(in.Content)
 	found, err := s.repo.Update(id, in.Content)
 	if err != nil {
 		return model.MarkdownFile{}, fmt.Errorf("update markdown file %d: %w", id, err)
@@ -52,7 +53,7 @@ func (s *MarkdownFileService) Update(id int64, in model.UpdateMarkdownFileInput)
 	if !found {
 		return model.MarkdownFile{}, ErrNotFound
 	}
-	return model.MarkdownFile{ID: id, Content: in.Content}, nil
+	return model.MarkdownFile{ID: id, FileHash: newHash, Content: in.Content}, nil
 }
 
 func sha256Hex(s string) string {

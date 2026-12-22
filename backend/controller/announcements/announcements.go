@@ -2,6 +2,7 @@ package announcements
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"backend/dto"
@@ -63,7 +64,22 @@ func (c *AnnouncementsController) handleCreate(w http.ResponseWriter, r *http.Re
 		lib.WriteError(w, http.StatusBadRequest, err)
 		return
 	}
-	m, err := c.svc.Create(toCreateModel(in))
+	var (
+		m   model.Announcement
+		err error
+	)
+	switch {
+	case in.Content != nil && in.MarkdownFileID != nil:
+		writeServiceError(w, fmt.Errorf("%w: specify either content or markdown_file_id", svc.ErrInvalidInput))
+		return
+	case in.Content != nil:
+		m, err = c.svc.CreateWithMarkdownContent(in.Title, in.Description, *in.Content)
+	case in.MarkdownFileID != nil:
+		m, err = c.svc.Create(toCreateModel(in))
+	default:
+		writeServiceError(w, fmt.Errorf("%w: content or markdown_file_id is required", svc.ErrInvalidInput))
+		return
+	}
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -132,10 +148,14 @@ func toDTOList(items []model.Announcement) []dto.AnnouncementDTO {
 }
 
 func toCreateModel(in dto.CreateAnnouncementInputDTO) model.CreateAnnouncementInput {
+	var markdownFileID int64
+	if in.MarkdownFileID != nil {
+		markdownFileID = *in.MarkdownFileID
+	}
 	return model.CreateAnnouncementInput{
 		Title:          in.Title,
 		Description:    in.Description,
-		MarkdownFileID: in.MarkdownFileID,
+		MarkdownFileID: markdownFileID,
 	}
 }
 
