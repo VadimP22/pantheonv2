@@ -28,8 +28,17 @@ var (
 	ErrInvalidInput       = errors.New("auth: invalid input")
 )
 
+type authRepository interface {
+	GetUserByNickname(nickname string) (*model.User, error)
+	CreateSession(tokenHash string, userID int64, expiresAt, createdAt time.Time) error
+	GetUserBySessionHash(tokenHash string) (*model.User, time.Time, error)
+	DeleteSession(tokenHash string) error
+	DeleteExpiredSession(tokenHash string, now time.Time) error
+	DeleteOrphanSession(tokenHash string) error
+}
+
 type AuthService struct {
-	repo *repo.AuthRepository
+	repo authRepository
 }
 
 func New(r *repo.AuthRepository) *AuthService {
@@ -65,6 +74,9 @@ func (s *AuthService) Login(in model.LoginInput) (model.User, string, time.Time,
 	}
 	expiresAt := now.Add(ttl)
 	if err := s.repo.CreateSession(hashToken(token), user.ID, expiresAt, now); err != nil {
+		if errors.Is(err, repo.ErrUserNotFound) {
+			return model.User{}, "", time.Time{}, ErrInvalidCredentials
+		}
 		return model.User{}, "", time.Time{}, fmt.Errorf("create session: %w", err)
 	}
 
@@ -79,12 +91,14 @@ func (s *AuthService) Me(token string) (model.User, error) {
 	user, expiresAt, err := s.repo.GetUserBySessionHash(hash)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			_ = s.repo.DeleteOrphanSession(hash)
 			return model.User{}, ErrUnauthorized
 		}
 		return model.User{}, fmt.Errorf("get session: %w", err)
 	}
-	if !time.Now().UTC().Before(expiresAt) {
-		if err := s.repo.DeleteSession(hash); err != nil {
+	now := time.Now().UTC()
+	if !now.Before(expiresAt) {
+		if err := s.repo.DeleteExpiredSession(hash, now); err != nil {
 			return model.User{}, fmt.Errorf("delete expired session: %w", err)
 		}
 		return model.User{}, ErrUnauthorized

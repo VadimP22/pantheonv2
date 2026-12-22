@@ -3,19 +3,18 @@ package task_participants
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"backend/internal/testdb"
 	participantsrepo "backend/repository/task_participants"
-	tasksrepo "backend/repository/tasks"
-	svctasks "backend/services/tasks"
 )
 
 func newEnv(t *testing.T) (*TaskParticipantsService, *sql.DB) {
 	t.Helper()
 	db := testdb.New(t)
-	tasksSvc := svctasks.New(tasksrepo.New(db), nil, nil, nil)
-	return New(participantsrepo.New(db), tasksSvc), db
+	return New(participantsrepo.New(db), nil), db
 }
 
 func seedTask(t *testing.T, db *sql.DB, deleted int) int64 {
@@ -32,6 +31,28 @@ func seedTask(t *testing.T, db *sql.DB, deleted int) int64 {
 		t.Fatalf("id задачи: %v", err)
 	}
 	return id
+}
+
+func seedUser(t *testing.T, db *sql.DB, id int64) int64 {
+	t.Helper()
+	if _, err := db.Exec(
+		"INSERT INTO users (id, nickname, password_hash, created_at) VALUES (?, ?, 'x', ?)",
+		id, fmt.Sprintf("user-%d", id), time.Now().UTC().Format(time.RFC3339),
+	); err != nil {
+		t.Fatalf("засеять пользователя %d: %v", id, err)
+	}
+	return id
+}
+
+func countRows(t *testing.T, db *sql.DB, taskID int64) int64 {
+	t.Helper()
+	var n int64
+	if err := db.QueryRow(
+		"SELECT COUNT(*) FROM task_participants WHERE task_id = ?", taskID,
+	).Scan(&n); err != nil {
+		t.Fatalf("посчитать строки участия: %v", err)
+	}
+	return n
 }
 
 func taskCalls() []struct {
@@ -99,15 +120,77 @@ func TestInvalidUser(t *testing.T) {
 	}
 }
 
-func TestHappyPath(t *testing.T) {
+func TestMissingUser(t *testing.T) {
 	svc, db := newEnv(t)
 	id := seedTask(t, db, 0)
 
-	if err := svc.Join(id, 7); err != nil {
+	if err := svc.Join(id, 999); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+	}
+
+	n, err := svc.Count(id)
+	if err != nil || n != 0 {
+		t.Fatalf("Count = %d (err=%v), ожидается 0", n, err)
+	}
+
+	ok, err := svc.IsParticipant(id, 999)
+	if err != nil {
+		t.Fatalf("IsParticipant: %v", err)
+	}
+	if ok {
+		t.Fatal("IsParticipant = true для отсутствующего пользователя")
+	}
+
+	if rows := countRows(t, db, id); rows != 0 {
+		t.Fatalf("строк участия = %d, ожидается 0", rows)
+	}
+}
+
+func TestOrphanParticipant(t *testing.T) {
+	svc, db := newEnv(t)
+	id := seedTask(t, db, 0)
+
+	if _, err := db.Exec(
+		"INSERT INTO task_participants (task_id, user_id) VALUES (?, ?)", id, 999,
+	); err != nil {
+		t.Fatalf("вставить осиротевшую строку: %v", err)
+	}
+
+	ok, err := svc.IsParticipant(id, 999)
+	if err != nil {
+		t.Fatalf("IsParticipant: %v", err)
+	}
+	if ok {
+		t.Fatal("IsParticipant = true для осиротевшей строки")
+	}
+
+	n, err := svc.Count(id)
+	if err != nil || n != 0 {
+		t.Fatalf("Count = %d (err=%v), ожидается 0", n, err)
+	}
+
+	if err := svc.Leave(id, 999); err != nil {
+		t.Fatalf("Leave осиротевшей строки: %v", err)
+	}
+	if rows := countRows(t, db, id); rows != 0 {
+		t.Fatalf("строк участия = %d, ожидается 0", rows)
+	}
+
+	if err := svc.Leave(id, 999); err != nil {
+		t.Fatalf("повторный Leave: %v", err)
+	}
+}
+
+func TestHappyPath(t *testing.T) {
+	svc, db := newEnv(t)
+	id := seedTask(t, db, 0)
+	userID := seedUser(t, db, 7)
+
+	if err := svc.Join(id, userID); err != nil {
 		t.Fatalf("Join: %v", err)
 	}
 
-	ok, err := svc.IsParticipant(id, 7)
+	ok, err := svc.IsParticipant(id, userID)
 	if err != nil {
 		t.Fatalf("IsParticipant: %v", err)
 	}
@@ -119,11 +202,11 @@ func TestHappyPath(t *testing.T) {
 		t.Fatalf("Count = %d (err=%v), ожидается 1", n, err)
 	}
 
-	if err := svc.Leave(id, 7); err != nil {
+	if err := svc.Leave(id, userID); err != nil {
 		t.Fatalf("Leave: %v", err)
 	}
 
-	ok, err = svc.IsParticipant(id, 7)
+	ok, err = svc.IsParticipant(id, userID)
 	if err != nil {
 		t.Fatalf("IsParticipant: %v", err)
 	}
@@ -139,24 +222,85 @@ func TestHappyPath(t *testing.T) {
 func TestIdempotent(t *testing.T) {
 	svc, db := newEnv(t)
 	id := seedTask(t, db, 0)
+	userID := seedUser(t, db, 7)
 
-	if err := svc.Join(id, 7); err != nil {
+	if err := svc.Join(id, userID); err != nil {
 		t.Fatalf("первый Join: %v", err)
 	}
-	if err := svc.Join(id, 7); err != nil {
+	if err := svc.Join(id, userID); err != nil {
 		t.Fatalf("повторный Join: %v", err)
 	}
 	if n, err := svc.Count(id); err != nil || n != 1 {
 		t.Fatalf("Count после двух Join = %d (err=%v), ожидается 1", n, err)
 	}
 
-	if err := svc.Leave(id, 7); err != nil {
+	if err := svc.Leave(id, userID); err != nil {
 		t.Fatalf("первый Leave: %v", err)
 	}
-	if err := svc.Leave(id, 7); err != nil {
+	if err := svc.Leave(id, userID); err != nil {
 		t.Fatalf("повторный Leave: %v", err)
 	}
 	if n, err := svc.Count(id); err != nil || n != 0 {
 		t.Fatalf("Count после двух Leave = %d (err=%v), ожидается 0", n, err)
+	}
+}
+
+func TestConcurrentJoinWithSoftDelete(t *testing.T) {
+	svc, db := newEnv(t)
+	userID := seedUser(t, db, 7)
+
+	for i := 0; i < 10; i++ {
+		taskID := seedTask(t, db, 0)
+
+		joinCh := make(chan error, 1)
+		deleteCh := make(chan error, 1)
+
+		go func() {
+			joinCh <- svc.Join(taskID, userID)
+		}()
+		go func() {
+			tx, err := db.Begin()
+			if err != nil {
+				deleteCh <- err
+				return
+			}
+			if _, err := tx.Exec(
+				"UPDATE tasks SET deleted = 1 WHERE id = ? AND deleted = 0", taskID,
+			); err != nil {
+				_ = tx.Rollback()
+				deleteCh <- err
+				return
+			}
+			if _, err := tx.Exec(
+				"DELETE FROM task_participants WHERE task_id = ?", taskID,
+			); err != nil {
+				_ = tx.Rollback()
+				deleteCh <- err
+				return
+			}
+			deleteCh <- tx.Commit()
+		}()
+
+		joinErr := <-joinCh
+		deleteErr := <-deleteCh
+
+		if joinErr != nil && !errors.Is(joinErr, ErrNotFound) {
+			t.Fatalf("итерация %d: Join вернул %v", i, joinErr)
+		}
+		if deleteErr != nil {
+			t.Fatalf("итерация %d: транзакция удаления: %v", i, deleteErr)
+		}
+		if rows := countRows(t, db, taskID); rows != 0 {
+			t.Fatalf("итерация %d: строк участия у удалённой задачи = %d", i, rows)
+		}
+		if _, err := svc.Count(taskID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("итерация %d: Count: ожидалась ErrNotFound, получено %v", i, err)
+		}
+		if _, err := svc.IsParticipant(taskID, userID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("итерация %d: IsParticipant: ожидалась ErrNotFound, получено %v", i, err)
+		}
+		if err := svc.Leave(taskID, userID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("итерация %d: Leave: ожидалась ErrNotFound, получено %v", i, err)
+		}
 	}
 }

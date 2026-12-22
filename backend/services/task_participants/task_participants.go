@@ -15,57 +15,67 @@ var (
 )
 
 type TaskParticipantsService struct {
-	repo  *repo.TaskParticipantsRepository
-	tasks *svctasks.TasksService
+	repo *repo.TaskParticipantsRepository
 }
 
-func New(r *repo.TaskParticipantsRepository, tasks *svctasks.TasksService) *TaskParticipantsService {
-	return &TaskParticipantsService{repo: r, tasks: tasks}
+func New(r *repo.TaskParticipantsRepository, _ *svctasks.TasksService) *TaskParticipantsService {
+	return &TaskParticipantsService{repo: r}
 }
 
-func (s *TaskParticipantsService) ensureTaskExists(taskID int64) error {
-	if _, err := s.tasks.GetByID(taskID); err != nil {
-		if errors.Is(err, svctasks.ErrNotFound) {
-			return fmt.Errorf("%w: unknown task %d", ErrNotFound, taskID)
-		}
-		return fmt.Errorf("check task %d: %w", taskID, err)
+func mapTaskError(taskID int64, err error) error {
+	if errors.Is(err, repo.ErrTaskNotFound) {
+		return fmt.Errorf("%w: unknown task %d", ErrNotFound, taskID)
 	}
-	return nil
+	return err
+}
+
+func mapUserError(userID int64, err error) error {
+	if errors.Is(err, repo.ErrUserNotFound) {
+		return fmt.Errorf("%w: unknown user %d", ErrInvalidInput, userID)
+	}
+	return err
 }
 
 func (s *TaskParticipantsService) Count(taskID int64) (int64, error) {
-	if err := s.ensureTaskExists(taskID); err != nil {
-		return 0, err
+	n, err := s.repo.CountByTask(taskID)
+	if err != nil {
+		return 0, mapTaskError(taskID, err)
 	}
-	return s.repo.CountByTask(taskID)
+	return n, nil
 }
 
 func (s *TaskParticipantsService) IsParticipant(taskID, userID int64) (bool, error) {
 	if userID < 1 {
 		return false, fmt.Errorf("%w: invalid user", ErrInvalidInput)
 	}
-	if err := s.ensureTaskExists(taskID); err != nil {
-		return false, err
+	ok, err := s.repo.IsParticipant(taskID, userID)
+	if err != nil {
+		return false, mapTaskError(taskID, err)
 	}
-	return s.repo.IsParticipant(taskID, userID)
+	return ok, nil
 }
 
 func (s *TaskParticipantsService) Join(taskID, userID int64) error {
 	if userID < 1 {
 		return fmt.Errorf("%w: invalid user", ErrInvalidInput)
 	}
-	if err := s.ensureTaskExists(taskID); err != nil {
-		return err
+	err := s.repo.Add(model.Participant{TaskID: taskID, UserID: userID})
+	if err != nil {
+		if errors.Is(err, repo.ErrUserNotFound) {
+			return mapUserError(userID, err)
+		}
+		return mapTaskError(taskID, err)
 	}
-	return s.repo.Add(model.Participant{TaskID: taskID, UserID: userID})
+	return nil
 }
 
 func (s *TaskParticipantsService) Leave(taskID, userID int64) error {
 	if userID < 1 {
 		return fmt.Errorf("%w: invalid user", ErrInvalidInput)
 	}
-	if err := s.ensureTaskExists(taskID); err != nil {
-		return err
+	err := s.repo.Remove(taskID, userID)
+	if err != nil {
+		return mapTaskError(taskID, err)
 	}
-	return s.repo.Remove(taskID, userID)
+	return nil
 }

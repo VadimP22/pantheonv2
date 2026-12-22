@@ -86,12 +86,32 @@ func insertTask(t *testing.T, db *sql.DB, name string) int64 {
 	return id
 }
 
+func insertUser(t *testing.T, db *sql.DB, id int64) {
+	t.Helper()
+
+	if _, err := db.Exec(
+		`INSERT INTO users (id, nickname, password_hash, created_at) VALUES (?, ?, 'x', '2026-01-01T00:00:00Z')`,
+		id, "user-"+strconv.FormatInt(id, 10),
+	); err != nil {
+		t.Fatalf("вставить пользователя: %v", err)
+	}
+}
+
+func markTaskDeleted(t *testing.T, db *sql.DB, taskID int64) {
+	t.Helper()
+
+	if _, err := db.Exec(`UPDATE tasks SET deleted = 1 WHERE id = ?`, taskID); err != nil {
+		t.Fatalf("пометить задачу удалённой: %v", err)
+	}
+}
+
 func itoa(id int64) string {
 	return strconv.FormatInt(id, 10)
 }
 
 func TestParticipantsCount(t *testing.T) {
 	mux, db := newTestMux(t)
+	insertUser(t, db, 1)
 	taskID := insertTask(t, db, "Задача")
 	user := authmodel.User{ID: 1, Nickname: "neo"}
 
@@ -130,10 +150,42 @@ func TestParticipantsCount(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
 	})
+
+	t.Run("осиротевшая строка", func(t *testing.T) {
+		orphanTask := insertTask(t, db, "Осиротевшая")
+		if _, err := db.Exec(
+			`INSERT INTO task_participants (task_id, user_id) VALUES (?, ?)`, orphanTask, 999,
+		); err != nil {
+			t.Fatalf("вставить осиротевшую строку: %v", err)
+		}
+		rec := do(t, mux, http.MethodGet, "/api/tasks/"+itoa(orphanTask)+"/participants/count", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		got := decode[dto.ParticipantCountDTO](t, rec)
+		if got.Count != 0 {
+			t.Fatalf("count = %d, ожидается 0", got.Count)
+		}
+	})
+
+	t.Run("удалённая задача", func(t *testing.T) {
+		deletedTask := insertTask(t, db, "Удалённая")
+		if _, err := db.Exec(
+			`INSERT INTO task_participants (task_id, user_id) VALUES (?, ?)`, deletedTask, 999,
+		); err != nil {
+			t.Fatalf("вставить осиротевшую строку: %v", err)
+		}
+		markTaskDeleted(t, db, deletedTask)
+		rec := do(t, mux, http.MethodGet, "/api/tasks/"+itoa(deletedTask)+"/participants/count", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
 }
 
 func TestParticipantsMe(t *testing.T) {
 	mux, db := newTestMux(t)
+	insertUser(t, db, 1)
 	taskID := insertTask(t, db, "Задача")
 	user := authmodel.User{ID: 1, Nickname: "neo"}
 	meURL := "/api/tasks/" + itoa(taskID) + "/participants/me"
@@ -166,10 +218,45 @@ func TestParticipantsMe(t *testing.T) {
 			t.Fatal("is_participant = false, ожидается true")
 		}
 	})
+
+	t.Run("отсутствующий пользователь и осиротевшая строка", func(t *testing.T) {
+		orphanURL := "/api/tasks/" + itoa(taskID) + "/participants/me"
+		if _, err := db.Exec(
+			`INSERT INTO task_participants (task_id, user_id) VALUES (?, ?)`, taskID, 2,
+		); err != nil {
+			t.Fatalf("вставить осиротевшую строку: %v", err)
+		}
+		missingUser := authmodel.User{ID: 2, Nickname: "missing"}
+		rec := doAs(t, mux, missingUser, http.MethodGet, orphanURL, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		got := decode[dto.ParticipantStatusDTO](t, rec)
+		if got.IsParticipant {
+			t.Fatal("is_participant = true, ожидается false")
+		}
+	})
+
+	t.Run("задача не найдена", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks/999/participants/me", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("удалённая задача", func(t *testing.T) {
+		deletedTask := insertTask(t, db, "Удалённая")
+		markTaskDeleted(t, db, deletedTask)
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks/"+itoa(deletedTask)+"/participants/me", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
 }
 
 func TestParticipantsJoin(t *testing.T) {
 	mux, db := newTestMux(t)
+	insertUser(t, db, 1)
 	taskID := insertTask(t, db, "Задача")
 	user := authmodel.User{ID: 1, Nickname: "neo"}
 	joinURL := "/api/tasks/" + itoa(taskID) + "/participants"
@@ -194,10 +281,38 @@ func TestParticipantsJoin(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
 	})
+
+	t.Run("удалённая задача", func(t *testing.T) {
+		deletedTask := insertTask(t, db, "Удалённая")
+		markTaskDeleted(t, db, deletedTask)
+		rec := doAs(t, mux, user, http.MethodPost, "/api/tasks/"+itoa(deletedTask)+"/participants", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("отсутствующий пользователь", func(t *testing.T) {
+		missingUser := authmodel.User{ID: 2, Nickname: "missing"}
+		rec := doAs(t, mux, missingUser, http.MethodPost, joinURL, "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("удалённая задача и отсутствующий пользователь", func(t *testing.T) {
+		deletedTask := insertTask(t, db, "Удалённая-2")
+		markTaskDeleted(t, db, deletedTask)
+		missingUser := authmodel.User{ID: 2, Nickname: "missing"}
+		rec := doAs(t, mux, missingUser, http.MethodPost, "/api/tasks/"+itoa(deletedTask)+"/participants", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
 }
 
 func TestParticipantsLeave(t *testing.T) {
 	mux, db := newTestMux(t)
+	insertUser(t, db, 1)
 	taskID := insertTask(t, db, "Задача")
 	user := authmodel.User{ID: 1, Nickname: "neo"}
 	joinURL := "/api/tasks/" + itoa(taskID) + "/participants"
@@ -224,6 +339,23 @@ func TestParticipantsLeave(t *testing.T) {
 		rec := doAs(t, mux, user, http.MethodDelete, "/api/tasks/999/participants", "")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("удалённая задача", func(t *testing.T) {
+		deletedTask := insertTask(t, db, "Удалённая")
+		markTaskDeleted(t, db, deletedTask)
+		rec := doAs(t, mux, user, http.MethodDelete, "/api/tasks/"+itoa(deletedTask)+"/participants", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+
+	t.Run("отсутствующий пользователь на живой задаче", func(t *testing.T) {
+		missingUser := authmodel.User{ID: 2, Nickname: "missing"}
+		rec := doAs(t, mux, missingUser, http.MethodDelete, joinURL, "")
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNoContent)
 		}
 	})
 }
