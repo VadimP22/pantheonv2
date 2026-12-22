@@ -20,6 +20,7 @@ export const stockpileResourceKeys = {
 
 export const taskKeys = {
   all: ['tasks'] as const,
+  allPages: () => ['tasks', 'allPages'] as const,
   list: (params: ListTasksParams) => ['tasks', 'list', params] as const,
   detail: (id: number) => ['tasks', 'detail', id] as const,
   delete: (id: number) => ['tasks', 'delete', id] as const,

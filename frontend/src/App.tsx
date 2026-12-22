@@ -6,6 +6,7 @@ import OverviewPage from './pages/Overview/ui/OverviewPage.tsx'
 import ProjectsPage from './pages/ProjectsPage/ui/ProjectsPage.tsx'
 import CreateProjectPage from './pages/CreateProjectPage/ui/CreateProjectPage.tsx'
 import ProjectOverviewPage from './pages/ProjectOverviewPage/ui/ProjectOverviewPage.tsx'
+import EditProjectPage from './pages/EditProjectPage/ui/EditProjectPage.tsx'
 import StockpilesPage from './pages/StockpilesPage/ui/StockpilesPage.tsx'
 import TasksPage from './pages/TasksPage/ui/TasksPage.tsx'
 import CreateStockpilePage from './pages/CreateStockpilePage/ui/CreateStockpilePage.tsx'
@@ -30,6 +31,7 @@ function App() {
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="projects/create" element={<CreateProjectPage />} />
           <Route path="projects/:id" element={<ProjectOverviewPage />} />
+          <Route path="projects/:id/edit" element={<EditProjectPage />} />
           <Route path="stockpiles" element={<StockpilesPage />} />
           <Route path="tasks" element={<TasksPage />} />
           <Route path="tasks/create" element={<CreateTaskPage />} />

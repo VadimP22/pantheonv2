@@ -4,6 +4,7 @@ import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizonta
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppTitle from '../../../shared/AppTitle/ui/AppTitle.tsx'
 import TaskRow from '../../../entities/TaskComponents/ui/TaskRow.tsx'
+import { describeTasksLoadError } from '../../../features/Project/lib/projectErrors.ts'
 import { useProjectTasks } from '../hooks/useProjectTasks.ts'
 import styles from './ProjectTasksList.module.css'
 
@@ -12,18 +13,14 @@ export interface ProjectTasksListProps {
 }
 
 export function ProjectTasksList({ projectId }: ProjectTasksListProps) {
-  const { data, isPending, isError, error } = useProjectTasks()
+  const { data, isPending, isError } = useProjectTasks()
 
   if (isPending && !data) {
     return <AppText>{'Загрузка задач…'}</AppText>
   }
 
   if (isError) {
-    return (
-      <AppText>
-        {`Не удалось загрузить задачи: ${error instanceof Error ? error.message : String(error)}`}
-      </AppText>
-    )
+    return <AppText>{describeTasksLoadError()}</AppText>
   }
 
   const tasks = (data?.items ?? []).filter((task) => task.project_id === projectId)
