@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
+import { ApiError } from '../../../shared/api/http.ts'
 import type { TaskDTO } from '../../../shared/generated/dto.ts'
 import ProjectPicker from '../../ProjectPicker/ui/ProjectPicker.tsx'
 import { useReplaceProjectTasks } from '../hooks/useReplaceProjectTasks.ts'
+import { useTaskLinkProject } from '../hooks/useTaskLinkProject.ts'
 import { useTaskProjectLinkTasks } from '../hooks/useTaskProjectLinkTasks.ts'
 import { describeTaskProjectLinkError } from '../lib/taskProjectLinkErrors.ts'
 import TaskProjectLinkDialog from './TaskProjectLinkDialog.tsx'
+import TaskProjectLinkProjectStatus from './TaskProjectLinkProjectStatus.tsx'
 import TaskProjectLinkTasksStatus from './TaskProjectLinkTasksStatus.tsx'
 import styles from './TaskProjectLink.module.css'
 
@@ -22,14 +25,7 @@ export function AttachProjectDialog({
   returnFocusTarget,
 }: AttachProjectDialogProps) {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
-  const {
-    allTasks,
-    isTasksPending,
-    isTasksFetching,
-    isTasksError,
-    tasksReady,
-    refetch,
-  } = useTaskProjectLinkTasks(task.id)
+  const [isRecovering, setIsRecovering] = useState(false)
   const {
     mutate,
     isPending: isMutating,
@@ -40,10 +36,36 @@ export function AttachProjectDialog({
   const parsedProjectId =
     selectedProjectId == null ? Number.NaN : Number(selectedProjectId)
   const hasValidProject = Number.isFinite(parsedProjectId) && parsedProjectId > 0
-  const canConfirm = hasValidProject && tasksReady && !isMutating
+  const targetProjectId = hasValidProject ? parsedProjectId : 0
+  const {
+    data: project,
+    isPending: isProjectPending,
+    isFetching: isProjectFetching,
+    isError: isProjectError,
+    refetch: refetchProject,
+  } = useTaskLinkProject('attach', hasValidProject ? parsedProjectId : undefined)
+  const projectVersion =
+    project?.version != null && project.version !== '' ? project.version : null
+  const projectReady =
+    hasValidProject &&
+    project != null &&
+    projectVersion != null &&
+    !isProjectPending &&
+    !isProjectFetching &&
+    !isProjectError
+  const {
+    allTasks,
+    isTasksPending,
+    isTasksFetching,
+    isTasksError,
+    tasksReady,
+    refetch: refetchTasks,
+  } = useTaskProjectLinkTasks('attach', task.id, targetProjectId, projectReady)
+  const busy = isMutating || isRecovering
+  const canConfirm = hasValidProject && projectReady && tasksReady && !busy
 
   const handleConfirm = () => {
-    if (!canConfirm || allTasks == null) return
+    if (!canConfirm || allTasks == null || projectVersion == null) return
     const taskIds = Array.from(
       new Set([
         ...allTasks
@@ -53,8 +75,22 @@ export function AttachProjectDialog({
       ]),
     ).sort((a, b) => a - b)
     mutate(
-      { projectId: parsedProjectId, taskIds },
-      { onSuccess: () => onClose() },
+      { projectId: parsedProjectId, taskIds, expectedVersion: projectVersion },
+      {
+        onSuccess: () => onClose(),
+        onError: async (error) => {
+          if (!(error instanceof ApiError) || error.status !== 409) return
+          setIsRecovering(true)
+          try {
+            const projectResult = await refetchProject()
+            if (projectResult.isError || projectResult.data == null) return
+            const tasksResult = await refetchTasks()
+            if (tasksResult.isError) return
+          } finally {
+            setIsRecovering(false)
+          }
+        },
+      },
     )
   }
 
@@ -63,8 +99,8 @@ export function AttachProjectDialog({
       title="Привязать к проекту"
       description={`Выберите проект для задачи «${task.name}».`}
       onClose={onClose}
-      closeDisabled={isMutating}
-      busy={isMutating}
+      closeDisabled={busy}
+      busy={busy}
       busyLabel="Привязка…"
       returnFocusTarget={returnFocusTarget}
       initialFocusSelector="input"
@@ -72,7 +108,7 @@ export function AttachProjectDialog({
         <>
           <AppButton
             data-dialog-cancel="true"
-            disabled={isMutating}
+            disabled={busy}
             onClick={onClose}
           >
             {'Отмена'}
@@ -91,7 +127,7 @@ export function AttachProjectDialog({
           optional={false}
           placeholder="Выберите проект…"
           ariaLabel="Проект"
-          disabled={isMutating}
+          disabled={busy}
         />
       </div>
       <TaskProjectLinkTasksStatus
@@ -99,9 +135,19 @@ export function AttachProjectDialog({
         isFetching={isTasksFetching}
         isError={isTasksError}
         onRetry={() => {
-          void refetch()
+          void refetchTasks()
         }}
       />
+      {hasValidProject && (
+        <TaskProjectLinkProjectStatus
+          isPending={isProjectPending}
+          isFetching={isProjectFetching}
+          isError={isProjectError}
+          onRetry={() => {
+            void refetchProject()
+          }}
+        />
+      )}
       {isMutationError && (
         <AppText className={styles.error} role="alert">
           {describeTaskProjectLinkError(mutationError)}

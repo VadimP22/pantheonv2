@@ -76,6 +76,7 @@ function makeProject(overrides: Partial<ProjectDTO> = {}): ProjectDTO {
     task_count: 2,
     progress_percent: 30,
     updated_at: '2026-01-01T00:00:00Z',
+    version: 'v1',
     ...overrides,
   }
 }
@@ -273,6 +274,8 @@ async function expectDetachMutationError(error: Error, expectedMessage: string) 
   const dialog = await waitForDialog(rendered.container)
   const confirmButton = getButtonByText(dialog, 'Подтвердить')
   await waitForEnabled(confirmButton)
+  const projectCallsBefore = getProjectMock.mock.calls.length
+  const taskCallsBefore = listTasksMock.mock.calls.length
   act(() => {
     confirmButton?.click()
   })
@@ -285,8 +288,19 @@ async function expectDetachMutationError(error: Error, expectedMessage: string) 
   )
   expect(rendered.container.querySelector('[role="dialog"]')).not.toBeNull()
   expect(dialog.textContent).not.toContain(error.message)
-  expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: taskKeys.all })
-  expect(invalidateSpy).not.toHaveBeenCalledWith({ queryKey: projectKeys.all })
+  const isConflict = error instanceof ApiError && error.status === 409
+  expect(invalidateSpy).not.toHaveBeenCalled()
+  if (isConflict) {
+    expect(getProjectMock.mock.calls.length).toBeGreaterThan(projectCallsBefore)
+    expect(listTasksMock.mock.calls.length).toBeGreaterThan(taskCallsBefore)
+    const projectOrder =
+      getProjectMock.mock.invocationCallOrder[getProjectMock.mock.calls.length - 1]
+    const taskOrder = listTasksMock.mock.invocationCallOrder[listTasksMock.mock.calls.length - 1]
+    expect(projectOrder).toBeLessThan(taskOrder)
+  } else {
+    expect(getProjectMock.mock.calls.length).toBe(projectCallsBefore)
+    expect(listTasksMock.mock.calls.length).toBe(taskCallsBefore)
+  }
   await vi.waitFor(
     () => {
       expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(false)
@@ -418,7 +432,10 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
 
     await vi.waitFor(
       () => {
-        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, { task_ids: [1, 3, 5] })
+        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
+          task_ids: [1, 3, 5],
+          expected_version: 'v1',
+        })
       },
       { timeout: 3000 },
     )
@@ -457,7 +474,10 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     })
     await vi.waitFor(
       () => {
-        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, { task_ids: [2, 7] })
+        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
+          task_ids: [2, 7],
+          expected_version: 'v1',
+        })
       },
       { timeout: 3000 },
     )
@@ -484,7 +504,10 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     })
     await vi.waitFor(
       () => {
-        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, { task_ids: [] })
+        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
+          task_ids: [],
+          expected_version: 'v1',
+        })
       },
       { timeout: 3000 },
     )
@@ -709,10 +732,6 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       trigger.click()
     })
     const dialog = await waitForDialog(rendered.container)
-    await waitForText(dialog, 'Не удалось загрузить задачи. Попробуйте ещё раз.')
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
-      'Не удалось загрузить задачи. Попробуйте ещё раз.',
-    )
 
     const input = getProjectPickerInput(dialog)
     act(() => {
@@ -729,6 +748,10 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     act(() => {
       option?.click()
     })
+    await waitForText(dialog, 'Не удалось загрузить задачи. Попробуйте ещё раз.')
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
+      'Не удалось загрузить задачи. Попробуйте ещё раз.',
+    )
     expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(true)
 
     listTasksMock.mockResolvedValue(
@@ -749,7 +772,10 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     })
     await vi.waitFor(
       () => {
-        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, { task_ids: [1, 3] })
+        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
+          task_ids: [1, 3],
+          expected_version: 'v1',
+        })
       },
       { timeout: 3000 },
     )
@@ -786,12 +812,204 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       new ApiError('internal failure', 500),
       'Не удалось изменить привязку задачи к проекту. Попробуйте ещё раз.',
     ],
+    [
+      new ApiError('projects: conflict', 409),
+      'Проект был изменён другим пользователем. Данные обновлены — проверьте привязку задач и попробуйте ещё раз.',
+    ],
   ])(
     'классифицирует ApiError по HTTP-статусу "%s" и оставляет диалог открытым',
     async (error, expectedMessage) => {
       await expectDetachMutationError(error, expectedMessage)
     },
   )
+
+  it('показывает конфликт при привязке, обновляет кэш и оставляет диалог открытым', async () => {
+    const rendered = renderPage()
+    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
+    const invalidateSpy = vi.spyOn(rendered.queryClient, 'invalidateQueries')
+    act(() => {
+      trigger.click()
+    })
+    const dialog = await selectProject(rendered.container)
+    const confirmButton = getButtonByText(dialog, 'Привязать')
+    await waitForEnabled(confirmButton)
+    const projectCallsBefore = getProjectMock.mock.calls.length
+    const taskCallsBefore = listTasksMock.mock.calls.length
+    replaceProjectTasksMock.mockRejectedValueOnce(new ApiError('projects: conflict', 409))
+    act(() => {
+      confirmButton?.click()
+    })
+
+    const expectedMessage =
+      'Проект был изменён другим пользователем. Данные обновлены — проверьте привязку задач и попробуйте ещё раз.'
+    await vi.waitFor(
+      () => {
+        expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(expectedMessage)
+      },
+      { timeout: 3000 },
+    )
+    expect(rendered.container.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(dialog.textContent).not.toContain('projects:')
+    expect(invalidateSpy).not.toHaveBeenCalled()
+    expect(getProjectMock.mock.calls.length).toBeGreaterThan(projectCallsBefore)
+    expect(listTasksMock.mock.calls.length).toBeGreaterThan(taskCallsBefore)
+    const projectOrder =
+      getProjectMock.mock.invocationCallOrder[getProjectMock.mock.calls.length - 1]
+    const taskOrder = listTasksMock.mock.invocationCallOrder[listTasksMock.mock.calls.length - 1]
+    expect(projectOrder).toBeLessThan(taskOrder)
+  })
+
+  it('не запрашивает задачи до получения проекта с версией в диалоге привязки', async () => {
+    const projectDeferred = createDeferred<ProjectDTO>()
+    getProjectMock.mockReset()
+    getProjectMock.mockReturnValue(projectDeferred.promise)
+    const rendered = renderPage()
+    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
+    act(() => {
+      trigger.click()
+    })
+    const dialog = await waitForDialog(rendered.container)
+    const input = getProjectPickerInput(dialog)
+    act(() => {
+      if (input != null) setInputValue(input, 'север')
+    })
+    let option: HTMLElement | null = null
+    await vi.waitFor(
+      () => {
+        option = dialog.querySelector<HTMLElement>('[role="option"]')
+        expect(option).not.toBeNull()
+      },
+      { timeout: 3000 },
+    )
+    act(() => {
+      option?.click()
+    })
+    expect(listTasksMock).not.toHaveBeenCalled()
+    expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(true)
+
+    await act(async () => {
+      projectDeferred.resolve(makeProject())
+      await projectDeferred.promise
+    })
+    await vi.waitFor(
+      () => {
+        expect(listTasksMock).toHaveBeenCalled()
+        expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(false)
+      },
+      { timeout: 3000 },
+    )
+    act(() => {
+      getButtonByText(dialog, 'Привязать')?.click()
+    })
+    await vi.waitFor(
+      () => {
+        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
+          task_ids: [3],
+          expected_version: 'v1',
+        })
+      },
+      { timeout: 3000 },
+    )
+  })
+
+  it('не запрашивает задачи до получения проекта с версией в диалоге отвязки', async () => {
+    pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
+    const projectDeferred = createDeferred<ProjectDTO>()
+    getProjectMock.mockReset()
+    getProjectMock.mockReturnValue(projectDeferred.promise)
+    const rendered = renderPage()
+    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
+    act(() => {
+      trigger.click()
+    })
+    const dialog = await waitForDialog(rendered.container)
+    expect(listTasksMock).not.toHaveBeenCalled()
+    expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(true)
+
+    await act(async () => {
+      projectDeferred.resolve(makeProject())
+      await projectDeferred.promise
+    })
+    await vi.waitFor(
+      () => {
+        expect(listTasksMock).toHaveBeenCalled()
+        expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(false)
+      },
+      { timeout: 3000 },
+    )
+  })
+
+  it('после 409 в диалоге отвязки сначала ждёт проект, затем задачи, и отправляет свежие данные', async () => {
+    pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
+    const otherTask = makeTask({ id: 5, name: 'Другая задача', project_id: 42 })
+    const rendered = renderPage()
+    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
+    act(() => {
+      trigger.click()
+    })
+    const dialog = await waitForDialog(rendered.container)
+    const confirmButton = getButtonByText(dialog, 'Подтвердить')
+    await waitForEnabled(confirmButton)
+    expect(listTasksMock).toHaveBeenCalledTimes(1)
+
+    const projectDeferred = createDeferred<ProjectDTO>()
+    const tasksDeferred = createDeferred<TaskPageDTO>()
+    getProjectMock.mockReset()
+    getProjectMock.mockReturnValue(projectDeferred.promise)
+    listTasksMock.mockReset()
+    listTasksMock.mockImplementation(async () => tasksDeferred.promise)
+    replaceProjectTasksMock.mockRejectedValueOnce(new ApiError('projects: conflict', 409))
+
+    act(() => {
+      confirmButton?.click()
+    })
+    await vi.waitFor(
+      () => {
+        expect(getProjectMock).toHaveBeenCalled()
+      },
+      { timeout: 3000 },
+    )
+    expect(listTasksMock).not.toHaveBeenCalled()
+    expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(true)
+
+    await act(async () => {
+      projectDeferred.resolve(makeProject({ version: 'v2' }))
+      await projectDeferred.promise
+    })
+    await vi.waitFor(
+      () => {
+        expect(listTasksMock).toHaveBeenCalled()
+      },
+      { timeout: 3000 },
+    )
+    expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(true)
+
+    await act(async () => {
+      tasksDeferred.resolve(makeTaskPage([pageTask, otherTask]))
+      await tasksDeferred.promise
+    })
+    const expectedMessage =
+      'Проект был изменён другим пользователем. Данные обновлены — проверьте привязку задач и попробуйте ещё раз.'
+    await vi.waitFor(
+      () => {
+        expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(expectedMessage)
+        expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(false)
+      },
+      { timeout: 3000 },
+    )
+    act(() => {
+      getButtonByText(dialog, 'Подтвердить')?.click()
+    })
+    await vi.waitFor(
+      () => {
+        expect(replaceProjectTasksMock).toHaveBeenLastCalledWith(42, {
+          task_ids: [5],
+          expected_version: 'v2',
+        })
+      },
+      { timeout: 3000 },
+    )
+  })
 
   it('обеспечивает доступность диалога, начальный фокус, focus trap и возврат фокуса', async () => {
     const rendered = renderPage()
@@ -942,7 +1160,10 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     })
     await vi.waitFor(
       () => {
-        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, { task_ids: [5] })
+        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
+          task_ids: [5],
+          expected_version: 'v1',
+        })
       },
       { timeout: 3000 },
     )
@@ -1003,7 +1224,10 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     })
     await vi.waitFor(
       () => {
-        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, { task_ids: [1, 3, 5] })
+        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
+          task_ids: [1, 3, 5],
+          expected_version: 'v1',
+        })
       },
       { timeout: 3000 },
     )
@@ -1116,7 +1340,10 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     })
     await vi.waitFor(
       () => {
-        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, { task_ids: [5, 6] })
+        expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
+          task_ids: [5, 6],
+          expected_version: 'v1',
+        })
       },
       { timeout: 3000 },
     )
@@ -1167,7 +1394,10 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     })
     await vi.waitFor(
       () => {
-        expect(replaceProjectTasksMock).toHaveBeenLastCalledWith(42, { task_ids: [1, 3] })
+        expect(replaceProjectTasksMock).toHaveBeenLastCalledWith(42, {
+          task_ids: [1, 3],
+          expected_version: 'v1',
+        })
         expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
       },
       { timeout: 3000 },

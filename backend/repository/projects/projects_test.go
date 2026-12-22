@@ -1,11 +1,19 @@
 package projects
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/golang-migrate/migrate/v4"
+	sqlitemigrate "github.com/golang-migrate/migrate/v4/database/sqlite"
+	_ "github.com/golang-migrate/migrate/v4/source/file"
 
 	"backend/internal/testdb"
 	model "backend/model/projects"
@@ -16,6 +24,84 @@ func newRepo(t *testing.T) (*ProjectsRepository, *sql.DB) {
 
 	db := testdb.New(t)
 	return New(db), db
+}
+
+func applyTestMigrations(t *testing.T, db *sql.DB) {
+	t.Helper()
+
+	driver, err := sqlitemigrate.WithInstance(db, &sqlitemigrate.Config{})
+	if err != nil {
+		t.Fatalf("драйвер миграций: %v", err)
+	}
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("не удалось определить путь тестового файла")
+	}
+	dir := filepath.Join(filepath.Dir(file), "..", "..", "migrations")
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatalf("абсолютный путь миграций: %v", err)
+	}
+	sourceURL := "file://" + filepath.ToSlash(abs)
+	m, err := migrate.NewWithDatabaseInstance(sourceURL, "sqlite", driver)
+	if err != nil {
+		t.Fatalf("инициализация миграций: %v", err)
+	}
+	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		t.Fatalf("применение миграций: %v", err)
+	}
+}
+
+func newFileRepo(t *testing.T) (*ProjectsRepository, *sql.DB) {
+	t.Helper()
+
+	dbPath := filepath.Join(t.TempDir(), "projects.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("открыть файловую sqlite: %v", err)
+	}
+	db.SetMaxOpenConns(4)
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+	applyTestMigrations(t, db)
+	return New(db), db
+}
+
+func setOldUpdatedAt(t *testing.T, db *sql.DB, projectID int64) {
+	t.Helper()
+
+	if _, err := db.Exec(
+		"UPDATE projects SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?",
+		projectID,
+	); err != nil {
+		t.Fatalf("выставить старое updated_at: %v", err)
+	}
+}
+
+func projectTaskIDs(t *testing.T, db *sql.DB, projectID int64) []int64 {
+	t.Helper()
+
+	rows, err := db.Query(
+		"SELECT task_id FROM project_tasks WHERE project_id = ? ORDER BY task_id",
+		projectID,
+	)
+	if err != nil {
+		t.Fatalf("прочитать связи проекта: %v", err)
+	}
+	defer rows.Close()
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatalf("просканировать связь: %v", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("итерация связей: %v", err)
+	}
+	return ids
 }
 
 func createProject(t *testing.T, r *ProjectsRepository, name string) int64 {
@@ -102,6 +188,31 @@ func TestCreateFillsIDAndUpdatedAt(t *testing.T) {
 	}
 	if !got.UpdatedAt.Equal(in.UpdatedAt.Truncate(time.Second)) {
 		t.Fatalf("updated_at = %v, ожидается %v", got.UpdatedAt, in.UpdatedAt.Truncate(time.Second))
+	}
+}
+
+func TestCreateWithVersion(t *testing.T) {
+	r, _ := newRepo(t)
+
+	in := model.CreateProjectInput{
+		Name:        "проект",
+		Description: "описание",
+		IconID:      "minecraft:chest",
+		Priority:    2,
+	}
+	version, err := r.CreateWithVersion(&in)
+	if err != nil {
+		t.Fatalf("CreateWithVersion: %v", err)
+	}
+	if version == "" || in.ID == 0 {
+		t.Fatalf("id = %d, version = %q", in.ID, version)
+	}
+	_, gotVersion, err := r.GetByIDWithVersion(in.ID)
+	if err != nil {
+		t.Fatalf("GetByIDWithVersion: %v", err)
+	}
+	if gotVersion != version {
+		t.Fatalf("версия = %q, после чтения = %q", version, gotVersion)
 	}
 }
 
@@ -724,4 +835,286 @@ func TestReplaceTasks(t *testing.T) {
 			t.Fatalf("err = %v, ожидается ErrProjectNotFound", err)
 		}
 	})
+}
+
+func TestGetByIDWithVersion(t *testing.T) {
+	r, db := newRepo(t)
+	projectID := createProject(t, r, "проект")
+	taskID := seedTask(t, db, 0, 0, false)
+
+	first, version, err := r.GetByIDWithVersion(projectID)
+	if err != nil {
+		t.Fatalf("GetByIDWithVersion: %v", err)
+	}
+	if first.ID != projectID || version == "" {
+		t.Fatalf("проект = %+v, версия = %q", *first, version)
+	}
+
+	if _, err := r.Update(projectID, model.UpdateProjectInput{Name: ptr("новое имя")}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	_, afterUpdate, err := r.GetByIDWithVersion(projectID)
+	if err != nil {
+		t.Fatalf("GetByIDWithVersion после Update: %v", err)
+	}
+	if afterUpdate == version || afterUpdate == "" {
+		t.Fatalf("версия не изменилась после Update: %q", afterUpdate)
+	}
+
+	if err := r.LinkTask(projectID, taskID); err != nil {
+		t.Fatalf("LinkTask: %v", err)
+	}
+	_, afterLink, err := r.GetByIDWithVersion(projectID)
+	if err != nil {
+		t.Fatalf("GetByIDWithVersion после LinkTask: %v", err)
+	}
+	if afterLink == afterUpdate || afterLink == "" {
+		t.Fatalf("версия не изменилась после LinkTask: %q", afterLink)
+	}
+
+	if _, _, err := r.GetByIDWithVersion(999); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("err = %v, ожидается sql.ErrNoRows", err)
+	}
+}
+
+func TestSaveCombinedAtomic(t *testing.T) {
+	t.Run("поля и задачи одной операцией", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		a := seedTask(t, db, 0, 0, false)
+		b := seedTask(t, db, 0, 0, false)
+		if err := r.LinkTask(projectID, a); err != nil {
+			t.Fatalf("LinkTask: %v", err)
+		}
+		setOldUpdatedAt(t, db, projectID)
+		_, before, err := r.GetByIDWithVersion(projectID)
+		if err != nil {
+			t.Fatalf("GetByIDWithVersion: %v", err)
+		}
+
+		got, version, err := r.Save(
+			projectID,
+			model.UpdateProjectInput{Name: ptr("обновлён"), Priority: ptr(3)},
+			&[]int64{b},
+			before,
+		)
+		if err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		if got.Name != "обновлён" || got.Priority != 3 || got.TaskCount != 1 {
+			t.Fatalf("проект = %+v", *got)
+		}
+		if version == "" || version == before {
+			t.Fatalf("версия = %q, была %q", version, before)
+		}
+		if got.UpdatedAt.Year() == 2000 {
+			t.Fatalf("updated_at не обновлён: %v", got.UpdatedAt)
+		}
+		ids := projectTaskIDs(t, db, projectID)
+		if len(ids) != 1 || ids[0] != b {
+			t.Fatalf("связи = %v, ожидается [%d]", ids, b)
+		}
+	})
+
+	t.Run("устаревшая версия не меняет данные", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		a := seedTask(t, db, 0, 0, false)
+		if err := r.LinkTask(projectID, a); err != nil {
+			t.Fatalf("LinkTask: %v", err)
+		}
+		_, version, err := r.GetByIDWithVersion(projectID)
+		if err != nil {
+			t.Fatalf("GetByIDWithVersion: %v", err)
+		}
+		if _, _, err := r.Save(
+			projectID,
+			model.UpdateProjectInput{Name: ptr("первое")},
+			&[]int64{a},
+			version,
+		); err != nil {
+			t.Fatalf("первый Save: %v", err)
+		}
+		setOldUpdatedAt(t, db, projectID)
+		before := projectTaskIDs(t, db, projectID)
+		_, _, err = r.Save(
+			projectID,
+			model.UpdateProjectInput{Name: ptr("второе")},
+			&[]int64{},
+			version,
+		)
+		if !errors.Is(err, ErrVersionConflict) {
+			t.Fatalf("err = %v, ожидается ErrVersionConflict", err)
+		}
+		got, _, err := r.GetByIDWithVersion(projectID)
+		if err != nil {
+			t.Fatalf("GetByIDWithVersion: %v", err)
+		}
+		if got.Name != "первое" || got.UpdatedAt.Year() != 2000 {
+			t.Fatalf("проект изменился: %+v", *got)
+		}
+		after := projectTaskIDs(t, db, projectID)
+		if len(after) != len(before) || after[0] != before[0] {
+			t.Fatalf("связи изменились: было %v, стало %v", before, after)
+		}
+	})
+
+	t.Run("ошибка задачи откатывает поля и связи", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		a := seedTask(t, db, 0, 0, false)
+		if err := r.LinkTask(projectID, a); err != nil {
+			t.Fatalf("LinkTask: %v", err)
+		}
+		setOldUpdatedAt(t, db, projectID)
+		_, version, err := r.GetByIDWithVersion(projectID)
+		if err != nil {
+			t.Fatalf("GetByIDWithVersion: %v", err)
+		}
+		_, _, err = r.Save(
+			projectID,
+			model.UpdateProjectInput{Name: ptr("не должно сохраниться")},
+			&[]int64{a, 999},
+			version,
+		)
+		if !errors.Is(err, ErrTaskNotFound) {
+			t.Fatalf("err = %v, ожидается ErrTaskNotFound", err)
+		}
+		got, _, err := r.GetByIDWithVersion(projectID)
+		if err != nil {
+			t.Fatalf("GetByIDWithVersion: %v", err)
+		}
+		if got.Name != "проект" || got.UpdatedAt.Year() != 2000 {
+			t.Fatalf("проект изменился после отката: %+v", *got)
+		}
+		ids := projectTaskIDs(t, db, projectID)
+		if len(ids) != 1 || ids[0] != a {
+			t.Fatalf("связи изменились после отката: %v", ids)
+		}
+	})
+
+	t.Run("дубликат задачи даёт конкурентный конфликт", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		a := seedTask(t, db, 0, 0, false)
+		_, _, err := r.Save(projectID, model.UpdateProjectInput{}, &[]int64{a, a}, "")
+		if !errors.Is(err, ErrConcurrentUpdate) {
+			t.Fatalf("err = %v, ожидается ErrConcurrentUpdate", err)
+		}
+		if ids := projectTaskIDs(t, db, projectID); len(ids) != 0 {
+			t.Fatalf("связи после отката = %v, ожидается пусто", ids)
+		}
+	})
+}
+
+func TestLinkTaskTouchesUpdatedAt(t *testing.T) {
+	r, db := newRepo(t)
+	projectID := createProject(t, r, "проект")
+	taskID := seedTask(t, db, 0, 0, false)
+	setOldUpdatedAt(t, db, projectID)
+
+	if err := r.LinkTask(projectID, taskID); err != nil {
+		t.Fatalf("LinkTask: %v", err)
+	}
+	got, _, err := r.GetByIDWithVersion(projectID)
+	if err != nil {
+		t.Fatalf("GetByIDWithVersion: %v", err)
+	}
+	if got.UpdatedAt.IsZero() || got.UpdatedAt.Year() == 2000 {
+		t.Fatalf("updated_at не обновлён: %v", got.UpdatedAt)
+	}
+
+	setOldUpdatedAt(t, db, projectID)
+	if err := r.LinkTask(projectID, taskID); err == nil {
+		t.Fatal("повторный LinkTask не вернул ошибку")
+	}
+	got, _, err = r.GetByIDWithVersion(projectID)
+	if err != nil {
+		t.Fatalf("GetByIDWithVersion: %v", err)
+	}
+	if got.UpdatedAt.Year() != 2000 {
+		t.Fatalf("updated_at изменился при ошибке: %v", got.UpdatedAt)
+	}
+}
+
+func TestConcurrentBusyMapsToConflict(t *testing.T) {
+	r, db := newFileRepo(t)
+	projectID := createProject(t, r, "проект")
+	taskID := seedTask(t, db, 0, 0, false)
+
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("BEGIN IMMEDIATE: %v", err)
+	}
+	if err := r.LinkTask(projectID, taskID); !errors.Is(err, ErrConcurrentUpdate) {
+		t.Fatalf("LinkTask err = %v, ожидается ErrConcurrentUpdate", err)
+	}
+	if _, _, err := r.Save(projectID, model.UpdateProjectInput{Name: ptr("x")}, nil, ""); !errors.Is(err, ErrConcurrentUpdate) {
+		t.Fatalf("Save err = %v, ожидается ErrConcurrentUpdate", err)
+	}
+	if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+		t.Fatalf("ROLLBACK: %v", err)
+	}
+}
+
+func TestConcurrentDetachDoesNotResurrectTask(t *testing.T) {
+	r, db := newFileRepo(t)
+	projectID := createProject(t, r, "проект")
+	a := seedTask(t, db, 0, 0, false)
+	b := seedTask(t, db, 0, 0, false)
+	if err := r.ReplaceTasks(projectID, []int64{a, b}); err != nil {
+		t.Fatalf("ReplaceTasks: %v", err)
+	}
+	_, version, err := r.GetByIDWithVersion(projectID)
+	if err != nil {
+		t.Fatalf("GetByIDWithVersion: %v", err)
+	}
+
+	start := make(chan struct{})
+	type result struct {
+		ids []int64
+		err error
+	}
+	results := make(chan result, 2)
+	var wg sync.WaitGroup
+	run := func(ids []int64) {
+		defer wg.Done()
+		<-start
+		_, _, err := r.Save(projectID, model.UpdateProjectInput{}, &ids, version)
+		results <- result{ids: ids, err: err}
+	}
+	wg.Add(2)
+	go run([]int64{b})
+	go run([]int64{a})
+	close(start)
+	wg.Wait()
+	close(results)
+
+	successes := 0
+	conflicts := 0
+	var winner []int64
+	failures := make([]string, 0)
+	for res := range results {
+		switch {
+		case res.err == nil:
+			successes++
+			winner = res.ids
+		case errors.Is(res.err, ErrVersionConflict), errors.Is(res.err, ErrConcurrentUpdate):
+			conflicts++
+			failures = append(failures, res.err.Error())
+		default:
+			t.Fatalf("неожиданная ошибка конкурентной отвязки: %v", res.err)
+		}
+	}
+	if successes != 1 || conflicts != 1 {
+		t.Fatalf("успехов = %d, конфликтов = %d, ожидается 1 и 1 (ошибки: %v)", successes, conflicts, failures)
+	}
+	final := projectTaskIDs(t, db, projectID)
+	if len(final) != 1 || final[0] != winner[0] {
+		t.Fatalf("итоговые связи = %v, ожидается %v", final, winner)
+	}
 }

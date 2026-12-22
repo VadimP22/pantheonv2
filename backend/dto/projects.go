@@ -9,6 +9,7 @@ type ProjectDTO struct {
 	TaskCount       int64  `json:"task_count"`
 	ProgressPercent int64  `json:"progress_percent"`
 	UpdatedAt       string `json:"updated_at"`
+	Version         string `json:"version,omitempty"`
 }
 
 type CreateProjectInputDTO struct {
@@ -27,12 +28,15 @@ type ProjectPageDTO struct {
 }
 
 type UpdateProjectInputDTO struct {
-	Name        *string `json:"name"`
-	Description *string `json:"description"`
-	IconID      *string `json:"icon_id"`
-	Priority    *int    `json:"priority"`
+	Name            *string  `json:"name"`
+	Description     *string  `json:"description"`
+	IconID          *string  `json:"icon_id"`
+	Priority        *int     `json:"priority"`
+	TaskIDs         *[]int64 `json:"task_ids"`
+	ExpectedVersion *string  `json:"expected_version"`
 }
 
 type ReplaceProjectTasksInputDTO struct {
-	TaskIDs *[]int64 `json:"task_ids"`
+	TaskIDs         *[]int64 `json:"task_ids"`
+	ExpectedVersion *string  `json:"expected_version"`
 }
