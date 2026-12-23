@@ -37,10 +37,10 @@ func TestStockpilesBusyExhaustionReturnsConflict(t *testing.T) {
 		t.Fatalf("id склада: %v", err)
 	}
 
-	svcDB := openConcurrentStockpilesHandle(t, path)
+	svcDB := openConcurrentStockpilesHandleTimeout(t, path, 0)
 	svcDB.SetMaxOpenConns(16)
 	svc := New(repo.New(svcDB))
-	lockDB := openConcurrentStockpilesHandle(t, path)
+	lockDB := openConcurrentStockpilesHandleTimeout(t, path, 0)
 	lockConn, err := lockDB.Conn(context.Background())
 	if err != nil {
 		t.Fatalf("соединение для блокировки: %v", err)

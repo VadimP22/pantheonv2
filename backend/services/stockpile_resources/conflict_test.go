@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	model "backend/model/stockpile_resources"
+	regrepo "backend/repository/item_registry"
 	repo "backend/repository/stockpile_resources"
 )
 
@@ -46,6 +47,7 @@ func TestMapRepoErrorMapping(t *testing.T) {
 	}{
 		{"conflict", repo.ErrConflict, ErrConflict},
 		{"wrapped conflict", fmt.Errorf("wrap: %w", repo.ErrConflict), ErrConflict},
+		{"registry conflict", regrepo.ErrConflict, ErrConflict},
 		{"not found", repo.ErrNotFound, ErrNotFound},
 		{"invalid input", repo.ErrInvalidInput, ErrInvalidInput},
 		{"insufficient", repo.ErrInsufficient, ErrInsufficient},
@@ -74,10 +76,10 @@ func TestResourcesBusyExhaustionReturnsConflict(t *testing.T) {
 		t.Fatalf("засеять ресурс: %v", err)
 	}
 
-	svcDB := openConcurrentResourcesHandle(t, path)
+	svcDB := openConcurrentResourcesHandleTimeout(t, path, 0)
 	svcDB.SetMaxOpenConns(16)
 	svc := newConcurrentResourceService(svcDB)
-	lockDB := openConcurrentResourcesHandle(t, path)
+	lockDB := openConcurrentResourcesHandleTimeout(t, path, 0)
 	lockConn, err := lockDB.Conn(context.Background())
 	if err != nil {
 		t.Fatalf("соединение для блокировки: %v", err)

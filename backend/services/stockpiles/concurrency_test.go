@@ -3,6 +3,7 @@ package stockpiles
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -15,6 +16,12 @@ import (
 	model "backend/model/stockpiles"
 	repo "backend/repository/stockpiles"
 )
+
+const testBusyTimeoutMS = 5000
+
+func sqliteTestDSN(path string, busyTimeoutMS int) string {
+	return fmt.Sprintf("%s?_pragma=busy_timeout(%d)", path, busyTimeoutMS)
+}
 
 func concurrentStockpilesMigrationsDir(t *testing.T) string {
 	t.Helper()
@@ -49,7 +56,7 @@ func applyConcurrentStockpilesMigrations(t *testing.T, db *sql.DB) {
 func openConcurrentStockpilesDB(t *testing.T) (string, *sql.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "concurrent.db")
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteTestDSN(path, testBusyTimeoutMS))
 	if err != nil {
 		t.Fatalf("открыть БД: %v", err)
 	}
@@ -62,7 +69,12 @@ func openConcurrentStockpilesDB(t *testing.T) (string, *sql.DB) {
 
 func openConcurrentStockpilesHandle(t *testing.T, path string) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", path)
+	return openConcurrentStockpilesHandleTimeout(t, path, testBusyTimeoutMS)
+}
+
+func openConcurrentStockpilesHandleTimeout(t *testing.T, path string, busyTimeoutMS int) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", sqliteTestDSN(path, busyTimeoutMS))
 	if err != nil {
 		t.Fatalf("открыть дополнительную БД: %v", err)
 	}

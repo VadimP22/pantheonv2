@@ -2,7 +2,6 @@ package stockpiles
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -39,19 +38,14 @@ func (c *StockpilesController) Register(mux *http.ServeMux) {
 func (c *StockpilesController) handleList(w http.ResponseWriter, r *http.Request) {
 	page, pageSize, err := lib.ParseListQuery(r, lib.DefaultPage, lib.DefaultPageSize, lib.MaxPageSize)
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("list stockpiles: %w", err))
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректные параметры пагинации"))
 		return
 	}
 
 	offset := (page - 1) * pageSize
-	items, err := c.svc.ListPaged(pageSize, offset)
+	items, total, err := c.svc.ListPagedWithTotal(pageSize, offset)
 	if err != nil {
 		writeStockpileListError(w, "list stockpiles", err)
-		return
-	}
-	total, err := c.svc.Count()
-	if err != nil {
-		writeStockpileListError(w, "count stockpiles", err)
 		return
 	}
 
@@ -73,7 +67,7 @@ func (c *StockpilesController) handleList(w http.ResponseWriter, r *http.Request
 func (c *StockpilesController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var in dto.CreateStockpileInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный JSON"))
 		return
 	}
 
@@ -95,7 +89,7 @@ func (c *StockpilesController) handleCreate(w http.ResponseWriter, r *http.Reque
 func (c *StockpilesController) handleGetByID(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор склада"))
 		return
 	}
 
@@ -110,13 +104,13 @@ func (c *StockpilesController) handleGetByID(w http.ResponseWriter, r *http.Requ
 func (c *StockpilesController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор склада"))
 		return
 	}
 
 	var in dto.UpdateStockpileInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный JSON"))
 		return
 	}
 
@@ -131,7 +125,7 @@ func (c *StockpilesController) handleUpdate(w http.ResponseWriter, r *http.Reque
 func (c *StockpilesController) handleDelete(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор склада"))
 		return
 	}
 
@@ -142,21 +136,20 @@ func (c *StockpilesController) handleDelete(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func writeStockpileListError(w http.ResponseWriter, context string, err error) {
-	wrapped := fmt.Errorf("%s: %w", context, err)
+func writeStockpileListError(w http.ResponseWriter, _ string, err error) {
 	if errors.Is(err, svc.ErrConflict) {
-		lib.WriteError(w, http.StatusConflict, wrapped)
+		lib.WriteError(w, http.StatusConflict, errors.New("конфликт при чтении складов"))
 		return
 	}
-	lib.WriteError(w, http.StatusInternalServerError, wrapped)
+	lib.WriteError(w, http.StatusInternalServerError, errors.New("internal error"))
 }
 
-func writeStockpileDeleteError(w http.ResponseWriter, id int64, err error) {
+func writeStockpileDeleteError(w http.ResponseWriter, _ int64, err error) {
 	if errors.Is(err, svc.ErrConflict) {
-		lib.WriteError(w, http.StatusConflict, err)
+		lib.WriteError(w, http.StatusConflict, errors.New("конфликт при удалении склада"))
 		return
 	}
-	lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("delete stockpile %d: %w", id, err))
+	lib.WriteError(w, http.StatusInternalServerError, errors.New("internal error"))
 }
 
 func toDTOList(items []model.Stockpile) []dto.StockpileDTO {
@@ -201,12 +194,12 @@ func toUpdateModel(in dto.UpdateStockpileInputDTO) model.UpdateStockpileInput {
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):
-		lib.WriteError(w, http.StatusNotFound, err)
+		lib.WriteError(w, http.StatusNotFound, errors.New("склад не найден"))
 	case errors.Is(err, svc.ErrInvalidInput):
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректные данные склада"))
 	case errors.Is(err, svc.ErrConflict):
-		lib.WriteError(w, http.StatusConflict, err)
+		lib.WriteError(w, http.StatusConflict, errors.New("конфликт при сохранении склада"))
 	default:
-		lib.WriteError(w, http.StatusInternalServerError, err)
+		lib.WriteError(w, http.StatusInternalServerError, errors.New("internal error"))
 	}
 }

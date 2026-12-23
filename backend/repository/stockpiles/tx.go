@@ -16,30 +16,71 @@ var ErrConflict = errors.New("stockpiles: conflict")
 var errTxState = errors.New("stockpiles: transaction state uncertain")
 
 const (
-	busyTimeoutMillis = 1000
-	maxAttempts       = 5
-	baseBackoff       = 10 * time.Millisecond
-	maxBackoff        = 100 * time.Millisecond
-	sqliteBaseMask    = 0xff
+	readRetryBudget  = 1 * time.Second
+	writeRetryBudget = 3 * time.Second
+	baseBackoff      = 10 * time.Millisecond
+	maxBackoff       = 50 * time.Millisecond
+	jitterMax        = 10 * time.Millisecond
+	sqliteBaseMask   = 0xff
 )
 
-func withConn(db *sql.DB, fn func(*sql.Conn) error) error {
+func retry(run func() error, budget time.Duration) error {
+	start := time.Now()
 	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if attempt > 0 {
-			time.Sleep(backoff(attempt))
+	calls := 0
+	for {
+		if calls > 0 {
+			elapsed := time.Since(start)
+			if elapsed >= budget {
+				return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+			}
+			delay := nextDelay(calls)
+			remaining := budget - elapsed
+			if delay > remaining {
+				delay = remaining
+			}
+			if delay > 0 {
+				time.Sleep(delay)
+			}
+			if time.Since(start) >= budget {
+				return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+			}
 		}
-		err := runConnOnce(db, fn)
+		calls++
+		err := run()
 		if err == nil {
 			return nil
 		}
-		if isBusyError(err) {
-			lastErr = err
-			continue
+		if !isBusyError(err) {
+			return err
 		}
-		return err
+		lastErr = err
+		if time.Since(start) >= budget {
+			return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+		}
 	}
-	return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+}
+
+func nextDelay(attempt int) time.Duration {
+	shift := attempt - 1
+	if shift < 0 {
+		shift = 0
+	}
+	if shift > 8 {
+		shift = 8
+	}
+	d := baseBackoff << shift
+	if d <= 0 || d > maxBackoff {
+		d = maxBackoff
+	}
+	jitter := time.Duration(time.Now().UnixNano() % int64(jitterMax+1))
+	return d + jitter
+}
+
+func withConn(db *sql.DB, fn func(*sql.Conn) error) error {
+	return retry(func() error {
+		return runConnOnce(db, fn)
+	}, readRetryBudget)
 }
 
 func runConnOnce(db *sql.DB, fn func(*sql.Conn) error) (err error) {
@@ -48,48 +89,39 @@ func runConnOnce(db *sql.DB, fn func(*sql.Conn) error) (err error) {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeoutMillis)); err != nil {
-		return err
-	}
 	return fn(conn)
 }
 
 func withTx(db *sql.DB, fn func(*sql.Conn) error) error {
-	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if attempt > 0 {
-			time.Sleep(backoff(attempt))
-		}
-		err := runTx(db, fn)
-		if err == nil {
-			return nil
-		}
-		if errors.Is(err, errTxState) {
-			return err
-		}
-		if isBusyError(err) {
-			lastErr = err
-			continue
-		}
-		if isUniqueError(err) {
-			return fmt.Errorf("%w: %v", ErrConflict, err)
-		}
+	err := retry(func() error {
+		return runTx(db, "BEGIN IMMEDIATE", fn)
+	}, writeRetryBudget)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errTxState) {
 		return err
 	}
-	return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+	if isUniqueError(err) {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	return err
 }
 
-func runTx(db *sql.DB, fn func(*sql.Conn) error) (err error) {
+func withReadTx(db *sql.DB, fn func(*sql.Conn) error) error {
+	return retry(func() error {
+		return runTx(db, "BEGIN", fn)
+	}, readRetryBudget)
+}
+
+func runTx(db *sql.DB, beginStmt string, fn func(*sql.Conn) error) (err error) {
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeoutMillis)); err != nil {
-		return err
-	}
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if _, err := conn.ExecContext(ctx, beginStmt); err != nil {
 		return err
 	}
 
@@ -140,14 +172,6 @@ func rollback(ctx context.Context, conn *sql.Conn) error {
 
 func discardConn(conn *sql.Conn) {
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-}
-
-func backoff(attempt int) time.Duration {
-	d := baseBackoff << (attempt - 1)
-	if d <= 0 || d > maxBackoff {
-		return maxBackoff
-	}
-	return d
 }
 
 func isBusyError(err error) bool {

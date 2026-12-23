@@ -13,6 +13,7 @@ import (
 var (
 	ErrNotFound     = errors.New("item_registry: not found")
 	ErrInvalidInput = errors.New("item_registry: invalid input")
+	ErrConflict     = errors.New("item_registry: conflict")
 )
 
 type ItemRegistryService struct {
@@ -37,6 +38,13 @@ func (s *ItemRegistryService) GetByItemID(lang, itemID string) (model.ItemLocali
 	case errors.Is(err, sql.ErrNoRows):
 		return model.ItemLocalization{}, ErrNotFound
 	default:
-		return model.ItemLocalization{}, err
+		return model.ItemLocalization{}, mapRepoError(err)
 	}
+}
+
+func mapRepoError(err error) error {
+	if errors.Is(err, repo.ErrConflict) {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	return err
 }

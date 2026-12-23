@@ -172,10 +172,12 @@ func TestValidation(t *testing.T) {
 		{name: "Deposit: склад <= 0", call: func() error { _, err := svc.Deposit(0, "minecraft:stick", 1); return err }, want: ErrInvalidInput},
 		{name: "Deposit: пустой item", call: func() error { _, err := svc.Deposit(1, "   ", 1); return err }, want: ErrInvalidInput},
 		{name: "Deposit: count < 1", call: func() error { _, err := svc.Deposit(1, "minecraft:stick", 0); return err }, want: ErrInvalidInput},
+		{name: "Deposit: count > max", call: func() error { _, err := svc.Deposit(1, "minecraft:stick", 1_000_000_001); return err }, want: ErrInvalidInput},
 		{name: "Deposit: неизвестный склад", call: func() error { _, err := svc.Deposit(999, "minecraft:stick", 1); return err }, want: ErrNotFound},
 		{name: "Withdraw: склад <= 0", call: func() error { return svc.Withdraw(0, "minecraft:stick", 1) }, want: ErrInvalidInput},
 		{name: "Withdraw: пустой item", call: func() error { return svc.Withdraw(1, "   ", 1) }, want: ErrInvalidInput},
 		{name: "Withdraw: count < 1", call: func() error { return svc.Withdraw(1, "minecraft:stick", 0) }, want: ErrInvalidInput},
+		{name: "Withdraw: count > max", call: func() error { return svc.Withdraw(1, "minecraft:stick", 1_000_000_001) }, want: ErrInvalidInput},
 		{name: "Withdraw: неизвестный склад", call: func() error { return svc.Withdraw(999, "minecraft:stick", 1) }, want: ErrNotFound},
 	}
 

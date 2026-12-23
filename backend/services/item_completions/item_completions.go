@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	repo "backend/repository/item_registry"
 )
 
-var ErrInvalidInput = errors.New("item_completions: invalid input")
+var (
+	ErrInvalidInput = errors.New("item_completions: invalid input")
+	ErrConflict     = errors.New("item_completions: conflict")
+)
 
 const defaultLang = "ru"
 
@@ -53,9 +57,9 @@ func (s *ItemCompletionsService) CompletionsWithNames(query string, limit int) (
 		return nil, fmt.Errorf("%w: limit out of range 1..100", ErrInvalidInput)
 	}
 
-	candidates, err := s.repo.AllLocalizations()
+	candidates, err := s.repo.LocalizationsSnapshot()
 	if err != nil {
-		return nil, fmt.Errorf("list candidates: %w", err)
+		return nil, fmt.Errorf("list candidates: %w", mapRepoError(err))
 	}
 
 	ql := strings.ToLower(q)
@@ -70,9 +74,9 @@ func (s *ItemCompletionsService) CompletionsWithNames(query string, limit int) (
 		var h completionHit
 		switch {
 		case strings.Contains(nameL, ql):
-			h = completionHit{itemID: c.ItemID, group: 1, pos: strings.Index(nameL, ql)}
+			h = completionHit{itemID: c.ItemID, group: 1, pos: runeIndex(nameL, ql)}
 		case strings.Contains(idL, ql):
-			h = completionHit{itemID: c.ItemID, group: 2, pos: strings.Index(idL, ql)}
+			h = completionHit{itemID: c.ItemID, group: 2, pos: runeIndex(idL, ql)}
 		default:
 			continue
 		}
@@ -107,4 +111,19 @@ func better(a, b completionHit) bool {
 		return a.pos < b.pos
 	}
 	return a.itemID < b.itemID
+}
+
+func runeIndex(s, sub string) int {
+	i := strings.Index(s, sub)
+	if i < 0 {
+		return -1
+	}
+	return utf8.RuneCountInString(s[:i])
+}
+
+func mapRepoError(err error) error {
+	if errors.Is(err, repo.ErrConflict) {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	return err
 }

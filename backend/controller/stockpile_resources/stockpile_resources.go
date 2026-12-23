@@ -2,7 +2,6 @@ package stockpile_resources
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 
 	"backend/dto"
@@ -34,7 +33,7 @@ func (c *StockpileResourcesController) Register(mux *http.ServeMux) {
 func (c *StockpileResourcesController) handleList(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор склада"))
 		return
 	}
 
@@ -50,13 +49,13 @@ func (c *StockpileResourcesController) handleList(w http.ResponseWriter, r *http
 func (c *StockpileResourcesController) handleDeposit(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор склада"))
 		return
 	}
 
 	var in dto.ChangeStockpileResourceInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный JSON"))
 		return
 	}
 
@@ -71,13 +70,13 @@ func (c *StockpileResourcesController) handleDeposit(w http.ResponseWriter, r *h
 func (c *StockpileResourcesController) handleWithdraw(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор склада"))
 		return
 	}
 
 	var in dto.ChangeStockpileResourceInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный JSON"))
 		return
 	}
 
@@ -108,14 +107,14 @@ func toDTO(m model.StockpileResource) dto.StockpileResourceDTO {
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):
-		lib.WriteError(w, http.StatusNotFound, err)
+		lib.WriteError(w, http.StatusNotFound, errors.New("склад или ресурс не найден"))
 	case errors.Is(err, svc.ErrInsufficient):
-		lib.WriteError(w, http.StatusConflict, err)
+		lib.WriteError(w, http.StatusConflict, errors.New("недостаточно ресурсов для списания"))
 	case errors.Is(err, svc.ErrConflict):
-		lib.WriteError(w, http.StatusConflict, err)
+		lib.WriteError(w, http.StatusConflict, errors.New("конфликт при изменении ресурсов склада"))
 	case errors.Is(err, svc.ErrInvalidInput):
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректные данные ресурса"))
 	default:
-		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("stockpile resources: %w", err))
+		lib.WriteError(w, http.StatusInternalServerError, errors.New("internal error"))
 	}
 }

@@ -3,6 +3,7 @@ package stockpile_resources
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -17,6 +18,12 @@ import (
 	stockpilesrepo "backend/repository/stockpiles"
 	svcstockpiles "backend/services/stockpiles"
 )
+
+const testBusyTimeoutMS = 5000
+
+func sqliteTestDSN(path string, busyTimeoutMS int) string {
+	return fmt.Sprintf("%s?_pragma=busy_timeout(%d)", path, busyTimeoutMS)
+}
 
 func concurrentResourcesMigrationsDir(t *testing.T) string {
 	t.Helper()
@@ -51,7 +58,7 @@ func applyConcurrentResourcesMigrations(t *testing.T, db *sql.DB) {
 func openConcurrentResourcesDB(t *testing.T) (string, *sql.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "concurrent.db")
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteTestDSN(path, testBusyTimeoutMS))
 	if err != nil {
 		t.Fatalf("открыть БД: %v", err)
 	}
@@ -64,7 +71,12 @@ func openConcurrentResourcesDB(t *testing.T) (string, *sql.DB) {
 
 func openConcurrentResourcesHandle(t *testing.T, path string) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", path)
+	return openConcurrentResourcesHandleTimeout(t, path, testBusyTimeoutMS)
+}
+
+func openConcurrentResourcesHandleTimeout(t *testing.T, path string, busyTimeoutMS int) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", sqliteTestDSN(path, busyTimeoutMS))
 	if err != nil {
 		t.Fatalf("открыть дополнительную БД: %v", err)
 	}

@@ -118,12 +118,20 @@ func TestResourcesList(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "некорректный идентификатор склада" {
+			t.Fatalf("error = %q, ожидается некорректный идентификатор склада", body["error"])
+		}
 	})
 
 	t.Run("неизвестный склад", func(t *testing.T) {
 		rec := do(t, mux, http.MethodGet, "/api/stockpiles/999/resources", "")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "склад или ресурс не найден" {
+			t.Fatalf("error = %q, ожидается склад или ресурс не найден", body["error"])
 		}
 	})
 }
@@ -175,6 +183,21 @@ func TestResourcesDeposit(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "некорректный JSON" {
+			t.Fatalf("error = %q, ожидается некорректный JSON", body["error"])
+		}
+	})
+
+	t.Run("количество больше предела", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPost, base, `{"item_id":"minecraft:stick","count":1000000001}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "некорректные данные ресурса" {
+			t.Fatalf("error = %q, ожидается некорректные данные ресурса", body["error"])
+		}
 	})
 }
 
@@ -209,12 +232,20 @@ func TestResourcesWithdraw(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "недостаточно ресурсов для списания" {
+			t.Fatalf("error = %q, ожидается недостаточно ресурсов для списания", body["error"])
+		}
 	})
 
 	t.Run("ресурс не найден", func(t *testing.T) {
 		rec := do(t, mux, http.MethodPost, base+"/withdraw", `{"item_id":"minecraft:stone","count":1}`)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "склад или ресурс не найден" {
+			t.Fatalf("error = %q, ожидается склад или ресурс не найден", body["error"])
 		}
 	})
 
@@ -285,17 +316,34 @@ func TestResourcesListQuery(t *testing.T) {
 	})
 }
 
+func TestResourcesInternalError(t *testing.T) {
+	mux, db := newTestMux(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+
+	rec := do(t, mux, http.MethodGet, "/api/stockpiles/1/resources", "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+	}
+	body := decode[map[string]string](t, rec)
+	if body["error"] != "internal error" {
+		t.Fatalf("error = %q, ожидается internal error", body["error"])
+	}
+}
+
 func TestWriteServiceError(t *testing.T) {
 	tests := []struct {
-		name string
-		err  error
-		want int
+		name    string
+		err     error
+		want    int
+		wantMsg string
 	}{
-		{"не найдено", svc.ErrNotFound, http.StatusNotFound},
-		{"недостаточно", svc.ErrInsufficient, http.StatusConflict},
-		{"конфликт", svc.ErrConflict, http.StatusConflict},
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
-		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
+		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "склад или ресурс не найден"},
+		{"недостаточно", svc.ErrInsufficient, http.StatusConflict, "недостаточно ресурсов для списания"},
+		{"конфликт", svc.ErrConflict, http.StatusConflict, "конфликт при изменении ресурсов склада"},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "некорректные данные ресурса"},
+		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, "internal error"},
 	}
 
 	for _, tc := range tests {
@@ -307,8 +355,8 @@ func TestWriteServiceError(t *testing.T) {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
 			}
 			body := decode[map[string]string](t, rec)
-			if _, ok := body["error"]; !ok {
-				t.Fatalf("в теле нет ключа error: %v", body)
+			if body["error"] != tc.wantMsg {
+				t.Fatalf("error = %q, ожидается %q", body["error"], tc.wantMsg)
 			}
 		})
 	}

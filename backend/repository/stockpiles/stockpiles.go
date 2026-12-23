@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	resourcemodel "backend/model/stockpile_resources"
 	model "backend/model/stockpiles"
 )
 
@@ -164,6 +165,43 @@ func (r *StockpilesRepository) ListPaged(limit, offset int) ([]model.Stockpile, 
 		return nil, err
 	}
 	return out, nil
+}
+
+func (r *StockpilesRepository) ListPagedWithTotal(limit, offset int) ([]model.Stockpile, int64, error) {
+	query := buildSelect("ORDER BY " + colID + " LIMIT ? OFFSET ?")
+	const countQuery = `SELECT COUNT(*) FROM stockpiles`
+
+	var out []model.Stockpile
+	var total int64
+	err := withReadTx(r.db, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(context.Background(), query, limit, offset)
+		if err != nil {
+			return fmt.Errorf("list stockpiles page: %w", err)
+		}
+		items := make([]model.Stockpile, 0)
+		for rows.Next() {
+			s, err := scanStockpile(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			items = append(items, s)
+		}
+		iterErr := rows.Err()
+		rows.Close()
+		if iterErr != nil {
+			return fmt.Errorf("iterate stockpiles: %w", iterErr)
+		}
+		if err := conn.QueryRowContext(context.Background(), countQuery).Scan(&total); err != nil {
+			return fmt.Errorf("count stockpiles: %w", err)
+		}
+		out = items
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
 func (r *StockpilesRepository) Search(query string) ([]model.Stockpile, error) {
@@ -348,10 +386,10 @@ func buildSelect(tail string) string {
 }
 
 func itemCountExpr() string {
-	return "(" +
-		"SELECT COALESCE(SUM(r." + colItemCount + "), 0) " +
-		"FROM stockpile_resources r WHERE r.stockpile_id = stockpiles.id" +
-		") AS " + colItemCount
+	return fmt.Sprintf("("+
+		"SELECT COALESCE(SUM(MIN(MAX(r.%s, 0), %d)), 0) "+
+		"FROM stockpile_resources r WHERE r.stockpile_id = stockpiles.id"+
+		") AS %s", colItemCount, resourcemodel.MaxResourceCount, colItemCount)
 }
 
 func itemTypeCountExpr() string {

@@ -75,6 +75,14 @@ func (s *StockpilesService) ListPaged(limit, offset int) ([]model.Stockpile, err
 	return items, nil
 }
 
+func (s *StockpilesService) ListPagedWithTotal(limit, offset int) ([]model.Stockpile, int64, error) {
+	items, total, err := s.repo.ListPagedWithTotal(limit, offset)
+	if err != nil {
+		return nil, 0, mapConflict(err)
+	}
+	return items, total, nil
+}
+
 func (s *StockpilesService) Count() (int64, error) {
 	n, err := s.repo.Count()
 	if err != nil {
@@ -95,8 +103,15 @@ func (s *StockpilesService) Update(id int64, in model.UpdateStockpileInput) (mod
 	if !hasUpdateFields(in) {
 		return model.Stockpile{}, ErrInvalidInput
 	}
-	if in.Dimension != nil && strings.TrimSpace(*in.Dimension) == "" {
-		return model.Stockpile{}, fmt.Errorf("%w: dimension is required", ErrInvalidInput)
+	if in.Name != nil {
+		if err := validateName(*in.Name); err != nil {
+			return model.Stockpile{}, err
+		}
+	}
+	if in.Dimension != nil {
+		if err := validateDimension(*in.Dimension); err != nil {
+			return model.Stockpile{}, err
+		}
 	}
 
 	updated, err := s.repo.UpdateReturning(id, in)
@@ -129,10 +144,21 @@ func mapConflict(err error) error {
 }
 
 func validateRequired(in model.Stockpile) error {
-	if strings.TrimSpace(in.Name) == "" {
+	if err := validateName(in.Name); err != nil {
+		return err
+	}
+	return validateDimension(in.Dimension)
+}
+
+func validateName(name string) error {
+	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
-	if strings.TrimSpace(in.Dimension) == "" {
+	return nil
+}
+
+func validateDimension(dimension string) error {
+	if strings.TrimSpace(dimension) == "" {
 		return fmt.Errorf("%w: dimension is required", ErrInvalidInput)
 	}
 	return nil

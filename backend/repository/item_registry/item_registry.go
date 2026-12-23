@@ -1,8 +1,11 @@
 package item_registry
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"slices"
+	"sync"
 
 	model "backend/model/item_registry"
 )
@@ -22,7 +25,10 @@ var listColumns = []string{
 }
 
 type ItemRegistryRepository struct {
-	db *sql.DB
+	db                  *sql.DB
+	mu                  sync.Mutex
+	localizations       []model.ItemLocalization
+	localizationsLoaded bool
 }
 
 func New(db *sql.DB) *ItemRegistryRepository {
@@ -32,22 +38,30 @@ func New(db *sql.DB) *ItemRegistryRepository {
 func (r *ItemRegistryRepository) AllLocalizations() ([]model.ItemLocalization, error) {
 	query := buildSelect("ORDER BY " + colItemID + ", " + colLang)
 
-	rows, err := r.db.Query(query)
-	if err != nil {
-		return nil, fmt.Errorf("list item localizations: %w", err)
-	}
-	defer rows.Close()
-
 	var out []model.ItemLocalization
-	for rows.Next() {
-		var m model.ItemLocalization
-		if err := rows.Scan(&m.ID, &m.Lang, &m.ItemID, &m.ItemName); err != nil {
-			return nil, fmt.Errorf("scan item localization: %w", err)
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(context.Background(), query)
+		if err != nil {
+			return fmt.Errorf("list item localizations: %w", err)
 		}
-		out = append(out, m)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate item localizations: %w", err)
+		defer rows.Close()
+
+		var items []model.ItemLocalization
+		for rows.Next() {
+			var m model.ItemLocalization
+			if err := rows.Scan(&m.ID, &m.Lang, &m.ItemID, &m.ItemName); err != nil {
+				return fmt.Errorf("scan item localization: %w", err)
+			}
+			items = append(items, m)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterate item localizations: %w", err)
+		}
+		out = items
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -56,9 +70,14 @@ func (r *ItemRegistryRepository) GetByItemID(lang, itemID string) (*model.ItemLo
 	query := buildSelect("WHERE " + colLang + " = ? AND " + colItemID + " = ?")
 
 	var rec model.ItemLocalization
-	err := r.db.QueryRow(query, lang, itemID).Scan(&rec.ID, &rec.Lang, &rec.ItemID, &rec.ItemName)
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		if err := conn.QueryRowContext(context.Background(), query, lang, itemID).Scan(&rec.ID, &rec.Lang, &rec.ItemID, &rec.ItemName); err != nil {
+			return fmt.Errorf("get item localization lang=%q item=%q: %w", lang, itemID, err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("get item localization lang=%q item=%q: %w", lang, itemID, err)
+		return nil, err
 	}
 
 	return &rec, nil
@@ -68,10 +87,37 @@ func (r *ItemRegistryRepository) ExistsByItemID(itemID string) (bool, error) {
 	const query = `SELECT EXISTS (SELECT 1 FROM item_localizations WHERE item_id = ?)`
 
 	var exists bool
-	if err := r.db.QueryRow(query, itemID).Scan(&exists); err != nil {
-		return false, fmt.Errorf("check item exists item=%q: %w", itemID, err)
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		if err := conn.QueryRowContext(context.Background(), query, itemID).Scan(&exists); err != nil {
+			return fmt.Errorf("check item exists item=%q: %w", itemID, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
 	}
 	return exists, nil
+}
+
+func (r *ItemRegistryRepository) LocalizationsSnapshot() ([]model.ItemLocalization, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.localizationsLoaded {
+		items, err := r.AllLocalizations()
+		if err != nil {
+			return nil, err
+		}
+		r.localizations = items
+		r.localizationsLoaded = true
+	}
+	return slices.Clone(r.localizations), nil
+}
+
+func (r *ItemRegistryRepository) ResetLocalizationsSnapshot() {
+	r.mu.Lock()
+	r.localizations = nil
+	r.localizationsLoaded = false
+	r.mu.Unlock()
 }
 
 func buildSelect(tail string) string {
