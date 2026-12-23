@@ -143,6 +143,35 @@ func TestAuthGuardPublicPaths(t *testing.T) {
 	}
 }
 
+func TestAuthGuardPublicPathsRequireMethod(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{name: "неверный метод для входа", method: http.MethodGet, path: "/api/auth/login"},
+		{name: "неверный метод для выхода", method: http.MethodGet, path: "/api/auth/logout"},
+		{name: "неверный метод для проверки сессии", method: http.MethodPost, path: "/api/auth/me"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &spy{}
+			h := New(&fakeChecker{err: errors.New("no session")})(s.handler())
+
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, request(tc.method, tc.path, ""))
+
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusUnauthorized)
+			}
+			if s.called {
+				t.Fatalf("downstream вызван для неверного метода %s %s", tc.method, tc.path)
+			}
+		})
+	}
+}
+
 func TestAuthGuardNonPublicAPIPaths(t *testing.T) {
 	paths := []string{"/api/tasks", "/api/auth/login/extra"}
 
