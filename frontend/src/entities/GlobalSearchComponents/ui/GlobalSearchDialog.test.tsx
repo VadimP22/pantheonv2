@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-
-import { act, useState } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import '@testing-library/jest-dom/vitest'
+import { useState } from 'react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import GlobalSearchDialog from './GlobalSearchDialog.tsx'
 import type { GlobalSearchFilterId } from './GlobalSearchDialog.tsx'
@@ -94,23 +95,12 @@ function renderSearchHarness(
     onFilterChangeSpy?: (filter: GlobalSearchFilterId) => void
   } = {},
 ) {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
-
-  act(() => {
-    root.render(<SearchHarness sections={sections} {...options} />)
-  })
-
-  const opener = container.querySelector<HTMLButtonElement>('button')
-  if (opener == null) throw new Error('Не найдена кнопка открытия поиска')
-
-  return { container, opener, root }
+  const result = render(<SearchHarness sections={sections} {...options} />)
+  const opener = screen.getByRole('button', { name: 'Открыть поиск' })
+  return { ...result, opener }
 }
 
-function spyOnOptionScroll(id: string) {
-  const option = document.getElementById(id)
-  if (option == null) throw new Error('Не найдена опция результата')
+function spyOnOptionScroll(option: HTMLElement) {
   const spy = vi.fn()
   Object.defineProperty(option, 'scrollIntoView', {
     configurable: true,
@@ -119,100 +109,69 @@ function spyOnOptionScroll(id: string) {
   return spy
 }
 
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
+function getDialogFocusableElements(dialog: HTMLElement) {
+  const filterGroup = within(dialog).getByRole('group', {
+    name: 'Фильтр по разделам',
+  })
+  return [
+    within(dialog).getByRole('button', { name: 'Закрыть поиск' }),
+    within(dialog).getByRole('combobox', { name: 'Поиск по штабу' }),
+    ...within(filterGroup).getAllByRole('button'),
+  ]
+}
 
+afterEach(cleanup)
 afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
   document.body.removeAttribute('tabindex')
-  mountedRoot = undefined
-  mountedContainer = undefined
 })
 
 describe('GlobalSearchDialog focus management', () => {
-  it('moves focus into the query field and restores it after Escape from outside the dialog', () => {
-    const rendered = renderSearchHarness()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('moves focus into the query field and restores it after Escape from outside the dialog', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness()
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.focus()
-      rendered.opener.click()
-    })
+    const queryInput = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    expect(queryInput).toBeInTheDocument()
+    expect(queryInput).toHaveFocus()
 
-    const queryInput = rendered.container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск по штабу"]',
-    )
-    expect(queryInput).not.toBeNull()
-    expect(document.activeElement).toBe(queryInput)
+    opener.focus()
+    expect(opener).toHaveFocus()
+    await user.keyboard('{Escape}')
 
-    act(() => {
-      rendered.opener.focus()
-      rendered.opener.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-      )
-    })
-
-    expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
-    expect(document.activeElement).toBe(rendered.opener)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
   })
 
   it('restores focus to the opener after a backdrop click', async () => {
-    const rendered = renderSearchHarness()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness()
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.focus()
-      rendered.opener.click()
-    })
-
-    const dialog = rendered.container.querySelector<HTMLElement>('[role="dialog"]')
-    if (dialog == null) throw new Error('Не найден диалог поиска')
+    const dialog = screen.getByRole('dialog')
     const backdrop = dialog.parentElement
     if (backdrop == null) throw new Error('Не найден фон диалога')
 
-    act(() => {
-      dialog.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-      backdrop.dispatchEvent(
-        new MouseEvent('pointerdown', { bubbles: true, cancelable: true }),
-      )
-    })
-    expect(rendered.container.querySelector('[role="dialog"]')).not.toBeNull()
+    await user.click(dialog)
+    fireEvent.pointerDown(backdrop)
+    expect(screen.getByRole('dialog')).toBe(dialog)
 
     document.body.setAttribute('tabindex', '-1')
-    await act(async () => {
-      document.body.focus()
-      expect(document.activeElement).toBe(document.body)
-      backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    })
+    document.body.focus()
+    expect(document.body).toHaveFocus()
+    await user.click(backdrop)
 
-    expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
-    expect(document.activeElement).toBe(rendered.opener)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
   })
 
-  it('keeps Tab and Shift+Tab navigation inside the dialog', () => {
-    const rendered = renderSearchHarness()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('keeps Tab and Shift+Tab navigation inside the dialog', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness()
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.click()
-    })
-
-    const dialog = rendered.container.querySelector<HTMLElement>('[role="dialog"]')
-    if (dialog == null) throw new Error('Не найден диалог поиска')
-
-    const focusable = Array.from(
-      dialog.querySelectorAll<HTMLElement>(
-        'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
-      ),
-    )
+    const dialog = screen.getByRole('dialog')
+    const focusable = getDialogFocusableElements(dialog)
     focusable.forEach((element) => {
       Object.defineProperty(element, 'offsetParent', {
         configurable: true,
@@ -225,309 +184,187 @@ describe('GlobalSearchDialog focus management', () => {
     expect(first).toBeDefined()
     expect(last).toBeDefined()
 
-    act(() => {
-      last.focus()
-      last.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
-      )
-    })
-    expect(document.activeElement).toBe(first)
+    last.focus()
+    await user.keyboard('{Tab}')
+    expect(first).toHaveFocus()
 
-    act(() => {
-      first.focus()
-      first.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Tab',
-          shiftKey: true,
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
-    })
-    expect(document.activeElement).toBe(last)
+    first.focus()
+    await user.keyboard('{Shift>}{Tab}{/Shift}')
+    expect(last).toHaveFocus()
   })
 
-  it('links the combobox active descendant to the keyboard-selected option', () => {
-    const rendered = renderSearchHarness(sampleSections)
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('links the combobox active descendant to the keyboard-selected option', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness(sampleSections)
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.focus()
-      rendered.opener.click()
-    })
+    const queryInput = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    expect(queryInput).toHaveAttribute('aria-expanded', 'true')
+    const resultsList = screen.getByRole('listbox', { name: 'Результаты поиска' })
+    expect(queryInput).toHaveAttribute('aria-controls', resultsList.id)
+    expect(queryInput).not.toHaveAttribute('aria-activedescendant')
 
-    const queryInput = rendered.container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск по штабу"]',
+    await user.keyboard('{ArrowDown}')
+    expect(queryInput).toHaveAttribute(
+      'aria-activedescendant',
+      `${resultsList.id}-option-0`,
     )
-    expect(queryInput?.getAttribute('role')).toBe('combobox')
-    expect(queryInput?.getAttribute('aria-expanded')).toBe('true')
-
-    const resultsListId = queryInput?.getAttribute('aria-controls')
-    expect(resultsListId).not.toBeNull()
-    const resultsList = document.getElementById(resultsListId ?? '')
-    expect(resultsList?.getAttribute('role')).toBe('listbox')
-    expect(queryInput?.getAttribute('aria-activedescendant')).toBeNull()
-
-    act(() => {
-      queryInput?.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'ArrowDown',
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
-    })
-
-    const firstOptionId = queryInput?.getAttribute('aria-activedescendant')
-    expect(firstOptionId).toBe(`${resultsListId}-option-0`)
-    const firstOption = firstOptionId == null ? null : document.getElementById(firstOptionId)
-    expect(firstOption?.getAttribute('role')).toBe('option')
-    expect(firstOption?.getAttribute('aria-selected')).toBe('true')
-    expect(firstOption?.getAttribute('tabindex')).toBe('-1')
+    const firstOption = screen.getByRole('option', { name: /Первый проект/ })
+    expect(firstOption).toHaveAttribute('id', `${resultsList.id}-option-0`)
+    expect(firstOption).toHaveAttribute('aria-selected', 'true')
+    expect(firstOption).toHaveAttribute('tabindex', '-1')
     expect(
-      rendered.container.querySelectorAll('[role="option"][tabindex="0"]'),
+      screen
+        .getAllByRole('option')
+        .filter((option) => option.getAttribute('tabindex') === '0'),
     ).toHaveLength(0)
 
-    act(() => {
-      queryInput?.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'ArrowDown',
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
-    })
-
-    const secondOptionId = queryInput?.getAttribute('aria-activedescendant')
-    expect(secondOptionId).toBe(`${resultsListId}-option-1`)
-    expect(document.getElementById(secondOptionId ?? '')?.getAttribute('aria-selected')).toBe(
-      'true',
+    await user.keyboard('{ArrowDown}')
+    expect(queryInput).toHaveAttribute(
+      'aria-activedescendant',
+      `${resultsList.id}-option-1`,
     )
+    const secondOption = screen.getByRole('option', { name: /Второй проект/ })
+    expect(secondOption).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('scrolls the keyboard-active option into view', () => {
-    const rendered = renderSearchHarness(sampleSections)
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('scrolls the keyboard-active option into view', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness(sampleSections)
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.focus()
-      rendered.opener.click()
-    })
+    const firstOption = screen.getByRole('option', { name: /Первый проект/ })
+    const secondOption = screen.getByRole('option', { name: /Второй проект/ })
+    const firstScroll = spyOnOptionScroll(firstOption)
+    const secondScroll = spyOnOptionScroll(secondOption)
 
-    const queryInput = rendered.container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск по штабу"]',
-    )
-    const resultsListId = queryInput?.getAttribute('aria-controls')
-    expect(resultsListId).not.toBeNull()
-
-    const firstScroll = spyOnOptionScroll(`${resultsListId}-option-0`)
-    const secondScroll = spyOnOptionScroll(`${resultsListId}-option-1`)
-
-    const pressArrow = (key: 'ArrowDown' | 'ArrowUp') => {
-      act(() => {
-        queryInput?.dispatchEvent(
-          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
-        )
-      })
-    }
-
-    pressArrow('ArrowDown')
+    await user.keyboard('{ArrowDown}')
     expect(firstScroll).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
     expect(secondScroll).not.toHaveBeenCalled()
 
-    pressArrow('ArrowDown')
+    await user.keyboard('{ArrowDown}')
     expect(secondScroll).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
 
-    pressArrow('ArrowUp')
+    await user.keyboard('{ArrowUp}')
     expect(firstScroll).toHaveBeenCalledTimes(2)
   })
 
-  it('omits the active descendant when there are no results', () => {
-    const rendered = renderSearchHarness()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('omits the active descendant when there are no results', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness()
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.focus()
-      rendered.opener.click()
-    })
-
-    const queryInput = rendered.container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск по штабу"]',
-    )
-    expect(queryInput?.getAttribute('role')).toBe('combobox')
-    expect(queryInput?.getAttribute('aria-expanded')).toBe('false')
-    expect(queryInput?.getAttribute('aria-activedescendant')).toBeNull()
-    expect(
-      document
-        .getElementById(queryInput?.getAttribute('aria-controls') ?? '')
-        ?.getAttribute('role'),
-    ).toBe('listbox')
+    const queryInput = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    expect(queryInput).toHaveAttribute('aria-expanded', 'false')
+    expect(queryInput).not.toHaveAttribute('aria-activedescendant')
+    const resultsList = screen.getByRole('listbox', { name: 'Результаты поиска' })
+    expect(queryInput).toHaveAttribute('aria-controls', resultsList.id)
   })
 
-  it('re-scrolls the active option on window resize', () => {
-    const rendered = renderSearchHarness(sampleSections)
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('re-scrolls the active option on window resize', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness(sampleSections)
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.focus()
-      rendered.opener.click()
-    })
+    const firstOption = screen.getByRole('option', { name: /Первый проект/ })
+    const scroll = spyOnOptionScroll(firstOption)
 
-    const queryInput = rendered.container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск по штабу"]',
-    )
-    const resultsListId = queryInput?.getAttribute('aria-controls')
-    expect(resultsListId).not.toBeNull()
-    const scroll = spyOnOptionScroll(`${resultsListId}-option-0`)
-
-    act(() => {
-      queryInput?.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
-      )
-    })
+    await user.keyboard('{ArrowDown}')
     expect(scroll).toHaveBeenCalledTimes(1)
-
-    act(() => {
-      window.dispatchEvent(new Event('resize'))
-    })
+    fireEvent(window, new Event('resize'))
     expect(scroll).toHaveBeenCalledTimes(2)
     expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest', inline: 'nearest' })
   })
 
-  it('keeps the inert sections button visible but out of the Tab order', () => {
-    const rendered = renderSearchHarness(sampleSections)
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('keeps the inert sections button visible but out of the Tab order', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness(sampleSections)
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.focus()
-      rendered.opener.click()
+    const dialog = screen.getByRole('dialog')
+    const sectionsButton = within(dialog).getByRole('button', {
+      name: 'Все разделы',
     })
-
-    const dialog = rendered.container.querySelector<HTMLElement>('[role="dialog"]')
-    expect(dialog).not.toBeNull()
-    const sectionsButton = Array.from(
-      dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [],
-    ).find((button) => button.textContent?.includes('Все разделы'))
-    expect(sectionsButton).toBeDefined()
-    expect(sectionsButton?.textContent).toContain('Все разделы')
-    expect(sectionsButton?.getAttribute('aria-disabled')).toBe('true')
-    expect(sectionsButton?.getAttribute('tabindex')).toBe('-1')
-
-    const focusable = Array.from(
-      dialog?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), [href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
-      ) ?? [],
-    )
-    expect(focusable).not.toContain(sectionsButton)
+    expect(sectionsButton).toHaveTextContent('Все разделы')
+    expect(sectionsButton).toHaveAttribute('aria-disabled', 'true')
+    expect(sectionsButton).toHaveAttribute('tabindex', '-1')
+    expect(sectionsButton).toBeDisabled()
+    expect(getDialogFocusableElements(dialog)).not.toContain(sectionsButton)
   })
 
-  it('показывает приглашение при пустом запросе без результатов', () => {
-    const rendered = renderSearchHarness()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('показывает приглашение при пустом запросе без результатов', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness()
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.click()
-    })
-
-    const status = rendered.container.querySelector('[role="status"]')
-    expect(status?.textContent).toContain('Введите запрос для поиска.')
+    expect(screen.getByRole('status')).toHaveTextContent('Введите запрос для поиска.')
   })
 
-  it('показывает состояние загрузки', () => {
-    const rendered = renderSearchHarness([], { isLoading: true })
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('показывает состояние загрузки', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness([], { isLoading: true })
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.click()
-    })
-
-    const status = rendered.container.querySelector('[role="status"]')
-    expect(status?.textContent).toContain('Ищем…')
+    expect(screen.getByRole('status')).toHaveTextContent('Ищем…')
   })
 
-  it('показывает сообщение об ошибке с role alert', () => {
-    const rendered = renderSearchHarness([], {
+  it('показывает сообщение об ошибке с role alert', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness([], {
       isError: true,
       errorMessage: 'Ошибка сети',
     })
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.click()
-    })
-
-    const alert = rendered.container.querySelector('[role="alert"]')
-    expect(alert?.textContent).toContain('Ошибка сети')
+    expect(screen.getByRole('alert')).toHaveTextContent('Ошибка сети')
   })
 
-  it('не содержит чипса участников', () => {
-    const rendered = renderSearchHarness(sampleSections)
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('не содержит чипса участников', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness(sampleSections)
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.click()
-    })
-
-    const labels = Array.from(
-      rendered.container.querySelectorAll<HTMLButtonElement>('button'),
-    ).map((button) => button.textContent?.trim())
+    const filterGroup = screen.getByRole('group', { name: 'Фильтр по разделам' })
+    const labels = within(filterGroup)
+      .getAllByRole('button')
+      .map((button) => button.textContent?.trim())
     expect(labels).toContain('Везде')
     expect(labels).toContain('Проекты')
     expect(labels).toContain('Задачи')
     expect(labels).toContain('Склады')
     expect(labels).not.toContain('Участники')
+    expect(
+      within(filterGroup).queryByRole('button', { name: 'Участники' }),
+    ).not.toBeInTheDocument()
   })
 
-  it('вызывает onFilterChange и переключает aria-pressed при клике по чипсу', () => {
+  it('вызывает onFilterChange и переключает aria-pressed при клике по чипсу', async () => {
     const onFilterChangeSpy = vi.fn()
-    const rendered = renderSearchHarness(sampleSections, { onFilterChangeSpy })
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness(sampleSections, { onFilterChangeSpy })
+    await user.click(opener)
 
-    act(() => {
-      rendered.opener.click()
-    })
+    const filterGroup = screen.getByRole('group', { name: 'Фильтр по разделам' })
+    const everywhereChip = within(filterGroup).getByRole('button', { name: 'Везде' })
+    const projectsChip = within(filterGroup).getByRole('button', { name: 'Проекты' })
+    const tasksChip = within(filterGroup).getByRole('button', { name: 'Задачи' })
+    const stockpilesChip = within(filterGroup).getByRole('button', { name: 'Склады' })
 
-    const getChip = (label: string) =>
-      Array.from(
-        rendered.container.querySelectorAll<HTMLButtonElement>('button'),
-      ).find((button) => button.textContent?.trim() === label)
+    expect(everywhereChip).toHaveAttribute('aria-pressed', 'true')
+    expect(projectsChip).toHaveAttribute('aria-pressed', 'false')
+    expect(tasksChip).toHaveAttribute('aria-pressed', 'false')
+    expect(stockpilesChip).toHaveAttribute('aria-pressed', 'false')
 
-    const everywhereChip = getChip('Везде')
-    const projectsChip = getChip('Проекты')
-    const tasksChip = getChip('Задачи')
-    const stockpilesChip = getChip('Склады')
-
-    expect(everywhereChip?.getAttribute('aria-pressed')).toBe('true')
-    expect(projectsChip?.getAttribute('aria-pressed')).toBe('false')
-    expect(tasksChip?.getAttribute('aria-pressed')).toBe('false')
-    expect(stockpilesChip?.getAttribute('aria-pressed')).toBe('false')
-
-    act(() => {
-      projectsChip?.click()
-    })
-
+    await user.click(projectsChip)
     expect(onFilterChangeSpy).toHaveBeenCalledWith('projects')
-    expect(projectsChip?.getAttribute('aria-pressed')).toBe('true')
-    expect(everywhereChip?.getAttribute('aria-pressed')).toBe('false')
-    expect(tasksChip?.getAttribute('aria-pressed')).toBe('false')
-    expect(stockpilesChip?.getAttribute('aria-pressed')).toBe('false')
+    expect(projectsChip).toHaveAttribute('aria-pressed', 'true')
+    expect(everywhereChip).toHaveAttribute('aria-pressed', 'false')
+    expect(tasksChip).toHaveAttribute('aria-pressed', 'false')
+    expect(stockpilesChip).toHaveAttribute('aria-pressed', 'false')
 
-    act(() => {
-      everywhereChip?.click()
-    })
-
+    await user.click(everywhereChip)
     expect(onFilterChangeSpy).toHaveBeenLastCalledWith('everywhere')
-    expect(everywhereChip?.getAttribute('aria-pressed')).toBe('true')
-    expect(projectsChip?.getAttribute('aria-pressed')).toBe('false')
+    expect(everywhereChip).toHaveAttribute('aria-pressed', 'true')
+    expect(projectsChip).toHaveAttribute('aria-pressed', 'false')
   })
 })

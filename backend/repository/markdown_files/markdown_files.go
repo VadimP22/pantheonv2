@@ -43,7 +43,7 @@ func (r *MarkdownFileRepository) Create(fileHash, content string) (int64, error)
 				panic(rec)
 			}
 		}()
-		createdID, err := withWriteTx(r.db, "begin create markdown file", "commit create markdown file", func(tx *sql.Tx) (int64, error) {
+		createdID, err := withWriteTx(r.db, "begin create markdown file", "commit create markdown file", "create markdown file", func(tx *sql.Tx) (int64, error) {
 			return l.CreateTx(tx, fileHash, content, &created)
 		})
 		if err != nil {
@@ -318,6 +318,7 @@ func (r *MarkdownFileRepository) updateFileHashIfCurrent(id int64, oldHash, newH
 		r.db,
 		fmt.Sprintf("begin repair markdown file %d", id),
 		fmt.Sprintf("commit update markdown file %d", id),
+		"",
 		func(tx *sql.Tx) (bool, error) {
 			res, err := tx.Exec(
 				"UPDATE markdown_files SET "+colFileHash+" = ? WHERE "+colID+" = ? AND "+colFileHash+" = ?",
@@ -361,6 +362,7 @@ func (r *MarkdownFileRepository) Update(id int64, content string) (bool, error) 
 			r.db,
 			fmt.Sprintf("begin update markdown file %d", id),
 			fmt.Sprintf("commit update markdown file %d", id),
+			fmt.Sprintf("update markdown file %d", id),
 			func(tx *sql.Tx) (markdownUpdateResult, error) {
 				var oldHash string
 				err := tx.QueryRow(

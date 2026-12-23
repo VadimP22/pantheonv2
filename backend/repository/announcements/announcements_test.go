@@ -155,6 +155,57 @@ func TestUpdate(t *testing.T) {
 		}
 	})
 
+	t.Run("только описание", func(t *testing.T) {
+		before, err := r.GetByID(id)
+		if err != nil {
+			t.Fatalf("GetByID до Update: %v", err)
+		}
+		ok, err := r.Update(id, model.UpdateAnnouncementInput{Description: ptr("новое описание")})
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if !ok {
+			t.Fatal("Update вернул false")
+		}
+		got, err := r.GetByID(id)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.Description != "новое описание" {
+			t.Fatalf("Description = %q, ожидается %q", got.Description, "новое описание")
+		}
+		if got.Title != before.Title || got.MarkdownFileID != before.MarkdownFileID {
+			t.Fatalf("остальные поля изменились: %+v", *got)
+		}
+	})
+
+	t.Run("заголовок и описание", func(t *testing.T) {
+		before, err := r.GetByID(id)
+		if err != nil {
+			t.Fatalf("GetByID до Update: %v", err)
+		}
+		ok, err := r.Update(id, model.UpdateAnnouncementInput{
+			Title:       ptr("комбинированный заголовок"),
+			Description: ptr("комбинированное описание"),
+		})
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if !ok {
+			t.Fatal("Update вернул false")
+		}
+		got, err := r.GetByID(id)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.Title != "комбинированный заголовок" || got.Description != "комбинированное описание" {
+			t.Fatalf("получено %+v", *got)
+		}
+		if got.MarkdownFileID != before.MarkdownFileID {
+			t.Fatalf("MarkdownFileID = %d, ожидается %d", got.MarkdownFileID, before.MarkdownFileID)
+		}
+	})
+
 	t.Run("нет полей", func(t *testing.T) {
 		ok, err := r.Update(id, model.UpdateAnnouncementInput{})
 		if !errors.Is(err, ErrNoUpdateFields) {

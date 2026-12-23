@@ -201,7 +201,7 @@ func TestWithWriteTxUniqueErrorReturnsConflict(t *testing.T) {
 		t.Fatalf("вставить значение: %v", err)
 	}
 	calls := 0
-	_, err := withWriteTx(db, "begin probe", "commit probe", func(tx *sql.Tx) (int, error) {
+	_, err := withWriteTx(db, "begin probe", "commit probe", "probe", func(tx *sql.Tx) (int, error) {
 		calls++
 		_, err := tx.Exec("INSERT INTO unique_probe (value) VALUES ('a')")
 		return 0, err

@@ -155,6 +155,22 @@ func TestMarkdownUpdate(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
 	})
+
+	t.Run("некорректный id", func(t *testing.T) {
+		mux := newTestMux(t)
+		rec := do(t, mux, http.MethodPut, "/api/markdownfiles/abc", `{"content":"x"}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("битый json", func(t *testing.T) {
+		mux := newTestMux(t)
+		rec := do(t, mux, http.MethodPut, "/api/markdownfiles/1", `{`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
 }
 
 func TestMarkdownGetRepairsLegacyRow(t *testing.T) {
@@ -222,36 +238,82 @@ func TestMarkdownGetRepairsLegacyRow(t *testing.T) {
 	})
 }
 
+func TestMarkdownDatabaseErrors(t *testing.T) {
+	tests := []struct {
+		name          string
+		method        string
+		target        string
+		body          string
+		checkEmptyDir bool
+	}{
+		{"создание", http.MethodPost, "/api/markdownfiles", `{"content":"x"}`, true},
+		{"получение", http.MethodGet, "/api/markdownfiles/1", "", false},
+		{"обновление", http.MethodPut, "/api/markdownfiles/1", `{"content":"x"}`, false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, db, dir := newTestMuxWithEnv(t)
+			if err := db.Close(); err != nil {
+				t.Fatalf("закрыть БД: %v", err)
+			}
+			rec := do(t, mux, tc.method, tc.target, tc.body)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+			}
+			raw := rec.Body.String()
+			body := decode[map[string]string](t, rec)
+			if len(body) != 1 || body["error"] != "internal error" {
+				t.Fatalf("тело = %v, ожидается только internal error", body)
+			}
+			lower := strings.ToLower(raw)
+			if strings.Contains(lower, "sql") || strings.Contains(lower, "closed") {
+				t.Fatalf("в теле утечка внутренней ошибки: %q", raw)
+			}
+			if tc.checkEmptyDir {
+				entries, err := os.ReadDir(dir)
+				if err != nil {
+					t.Fatalf("прочитать каталог: %v", err)
+				}
+				if len(entries) != 0 {
+					t.Fatalf("остались файлы: %v", entries)
+				}
+			}
+		})
+	}
+}
+
 func TestWriteServiceError(t *testing.T) {
 	tests := []struct {
-		name        string
-		err         error
-		wantStatus  int
-		wantMessage string
+		name      string
+		err       error
+		want      int
+		wantError string
+		forbidden string
 	}{
-		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "markdown-файл не найден"},
-		{"обёрнутое не найдено", fmt.Errorf("wrap: %w", svc.ErrNotFound), http.StatusNotFound, "markdown-файл не найден"},
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "некорректные данные"},
-		{"обёрнутый невалидный ввод", fmt.Errorf("%w: detail", svc.ErrInvalidInput), http.StatusBadRequest, "некорректные данные"},
-		{"конфликт", svc.ErrConflict, http.StatusConflict, "конфликт изменений, повторите попытку"},
-		{"обёрнутый конфликт", fmt.Errorf("wrap: %w", svc.ErrConflict), http.StatusConflict, "конфликт изменений, повторите попытку"},
-		{"непредвиденная", errors.New("boom: markdown_files: secret sql"), http.StatusInternalServerError, "internal error"},
+		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "markdown-файл не найден", ""},
+		{"обёрнутое не найдено", fmt.Errorf("wrap: %w", svc.ErrNotFound), http.StatusNotFound, "markdown-файл не найден", ""},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "некорректные данные", ""},
+		{"обёрнутый невалидный ввод", fmt.Errorf("%w: detail", svc.ErrInvalidInput), http.StatusBadRequest, "некорректные данные", "detail"},
+		{"конфликт", svc.ErrConflict, http.StatusConflict, "конфликт изменений, повторите попытку", ""},
+		{"обёрнутый конфликт", fmt.Errorf("wrap: %w", svc.ErrConflict), http.StatusConflict, "конфликт изменений, повторите попытку", ""},
+		{"непредвиденная", errors.New("boom: markdown_files: secret sql"), http.StatusInternalServerError, "internal error", "boom"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			writeServiceError(rec, tc.err)
-
-			if rec.Code != tc.wantStatus {
-				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.wantStatus)
+			if rec.Code != tc.want {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
 			}
+			raw := rec.Body.String()
 			body := decode[map[string]string](t, rec)
-			if len(body) != 1 || body["error"] != tc.wantMessage {
-				t.Fatalf("тело = %v, ожидается error=%q", body, tc.wantMessage)
+			if len(body) != 1 || body["error"] != tc.wantError {
+				t.Fatalf("тело = %v, ожидается error=%q", body, tc.wantError)
 			}
-			if strings.Contains(body["error"], "boom") || strings.Contains(body["error"], "markdown_files:") || strings.Contains(body["error"], "secret") {
-				t.Fatalf("в ответе утечка внутренних деталей: %q", body["error"])
+			if tc.forbidden != "" && strings.Contains(raw, tc.forbidden) {
+				t.Fatalf("в теле найдено %q: %q", tc.forbidden, raw)
 			}
 		})
 	}

@@ -73,7 +73,7 @@ func withReadRetry[T any](fn func() (T, error)) (T, error) {
 	return zero, fmt.Errorf("%w: %v", ErrConflict, lastErr)
 }
 
-func withWriteTx[T any](db *sql.DB, beginWrap, commitWrap string, fn func(*sql.Tx) (T, error)) (T, error) {
+func withWriteTx[T any](db *sql.DB, beginWrap, commitWrap, fnWrap string, fn func(*sql.Tx) (T, error)) (T, error) {
 	var zero T
 	var lastErr error
 	for attempt := 0; attempt < maxWriteAttempts; attempt++ {
@@ -103,6 +103,9 @@ func withWriteTx[T any](db *sql.DB, beginWrap, commitWrap string, fn func(*sql.T
 			value, err := fn(tx)
 			if err != nil {
 				_ = tx.Rollback()
+				if fnWrap != "" {
+					err = fmt.Errorf("%s: %w", fnWrap, err)
+				}
 				lastErr = err
 				return
 			}

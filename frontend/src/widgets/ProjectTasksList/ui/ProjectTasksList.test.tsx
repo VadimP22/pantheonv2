@@ -1,15 +1,13 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import '@testing-library/jest-dom/vitest'
+import { cleanup, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { listTasks } from '../../../shared/api/tasks.ts'
 import type { TaskDTO, TaskPageDTO } from '../../../shared/generated/dto.ts'
 import ProjectTasksList from './ProjectTasksList.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.mock('../../../shared/api/tasks.ts', () => ({
   listTasks: vi.fn(),
@@ -51,42 +49,23 @@ function createDeferred<T>() {
   return { promise, resolve }
 }
 
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
-afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
-})
+afterEach(cleanup)
 
 function renderList(projectId: number) {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  const render = (nextProjectId: number) => {
-    act(() => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter>
-            <ProjectTasksList projectId={nextProjectId} />
-          </MemoryRouter>
-        </QueryClientProvider>,
-      )
-    })
+  const ui = (nextProjectId: number) => (
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <ProjectTasksList projectId={nextProjectId} />
+      </MemoryRouter>
+    </QueryClientProvider>
+  )
+  const view = render(ui(projectId))
+  return {
+    rerender: (nextProjectId: number) => view.rerender(ui(nextProjectId)),
   }
-  render(projectId)
-  mountedRoot = root
-  mountedContainer = container
-  return { container, root, render }
 }
 
 describe('ProjectTasksList', () => {
@@ -103,17 +82,12 @@ describe('ProjectTasksList', () => {
         makeTask({ id: 2, name: 'Задача без project_id' }),
       ]),
     )
-    const { container } = renderList(42)
+    renderList(42)
 
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('Задача проекта')
-      },
-      { timeout: 2000 },
-    )
+    await screen.findByText('Задача проекта', {}, { timeout: 2000 })
     expect(listTasksMock).toHaveBeenCalledWith({ page: 1, pageSize: 100, projectId: 42 })
-    expect(container.textContent).toContain('Северный склад')
-    expect(container.textContent).toContain('Задача без project_id')
+    expect(screen.getByText('Северный склад')).toBeInTheDocument()
+    expect(screen.getByText('Задача без project_id')).toBeInTheDocument()
   })
 
   it('показывает загрузку вместо предыдущих задач при смене projectId', async () => {
@@ -126,46 +100,30 @@ describe('ProjectTasksList', () => {
       }
       return secondPage.promise
     })
-    const { container, render } = renderList(42)
+    const { rerender } = renderList(42)
 
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('Задача 42')
-      },
-      { timeout: 2000 },
+    await screen.findByText('Задача 42', {}, { timeout: 2000 })
+
+    rerender(43)
+    expect(screen.getByText('Загрузка задач…')).toBeInTheDocument()
+    expect(screen.queryByText('Задача 42')).not.toBeInTheDocument()
+
+    secondPage.resolve(
+      makePage([makeTask({ id: 2, name: 'Задача 43', project_id: 43 })]),
     )
-
-    render(43)
-    expect(container.textContent).toContain('Загрузка задач…')
-    expect(container.textContent).not.toContain('Задача 42')
-
-    await act(async () => {
-      secondPage.resolve(
-        makePage([makeTask({ id: 2, name: 'Задача 43', project_id: 43 })]),
-      )
-      await secondPage.promise
-    })
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('Задача 43')
-      },
-      { timeout: 2000 },
-    )
-    expect(container.textContent).not.toContain('Задача 42')
+    await screen.findByText('Задача 43', {}, { timeout: 2000 })
+    expect(screen.queryByText('Задача 42')).not.toBeInTheDocument()
   })
 
   it('shows a human-readable task loading error without raw details', async () => {
     listTasksMock.mockRejectedValue(new Error('projects: invalid input'))
-    const { container } = renderList(42)
+    renderList(42)
 
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain(
-          'Не удалось загрузить задачи. Попробуйте обновить страницу.',
-        )
-      },
+    await screen.findByText(
+      'Не удалось загрузить задачи. Попробуйте обновить страницу.',
+      {},
       { timeout: 2000 },
     )
-    expect(container.textContent).not.toContain('projects:')
+    expect(screen.queryByText(/projects:/)).not.toBeInTheDocument()
   })
 })

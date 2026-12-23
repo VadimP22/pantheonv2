@@ -24,6 +24,7 @@ const AnnouncementsPage = lazy(() => import('./pages/AnnouncementsPage/ui/Announ
 const CreateAnnouncementPage = lazy(() => import('./pages/CreateAnnouncementPage/ui/CreateAnnouncementPage.tsx'))
 const TaskDepositPage = lazy(() => import('./pages/TaskDepositPage/ui/TaskDepositPage.tsx'))
 const TaskOverviewPage = lazy(() => import('./pages/TaskOverviewPage/ui/TaskOverviewPage.tsx'))
+const EditTaskPage = lazy(() => import('./pages/EditTaskPage/ui/EditTaskPage.tsx'))
 
 function withSuspense(node: ReactNode) {
   return <Suspense fallback={null}>{node}</Suspense>
@@ -44,6 +45,7 @@ function App() {
           <Route path="tasks" element={withSuspense(<TasksPage />)} />
           <Route path="tasks/create" element={withSuspense(<CreateTaskPage />)} />
           <Route path="tasks/:id" element={withSuspense(<TaskOverviewPage />)} />
+          <Route path="tasks/:id/edit" element={withSuspense(<EditTaskPage />)} />
           <Route path="tasks/:id/deposit" element={withSuspense(<TaskDepositPage />)} />
           <Route path="announcements" element={withSuspense(<AnnouncementsPage />)} />
           <Route path="announcements/create" element={withSuspense(<CreateAnnouncementPage />)} />
