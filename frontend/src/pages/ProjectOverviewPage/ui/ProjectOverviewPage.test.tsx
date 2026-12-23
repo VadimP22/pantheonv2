@@ -2,7 +2,7 @@
 
 import { Profiler } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
@@ -85,7 +85,9 @@ describe('ProjectOverviewPage edit navigation', () => {
     const user = userEvent.setup()
     renderOverview()
 
-    expect(await screen.findByText('Поселение у горы')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'Северный аванпост' }),
+    ).toBeInTheDocument()
     const editButton = screen.getByRole('button', { name: 'Редактировать' })
     expect(editButton).toBeInTheDocument()
 
@@ -102,6 +104,9 @@ describe('ProjectOverviewPage edit navigation', () => {
 
     expect(await screen.findByText('Проект не найден.')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('projects:')
+    expect(
+      screen.queryByRole('complementary', { name: 'Сведения о проекте' }),
+    ).not.toBeInTheDocument()
   })
 
   it('shows a generic human-readable project load error without raw details', async () => {
@@ -114,6 +119,9 @@ describe('ProjectOverviewPage edit navigation', () => {
       ),
     ).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('boom')
+    expect(
+      screen.queryByRole('complementary', { name: 'Сведения о проекте' }),
+    ).not.toBeInTheDocument()
   })
 
   it('disables edit navigation for an invalid project id', () => {
@@ -121,6 +129,9 @@ describe('ProjectOverviewPage edit navigation', () => {
 
     expect(screen.getByText('Некорректный идентификатор проекта.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Редактировать' })).toBeDisabled()
+    expect(
+      screen.queryByRole('complementary', { name: 'Сведения о проекте' }),
+    ).not.toBeInTheDocument()
   })
 
   it('показывает единственную вкладку и не перерисовывает страницу при клике по ней', async () => {
@@ -128,7 +139,9 @@ describe('ProjectOverviewPage edit navigation', () => {
     const user = userEvent.setup()
     renderOverview('/projects/42', onRender)
 
-    expect(await screen.findByText('Поселение у горы')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'Северный аванпост' }),
+    ).toBeInTheDocument()
     expect(await screen.findByText('У проекта пока нет задач')).toBeInTheDocument()
 
     const activeTabs = screen.getAllByRole('button', { pressed: true })
@@ -141,5 +154,61 @@ describe('ProjectOverviewPage edit navigation', () => {
     onRender.mockClear()
     if (tab != null) await user.click(tab)
     expect(onRender).not.toHaveBeenCalled()
+  })
+
+  it('показывает информационный сайдбар проекта', async () => {
+    getProjectMock.mockResolvedValue({
+      ...project,
+      priority: 3,
+      progress_percent: 75,
+      task_count: 4,
+      description: 'Поселение у горы',
+      updated_at: new Date(2025, 0, 5, 12, 0, 0).toISOString(),
+    })
+    renderOverview('/projects/42')
+
+    const aside = await screen.findByRole('complementary', {
+      name: 'Сведения о проекте',
+    })
+    expect(within(aside).getByText('Высокий')).toBeInTheDocument()
+    expect(within(aside).getByText('Поселение у горы')).toBeInTheDocument()
+    expect(within(aside).getByText('75%')).toBeInTheDocument()
+    expect(within(aside).getByText('Задач')).toBeInTheDocument()
+    expect(within(aside).getByText('4')).toBeInTheDocument()
+    expect(within(aside).getByText('изменено 05.01.2025')).toBeInTheDocument()
+    expect(within(aside).getByRole('progressbar')).toBeInTheDocument()
+  })
+
+  it('показывает заглушки для пустых и невалидных полей проекта', async () => {
+    getProjectMock.mockResolvedValue({
+      ...project,
+      description: '',
+      priority: 0,
+      progress_percent: Number.NaN,
+      task_count: Number.NaN,
+      updated_at: 'not-a-date',
+    })
+    renderOverview('/projects/42')
+
+    const aside = await screen.findByRole('complementary', {
+      name: 'Сведения о проекте',
+    })
+    expect(within(aside).getByText('Описание не задано.')).toBeInTheDocument()
+    expect(within(aside).getByText('Приоритет не указан')).toBeInTheDocument()
+    expect(within(aside).getByText('Дата обновления не указана')).toBeInTheDocument()
+    expect(within(aside).getAllByText('—').length).toBeGreaterThan(0)
+    expect(within(aside).queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(aside).not.toHaveTextContent('NaN')
+    expect(aside).not.toHaveTextContent('Invalid Date')
+  })
+
+  it('не показывает сайдбар до загрузки данных проекта', () => {
+    getProjectMock.mockImplementation(() => new Promise<ProjectDTO>(() => {}))
+    renderOverview('/projects/42')
+
+    expect(screen.getByText('Загрузка данных проекта…')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('complementary', { name: 'Сведения о проекте' }),
+    ).not.toBeInTheDocument()
   })
 })
