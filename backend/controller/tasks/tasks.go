@@ -21,8 +21,24 @@ const (
 	tasksDeletePattern  = "DELETE /api/tasks/{id}"
 )
 
+type tasksService interface {
+	Create(in model.CreateTaskInput) (int64, error)
+	GetByID(id int64) (model.Task, error)
+	ListPaged(limit, offset int) ([]model.Task, error)
+	ListPagedByUser(limit, offset int, userID int64) ([]model.Task, error)
+	ListPagedByProject(projectID int64, limit, offset int) ([]model.Task, error)
+	ListPagedByProjectAndUser(projectID, userID int64, limit, offset int) ([]model.Task, error)
+	Count() (int64, error)
+	CountByUser(userID int64) (int64, error)
+	CountByProject(projectID int64) (int64, error)
+	CountByProjectAndUser(projectID, userID int64) (int64, error)
+	Update(id int64, in model.UpdateTaskInput) (model.Task, error)
+	Deposit(id int64, count int64) (model.Task, error)
+	Delete(id int64) error
+}
+
 type TasksController struct {
-	svc *svc.TasksService
+	svc tasksService
 }
 
 func New(s *svc.TasksService) *TasksController {
