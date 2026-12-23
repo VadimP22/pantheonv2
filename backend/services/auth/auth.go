@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -20,7 +21,10 @@ const (
 	sessionTTL         = 12 * time.Hour
 	sessionTTLRemember = 30 * 24 * time.Hour
 	sessionTokenBytes  = 32
+	dummyPasswordHash  = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
 )
+
+var comparePassword = bcrypt.CompareHashAndPassword
 
 var (
 	ErrInvalidCredentials = errors.New("auth: invalid credentials")
@@ -35,6 +39,7 @@ type authRepository interface {
 	DeleteSession(tokenHash string) error
 	DeleteExpiredSession(tokenHash string, now time.Time) error
 	DeleteOrphanSession(tokenHash string) error
+	DeleteExpiredSessions(now time.Time) (int64, error)
 }
 
 type AuthService struct {
@@ -53,13 +58,19 @@ func (s *AuthService) Login(in model.LoginInput) (model.User, string, time.Time,
 	user, err := s.repo.GetUserByNickname(in.Nickname)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			_ = comparePassword([]byte(dummyPasswordHash), []byte(in.Password))
 			return model.User{}, "", time.Time{}, ErrInvalidCredentials
 		}
 		return model.User{}, "", time.Time{}, fmt.Errorf("get user by nickname: %w", err)
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(in.Password)); err != nil {
+	if err := comparePassword([]byte(user.PasswordHash), []byte(in.Password)); err != nil {
 		return model.User{}, "", time.Time{}, ErrInvalidCredentials
+	}
+
+	now := time.Now().UTC()
+	if _, err := s.repo.DeleteExpiredSessions(now); err != nil {
+		log.Printf("auth: cleanup expired sessions: %v", err)
 	}
 
 	token, err := generateToken()
@@ -67,7 +78,6 @@ func (s *AuthService) Login(in model.LoginInput) (model.User, string, time.Time,
 		return model.User{}, "", time.Time{}, fmt.Errorf("generate session token: %w", err)
 	}
 
-	now := time.Now().UTC()
 	ttl := sessionTTL
 	if in.Remember {
 		ttl = sessionTTLRemember

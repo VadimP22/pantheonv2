@@ -1,8 +1,8 @@
 package migrations
 
 import (
-	"embed"
 	"fmt"
+	"io/fs"
 
 	"github.com/golang-migrate/migrate/v4/source"
 	iofs "github.com/golang-migrate/migrate/v4/source/iofs"
@@ -10,7 +10,7 @@ import (
 
 const SourceName = "iofs"
 
-func NewSource(fsys embed.FS) (source.Driver, error) {
+func NewSource(fsys fs.FS) (source.Driver, error) {
 	d, err := iofs.New(fsys, "migrations")
 	if err != nil {
 		return nil, fmt.Errorf("migrations: init embedded source: %w", err)
