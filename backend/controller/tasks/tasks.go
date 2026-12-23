@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"backend/dto"
 	"backend/lib"
@@ -74,6 +75,19 @@ func parseMineFlag(r *http.Request) (bool, error) {
 	}
 }
 
+func parseProjectFilter(r *http.Request) (*int64, error) {
+	values := r.URL.Query()
+	if !values.Has("project_id") {
+		return nil, nil
+	}
+	raw := values.Get("project_id")
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id < 1 {
+		return nil, fmt.Errorf("invalid project_id: %q", raw)
+	}
+	return &id, nil
+}
+
 func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 	page, pageSize, err := lib.ParseListQuery(r, lib.DefaultPage, lib.DefaultPageSize, lib.MaxPageSize)
 	if err != nil {
@@ -82,6 +96,12 @@ func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mine, err := parseMineFlag(r)
+	if err != nil {
+		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("list tasks: %w", err))
+		return
+	}
+
+	projectID, err := parseProjectFilter(r)
 	if err != nil {
 		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("list tasks: %w", err))
 		return
@@ -98,43 +118,70 @@ func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 		items       []model.Task
 		activeTotal int64
 	)
-	if mine {
+	switch {
+	case projectID != nil && mine:
+		items, err = c.svc.ListPagedByProjectAndUser(*projectID, user.ID, pageSize, offset)
+		if err != nil {
+			writeTaskListError(w, "list project tasks", err)
+			return
+		}
+		activeTotal, err = c.svc.CountByProjectAndUser(*projectID, user.ID)
+		if err != nil {
+			writeTaskListError(w, "count project tasks by user", err)
+			return
+		}
+	case projectID != nil:
+		items, err = c.svc.ListPagedByProject(*projectID, pageSize, offset)
+		if err != nil {
+			writeTaskListError(w, "list project tasks", err)
+			return
+		}
+		activeTotal, err = c.svc.CountByProject(*projectID)
+		if err != nil {
+			writeTaskListError(w, "count project tasks", err)
+			return
+		}
+	case mine:
 		items, err = c.svc.ListPagedByUser(pageSize, offset, user.ID)
-	} else {
-		items, err = c.svc.ListPaged(pageSize, offset)
-	}
-	if err != nil {
-		writeTaskListError(w, "list tasks", err)
-		return
-	}
-
-	if mine {
+		if err != nil {
+			writeTaskListError(w, "list my tasks", err)
+			return
+		}
 		activeTotal, err = c.svc.CountByUser(user.ID)
 		if err != nil {
 			writeTaskListError(w, "count my tasks", err)
 			return
 		}
-		totalMine := activeTotal
-		totalAll, err := c.svc.Count()
+	default:
+		items, err = c.svc.ListPaged(pageSize, offset)
+		if err != nil {
+			writeTaskListError(w, "list tasks", err)
+			return
+		}
+		activeTotal, err = c.svc.Count()
 		if err != nil {
 			writeTaskListError(w, "count tasks", err)
 			return
 		}
-		writeTaskPage(w, items, activeTotal, totalAll, totalMine, page, pageSize)
-		return
 	}
 
-	activeTotal, err = c.svc.Count()
-	if err != nil {
-		writeTaskListError(w, "count tasks", err)
-		return
+	totalAll := activeTotal
+	if mine || projectID != nil {
+		totalAll, err = c.svc.Count()
+		if err != nil {
+			writeTaskListError(w, "count tasks", err)
+			return
+		}
 	}
-	totalMine, err := c.svc.CountByUser(user.ID)
-	if err != nil {
-		writeTaskListError(w, "count my tasks", err)
-		return
+	totalMine := activeTotal
+	if !mine || projectID != nil {
+		totalMine, err = c.svc.CountByUser(user.ID)
+		if err != nil {
+			writeTaskListError(w, "count my tasks", err)
+			return
+		}
 	}
-	writeTaskPage(w, items, activeTotal, activeTotal, totalMine, page, pageSize)
+	writeTaskPage(w, items, activeTotal, totalAll, totalMine, page, pageSize)
 }
 
 func writeTaskListError(w http.ResponseWriter, context string, err error) {
@@ -178,6 +225,7 @@ func (c *TasksController) handleGetByID(w http.ResponseWriter, r *http.Request) 
 }
 
 func toDTO(m model.Task) dto.TaskDTO {
+	stockpileName := m.StockpileName
 	return dto.TaskDTO{
 		ID:              m.ID,
 		Name:            m.Name,
@@ -190,6 +238,7 @@ func toDTO(m model.Task) dto.TaskDTO {
 		ItemCount:       m.ItemCount,
 		TargetItemCount: m.TargetItemCount,
 		StockpileID:     m.StockpileID,
+		StockpileName:   &stockpileName,
 		ProjectID:       m.ProjectID,
 	}
 }

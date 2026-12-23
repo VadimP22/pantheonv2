@@ -9,8 +9,9 @@ export function useWithdrawStockpileResource(stockpileId: number) {
     mutationFn: (input: ChangeStockpileResourceInputDTO) =>
       withdrawStockpileResource(stockpileId, input),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: stockpileKeys.all })
-      void queryClient.invalidateQueries({ queryKey: stockpileResourceKeys.all })
+      void queryClient.invalidateQueries({ queryKey: stockpileKeys.lists() })
+      void queryClient.invalidateQueries({ queryKey: stockpileKeys.detail(stockpileId) })
+      void queryClient.invalidateQueries({ queryKey: stockpileResourceKeys.forStockpile(stockpileId) })
     },
   })
 }

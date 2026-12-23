@@ -11,8 +11,16 @@ export interface AnnouncementCardProps {
 
 export function AnnouncementCard({ item }: AnnouncementCardProps) {
   const needsContent = item.description.trim() === ''
-  const { data } = useAnnouncementMarkdown(item.markdown_file_id, needsContent)
-  const preview = needsContent ? (data?.content ?? '') : item.description
+  const hasProvidedContent = item.content !== undefined
+  const { data } = useAnnouncementMarkdown(
+    item.markdown_file_id,
+    needsContent && !hasProvidedContent,
+  )
+  const preview = !needsContent
+    ? item.description
+    : hasProvidedContent
+      ? (item.content ?? '')
+      : (data?.content ?? '')
 
   return (
     <AppCard className={styles.root}>

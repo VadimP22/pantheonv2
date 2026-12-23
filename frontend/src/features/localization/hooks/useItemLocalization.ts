@@ -9,5 +9,6 @@ export function useItemLocalization(itemId: string | null) {
     queryKey: itemLocalizationKeys.detail(DEFAULT_LANG, itemId ?? ''),
     queryFn: () => getItemLocalization(DEFAULT_LANG, itemId as string),
     enabled: itemId !== null,
+    staleTime: Infinity,
   })
 }

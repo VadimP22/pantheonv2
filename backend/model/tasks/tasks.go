@@ -35,6 +35,7 @@ type Task struct {
 	ItemCount       int64
 	TargetItemCount int64
 	StockpileID     *int64
+	StockpileName   string
 	Deleted         bool
 	ProjectID       *int64
 }

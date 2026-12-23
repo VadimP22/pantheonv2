@@ -18,8 +18,9 @@ export function useToggleParticipation(taskId: number) {
       }
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: participantKeys.all })
-      void queryClient.invalidateQueries({ queryKey: taskKeys.all })
+      void queryClient.invalidateQueries({ queryKey: participantKeys.me(taskId) })
+      void queryClient.invalidateQueries({ queryKey: participantKeys.count(taskId) })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
     },
   })
 }

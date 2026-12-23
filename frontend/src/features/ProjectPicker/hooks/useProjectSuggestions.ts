@@ -15,5 +15,6 @@ export function useProjectSuggestions(query: string) {
     queryKey: globalSearchKeys.search(params),
     queryFn: () => searchGlobal(params),
     enabled: trimmed.length > 0,
+    staleTime: 0,
   })
 }

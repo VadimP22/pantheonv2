@@ -16,9 +16,16 @@ export function useReplaceProjectTasks() {
         task_ids: taskIds,
         expected_version: expectedVersion,
       }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: taskKeys.all })
-      void queryClient.invalidateQueries({ queryKey: projectKeys.all })
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.details() })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.allPages() })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.taskLink() })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.editProject() })
+      void queryClient.invalidateQueries({ queryKey: projectKeys.lists() })
+      void queryClient.invalidateQueries({ queryKey: projectKeys.detail(variables.projectId) })
+      void queryClient.invalidateQueries({ queryKey: projectKeys.taskLink() })
+      void queryClient.invalidateQueries({ queryKey: projectKeys.editPage() })
     },
   })
 }

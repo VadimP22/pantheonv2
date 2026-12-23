@@ -1,10 +1,10 @@
+import { useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
 import AppProgressBar from '../../../shared/AppProgressBar/ui/AppProgressBar.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppTextButton from '../../../shared/AppTextButton/ui/AppTextButton.tsx'
 import { formatCount } from '../../../shared/lib/formatCount.ts'
-import { useTaskStockpile } from '../hooks/useTaskStockpile.ts'
 import styles from './TaskRow.module.css'
 
 export interface TaskRowProps {
@@ -16,6 +16,7 @@ export interface TaskRowProps {
   itemCount?: number
   targetItemCount?: number
   stockpileId?: number
+  stockpileName?: string
 }
 
 export function TaskRow({
@@ -27,13 +28,15 @@ export function TaskRow({
   itemCount,
   targetItemCount,
   stockpileId,
+  stockpileName,
 }: TaskRowProps) {
   const navigate = useNavigate()
   const targetStockpileId = stockpileId ?? 0
-  const { data: stockpile } = useTaskStockpile(targetStockpileId)
 
   const stockpileLabel =
-    targetStockpileId > 0 ? (stockpile?.name ?? `Склад #${targetStockpileId}`) : 'Нет склада'
+    targetStockpileId > 0
+      ? (stockpileName ?? `Склад #${targetStockpileId}`)
+      : 'Нет склада'
 
   const countLabel = isCheckbox
     ? done
@@ -48,6 +51,9 @@ export function TaskRow({
     : targetItemCount && targetItemCount > 0
       ? Math.round(((itemCount ?? 0) / targetItemCount) * 100)
       : 0
+  const handleOpen = useCallback(() => {
+    navigate(`/tasks/${taskId}`)
+  }, [navigate, taskId])
 
   return (
     <div className={styles.root}>
@@ -69,7 +75,7 @@ export function TaskRow({
       <AppTextButton
         className={styles.action}
         aria-label={`Перейти к задаче ${name}`}
-        onClick={() => navigate(`/tasks/${taskId}`)}
+        onClick={handleOpen}
       >
         {'Перейти'}
       </AppTextButton>

@@ -1,3 +1,4 @@
+import { useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AppCard } from '../../../shared/AppCard/ui/AppCard.tsx'
 import { AppOverflowTitle } from '../../../shared/AppOverflowTitle/ui/AppOverflowTitle.tsx'
@@ -6,7 +7,6 @@ import { AppProgressBar } from '../../../shared/AppProgressBar/ui/AppProgressBar
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
 import AppTextButton from '../../../shared/AppTextButton/ui/AppTextButton.tsx'
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
-import { useTaskStockpile } from '../hooks/useTaskStockpile.ts'
 import styles from './TaskCard.module.css'
 
 export interface TaskCardProps {
@@ -19,6 +19,7 @@ export interface TaskCardProps {
   done?: boolean
   className?: string
   stockpileId?: number
+  stockpileName?: string
   taskId?: number
   onDepositClick?: () => void
   onCompleteClick?: () => void
@@ -34,6 +35,7 @@ export function TaskCard({
   done,
   className,
   stockpileId,
+  stockpileName,
   taskId,
   onDepositClick,
   onCompleteClick,
@@ -42,10 +44,18 @@ export function TaskCard({
   const clickable = taskId != null && taskId > 0
   const rootClassName = className ? `${styles.root} ${className}` : styles.root
   const targetStockpileId = stockpileId ?? 0
-  const { data: stockpile } = useTaskStockpile(targetStockpileId)
   const progress = targetItemCount && targetItemCount > 0
     ? Math.round(((itemCount ?? 0) / targetItemCount) * 100)
     : 0
+  const stockpileLabel = stockpileName ?? `Склад #${targetStockpileId}`
+  const handleStockpileClick = useCallback(() => {
+    navigate(`/stockpiles/${targetStockpileId}`)
+  }, [navigate, targetStockpileId])
+  const handleOpenClick = useCallback(() => {
+    if (taskId != null) {
+      navigate(`/tasks/${taskId}`)
+    }
+  }, [navigate, taskId])
 
   return (
     <AppCard className={rootClassName}>
@@ -91,15 +101,15 @@ export function TaskCard({
         {targetStockpileId > 0 ? (
           <AppTextButton
             className={styles.stockpileLink}
-            onClick={() => navigate(`/stockpiles/${targetStockpileId}`)}
+            onClick={handleStockpileClick}
           >
-            {stockpile?.name ?? `Склад #${targetStockpileId}`}
+            {stockpileLabel}
           </AppTextButton>
         ) : (
           <AppText className={styles.noStockpile}>{'Нет склада'}</AppText>
         )}
         {clickable && (
-          <AppTextButton onClick={() => navigate(`/tasks/${taskId}`)}>
+          <AppTextButton onClick={handleOpenClick}>
             {'Открыть'}
           </AppTextButton>
         )}

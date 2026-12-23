@@ -22,8 +22,15 @@ export function useUpdateProject(id: number) {
         expected_version: expectedVersion,
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: projectKeys.all })
-      void queryClient.invalidateQueries({ queryKey: taskKeys.all })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.lists() })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.details() })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.allPages() })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.taskLink() })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.editProject() })
+      void queryClient.invalidateQueries({ queryKey: projectKeys.lists() })
+      void queryClient.invalidateQueries({ queryKey: projectKeys.detail(id) })
+      void queryClient.invalidateQueries({ queryKey: projectKeys.taskLink() })
+      void queryClient.invalidateQueries({ queryKey: projectKeys.editPage() })
       navigate(`/projects/${id}`)
     },
   })

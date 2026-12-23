@@ -176,6 +176,38 @@ func (s *TasksService) CountByUser(userID int64) (int64, error) {
 	return n, nil
 }
 
+func (s *TasksService) ListPagedByProject(projectID int64, limit, offset int) ([]model.Task, error) {
+	items, err := s.repo.ListPagedByProject(projectID, limit, offset)
+	if err != nil {
+		return nil, mapReadError(err)
+	}
+	return items, nil
+}
+
+func (s *TasksService) ListPagedByProjectAndUser(projectID, userID int64, limit, offset int) ([]model.Task, error) {
+	items, err := s.repo.ListPagedByProjectAndUser(projectID, userID, limit, offset)
+	if err != nil {
+		return nil, mapReadError(err)
+	}
+	return items, nil
+}
+
+func (s *TasksService) CountByProject(projectID int64) (int64, error) {
+	n, err := s.repo.CountByProject(projectID)
+	if err != nil {
+		return 0, mapReadError(err)
+	}
+	return n, nil
+}
+
+func (s *TasksService) CountByProjectAndUser(projectID, userID int64) (int64, error) {
+	n, err := s.repo.CountByProjectAndUser(projectID, userID)
+	if err != nil {
+		return 0, mapReadError(err)
+	}
+	return n, nil
+}
+
 func (s *TasksService) Delete(id int64) error {
 	ok, err := s.repo.Delete(id)
 	if err != nil {

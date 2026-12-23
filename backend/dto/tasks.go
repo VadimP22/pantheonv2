@@ -1,18 +1,19 @@
 package dto
 
 type TaskDTO struct {
-	ID              int64  `json:"id"`
-	Name            string `json:"name"`
-	Description     string `json:"description"`
-	IconItemName    string `json:"icon_item_name"`
-	IsCheckbox      bool   `json:"is_checkbox"`
-	Done            bool   `json:"done"`
-	Deleted         bool   `json:"deleted"`
-	ItemID          string `json:"item_id"`
-	ItemCount       int64  `json:"item_count"`
-	TargetItemCount int64  `json:"target_item_count"`
-	StockpileID     *int64 `json:"stockpile_id"`
-	ProjectID       *int64 `json:"project_id"`
+	ID              int64   `json:"id"`
+	Name            string  `json:"name"`
+	Description     string  `json:"description"`
+	IconItemName    string  `json:"icon_item_name"`
+	IsCheckbox      bool    `json:"is_checkbox"`
+	Done            bool    `json:"done"`
+	Deleted         bool    `json:"deleted"`
+	ItemID          string  `json:"item_id"`
+	ItemCount       int64   `json:"item_count"`
+	TargetItemCount int64   `json:"target_item_count"`
+	StockpileID     *int64  `json:"stockpile_id"`
+	StockpileName   *string `json:"stockpile_name"`
+	ProjectID       *int64  `json:"project_id"`
 }
 
 type TaskPageDTO struct {

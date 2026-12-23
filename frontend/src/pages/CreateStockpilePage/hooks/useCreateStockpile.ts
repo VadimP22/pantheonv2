@@ -8,7 +8,7 @@ export function useCreateStockpile() {
   return useMutation({
     mutationFn: (input: CreateStockpileInputDTO) => createStockpile(input),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: stockpileKeys.all })
+      void queryClient.invalidateQueries({ queryKey: stockpileKeys.lists() })
     },
   })
 }

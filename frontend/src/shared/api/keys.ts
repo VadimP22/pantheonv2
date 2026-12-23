@@ -6,12 +6,16 @@ import type { GlobalSearchRequestDTO } from '../generated/dto.ts'
 
 export const stockpileKeys = {
   all: ['stockpiles'] as const,
+  lists: () => ['stockpiles', 'list'] as const,
   list: (params: ListStockpilesParams) => ['stockpiles', 'list', params] as const,
   detail: (id: number) => ['stockpiles', 'detail', id] as const,
 }
 
 export const stockpileResourceKeys = {
   all: ['stockpileResources'] as const,
+  lists: () => ['stockpileResources', 'list'] as const,
+  forStockpile: (stockpileId: number) =>
+    ['stockpileResources', 'list', stockpileId] as const,
   list: (stockpileId: number, query?: string) =>
     query
       ? (['stockpileResources', 'list', stockpileId, query] as const)
@@ -20,9 +24,13 @@ export const stockpileResourceKeys = {
 
 export const taskKeys = {
   all: ['tasks'] as const,
+  lists: () => ['tasks', 'list'] as const,
   allPages: () => ['tasks', 'allPages'] as const,
   list: (params: ListTasksParams) => ['tasks', 'list', params] as const,
+  details: () => ['tasks', 'detail'] as const,
   detail: (id: number) => ['tasks', 'detail', id] as const,
+  taskLink: () => ['tasks', 'taskLink'] as const,
+  editProject: () => ['tasks', 'editProject'] as const,
   delete: (id: number) => ['tasks', 'delete', id] as const,
 }
 
@@ -38,8 +46,12 @@ export const itemCompletionKeys = {
 
 export const projectKeys = {
   all: ['projects'] as const,
+  lists: () => ['projects', 'list'] as const,
   list: (params: ListProjectsParams) => ['projects', 'list', params] as const,
+  details: () => ['projects', 'detail'] as const,
   detail: (id: number) => ['projects', 'detail', id] as const,
+  taskLink: () => ['projects', 'taskLink'] as const,
+  editPage: () => ['projects', 'editPage'] as const,
 }
 
 export const authKeys = {
