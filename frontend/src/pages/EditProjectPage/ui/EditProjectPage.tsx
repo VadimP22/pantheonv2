@@ -10,6 +10,7 @@ import AppDropDown from '../../../shared/AppDropDown/ui/AppDropDown.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
+import ItemPicker from '../../../features/itemCompletions/ui/ItemPicker.tsx'
 import { useEditProject } from '../hooks/useEditProject.ts'
 import { useProjectTasks } from '../hooks/useProjectTasks.ts'
 import { useUpdateProject } from '../hooks/useUpdateProject.ts'
@@ -252,6 +253,10 @@ function EditProjectForm({ project, tasks, errorMessage, onSave }: EditProjectFo
       window.alert('Название проекта не может быть пустым')
       return
     }
+    if (fields.iconId.trim() === '') {
+      window.alert('Укажите иконку')
+      return
+    }
     const taskIds = [...selectedTaskIds].sort((a, b) => a - b)
     onSave(
       {
@@ -286,10 +291,10 @@ function EditProjectForm({ project, tasks, errorMessage, onSave }: EditProjectFo
           </div>
           <div className={styles.field}>
             <AppText className={styles.label}>{'Иконка'}</AppText>
-            <AppTextInput
-              value={fields.iconId}
+            <ItemPicker
+              value={fields.iconId || null}
+              onChange={(next) => setField('iconId')(next ?? '')}
               placeholder="minecraft:iron"
-              onChange={(e) => setField('iconId')(e.target.value)}
             />
           </div>
           <div className={styles.field}>

@@ -2,7 +2,9 @@ package migrations
 
 import (
 	"database/sql"
+	"embed"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +13,19 @@ import (
 	sqlitemigrate "github.com/golang-migrate/migrate/v4/database/sqlite"
 	_ "modernc.org/sqlite"
 )
+
+func TestNewSourceRejectsMissingMigrationsDir(t *testing.T) {
+	drv, err := NewSource(embed.FS{})
+	if drv != nil {
+		t.Fatalf("NewSource вернул драйвер, ожидается nil")
+	}
+	if err == nil {
+		t.Fatal("NewSource: ожидалась ошибка")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ошибка = %v, ожидается обёрнутая fs.ErrNotExist", err)
+	}
+}
 
 func TestMigrationsDownUp(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "migrations.db")

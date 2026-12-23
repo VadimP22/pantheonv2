@@ -2,6 +2,7 @@ package adminseed
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -135,5 +136,22 @@ func TestRunTwice(t *testing.T) {
 	}
 	if nickname != "root" {
 		t.Fatalf("nickname = %q, ожидается root", nickname)
+	}
+}
+
+func TestRunRejectsPasswordLongerThanBcryptLimit(t *testing.T) {
+	t.Setenv("ADMIN_NICKNAME", "root")
+	t.Setenv("ADMIN_PASSWORD", strings.Repeat("a", 73))
+
+	db := testdb.New(t)
+	err := Run(db)
+	if err == nil {
+		t.Fatal("Run: ожидалась ошибка bcrypt")
+	}
+	if !errors.Is(err, bcrypt.ErrPasswordTooLong) {
+		t.Fatalf("ошибка = %v, ожидается bcrypt.ErrPasswordTooLong", err)
+	}
+	if got := countUsers(t, db); got != 0 {
+		t.Fatalf("пользователей = %d, ожидается 0", got)
 	}
 }

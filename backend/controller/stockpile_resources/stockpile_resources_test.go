@@ -313,3 +313,107 @@ func TestWriteServiceError(t *testing.T) {
 		})
 	}
 }
+
+func TestResourcesDepositErrors(t *testing.T) {
+	tests := []struct {
+		name      string
+		target    string
+		body      string
+		wantCode  int
+		wantError string
+	}{
+		{"нулевой id", "/api/stockpiles/0/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор"},
+		{"отрицательный id", "/api/stockpiles/-1/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор"},
+		{"нечисловой id", "/api/stockpiles/abc/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор"},
+		{"неизвестный склад", "/api/stockpiles/999/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusNotFound, "stockpile_resources: not found: stockpile 999"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, _ := newTestMux(t)
+			rec := do(t, mux, http.MethodPost, tc.target, tc.body)
+			if rec.Code != tc.wantCode {
+				t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			body := decode[map[string]string](t, rec)
+			if body["error"] != tc.wantError {
+				t.Fatalf("error = %q, ожидается %q", body["error"], tc.wantError)
+			}
+		})
+	}
+}
+
+func TestResourcesWithdrawErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		target     string
+		body       string
+		wantCode   int
+		wantError  string
+		wantPrefix string
+	}{
+		{"нулевой id", "/api/stockpiles/0/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор", ""},
+		{"отрицательный id", "/api/stockpiles/-1/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор", ""},
+		{"нечисловой id", "/api/stockpiles/abc/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор", ""},
+		{"неизвестный склад", "/api/stockpiles/999/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusNotFound, "stockpile_resources: not found: stockpile 999", ""},
+		{"битый json", "/api/stockpiles/1/resources/withdraw", `{`, http.StatusBadRequest, "некорректное тело запроса", ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, _ := newTestMux(t)
+			rec := do(t, mux, http.MethodPost, tc.target, tc.body)
+			if rec.Code != tc.wantCode {
+				t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			body := decode[map[string]string](t, rec)
+			got := body["error"]
+			if tc.wantPrefix != "" {
+				if !strings.HasPrefix(got, tc.wantPrefix) || len(got) == len(tc.wantPrefix) {
+					t.Fatalf("error = %q, ожидается префикс %q с непустым остатком", got, tc.wantPrefix)
+				}
+				return
+			}
+			if got != tc.wantError {
+				t.Fatalf("error = %q, ожидается %q", got, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestResourcesInternalError(t *testing.T) {
+	const wantError = "stockpile resources: get stockpile 1: sql: database is closed"
+	tests := []struct {
+		name   string
+		method string
+		target string
+		body   string
+	}{
+		{"список", http.MethodGet, "/api/stockpiles/1/resources", ""},
+		{"пополнение", http.MethodPost, "/api/stockpiles/1/resources/deposit", `{"item_id":"minecraft:stick","count":1}`},
+		{"списание", http.MethodPost, "/api/stockpiles/1/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, db := newTestMux(t)
+			if err := db.Close(); err != nil {
+				t.Fatalf("закрыть БД: %v", err)
+			}
+			rec := do(t, mux, tc.method, tc.target, tc.body)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
+				t.Fatalf("Content-Type = %q, ожидается application/json", ct)
+			}
+			body := decode[map[string]string](t, rec)
+			if len(body) != 1 {
+				t.Fatalf("тело = %v, ожидается только ключ error", body)
+			}
+			if body["error"] != wantError {
+				t.Fatalf("error = %q, ожидается %q", body["error"], wantError)
+			}
+		})
+	}
+}

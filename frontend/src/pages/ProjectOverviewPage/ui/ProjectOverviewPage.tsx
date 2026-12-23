@@ -5,6 +5,7 @@ import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import TabSelector from '../../../shared/TabSelector/ui/TabSelector.tsx'
 import ProjectProgressCard from '../../../entities/ProjectComponents/ui/ProjectProgressCard.tsx'
 import ProjectTasksList from '../../../widgets/ProjectTasksList/ui/ProjectTasksList.tsx'
+import ProjectInfoSidebar from '../../../widgets/ProjectInfoSidebar/ui/ProjectInfoSidebar.tsx'
 import { useProject } from '../../../features/Project/hooks/useProject.ts'
 import { describeProjectLoadError } from '../../../features/Project/lib/projectErrors.ts'
 import styles from './ProjectOverviewPage.module.css'
@@ -50,10 +51,15 @@ export function ProjectOverviewPage() {
         }
       />
       {data && (
-        <div className={styles.body}>
-          <ProjectProgressCard iconId={data.icon_id} progressPercent={data.progress_percent} />
-          <TabSelector tabs={tabs} value="tasks" onChange={handleTabChange} />
-          <MemoProjectTasksList projectId={id} />
+        <div className={styles.layout}>
+          <div className={styles.main}>
+            <ProjectProgressCard iconId={data.icon_id} progressPercent={data.progress_percent} />
+            <TabSelector tabs={tabs} value="tasks" onChange={handleTabChange} />
+            <MemoProjectTasksList projectId={id} />
+          </div>
+          <aside className={styles.aside} aria-label="Сведения о проекте">
+            <ProjectInfoSidebar project={data} />
+          </aside>
         </div>
       )}
     </section>

@@ -197,6 +197,17 @@ func TestParticipantsMe(t *testing.T) {
 		}
 	})
 
+	t.Run("некорректный id", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks/abc/participants/me", "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "некорректный идентификатор" {
+			t.Fatalf("error = %q, ожидается %q", body["error"], "некорректный идентификатор")
+		}
+	})
+
 	t.Run("не участник", func(t *testing.T) {
 		rec := doAs(t, mux, user, http.MethodGet, meURL, "")
 		if rec.Code != http.StatusOK {
@@ -308,6 +319,28 @@ func TestParticipantsJoin(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
 	})
+
+	t.Run("некорректный id", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodPost, "/api/tasks/abc/participants", "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "некорректный идентификатор" {
+			t.Fatalf("error = %q, ожидается %q", body["error"], "некорректный идентификатор")
+		}
+	})
+
+	t.Run("без пользователя", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPost, joinURL, "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusUnauthorized)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "не авторизован" {
+			t.Fatalf("error = %q, ожидается %q", body["error"], "не авторизован")
+		}
+	})
 }
 
 func TestParticipantsLeave(t *testing.T) {
@@ -358,6 +391,67 @@ func TestParticipantsLeave(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNoContent)
 		}
 	})
+
+	t.Run("некорректный id", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodDelete, "/api/tasks/abc/participants", "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "некорректный идентификатор" {
+			t.Fatalf("error = %q, ожидается %q", body["error"], "некорректный идентификатор")
+		}
+	})
+
+	t.Run("без пользователя", func(t *testing.T) {
+		rec := do(t, mux, http.MethodDelete, joinURL, "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusUnauthorized)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "не авторизован" {
+			t.Fatalf("error = %q, ожидается %q", body["error"], "не авторизован")
+		}
+	})
+}
+
+func TestParticipantsInternalError(t *testing.T) {
+	mux, db := newTestMux(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+	user := authmodel.User{ID: 1, Nickname: "neo"}
+
+	tests := []struct {
+		name      string
+		method    string
+		target    string
+		withUser  bool
+		wantError string
+	}{
+		{"количество участников", http.MethodGet, "/api/tasks/1/participants/count", false, "count participants: sql: database is closed"},
+		{"статус участия", http.MethodGet, "/api/tasks/1/participants/me", true, "check participant: sql: database is closed"},
+		{"вступление", http.MethodPost, "/api/tasks/1/participants", true, "add participant: sql: database is closed"},
+		{"выход", http.MethodDelete, "/api/tasks/1/participants", true, "remove participant: sql: database is closed"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var rec *httptest.ResponseRecorder
+			if tc.withUser {
+				rec = doAs(t, mux, user, tc.method, tc.target, "")
+			} else {
+				rec = do(t, mux, tc.method, tc.target, "")
+			}
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+			}
+			body := decode[map[string]string](t, rec)
+			if body["error"] != tc.wantError {
+				t.Fatalf("error = %q, ожидается %q", body["error"], tc.wantError)
+			}
+		})
+	}
 }
 
 func TestWriteServiceError(t *testing.T) {

@@ -40,6 +40,13 @@
   min-width: 0;
 }
 
+.goalActions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .itemName {
   margin: 0;
   font-size: 23px;
