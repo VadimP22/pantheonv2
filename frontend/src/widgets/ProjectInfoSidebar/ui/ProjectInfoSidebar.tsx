@@ -21,14 +21,16 @@ export function ProjectInfoSidebar({ project }: ProjectInfoSidebarProps) {
   const updatedLabel = formatUpdatedAt(project.updated_at)
 
   return (
-    <AppCard>
+    <AppCard className={styles.card}>
       <div className={styles.root}>
         <div className={styles.header}>
           {hasIcon && <AppMinecraftIcon name={project.icon_id} size={40} />}
           {hasValidPriority ? (
-            <AppBadge priority={project.priority} />
+            <span className={styles.badgeSlot}>
+              <AppBadge priority={project.priority} />
+            </span>
           ) : (
-            <AppText>{'Приоритет не указан'}</AppText>
+            <AppText className={styles.priorityFallback}>{'Приоритет не указан'}</AppText>
           )}
         </div>
         <AppText className={styles.description}>

@@ -24,7 +24,7 @@ export function StockpileInfoSidebar({ stockpile }: StockpileInfoSidebarProps) {
   const updatedLabel = formatUpdatedAt(stockpile.updated_at)
 
   return (
-    <AppCard>
+    <AppCard className={styles.card}>
       <div className={styles.root}>
         <div className={styles.header}>
           {hasIcon && <AppMinecraftIcon name={stockpile.icon_name} size={40} />}

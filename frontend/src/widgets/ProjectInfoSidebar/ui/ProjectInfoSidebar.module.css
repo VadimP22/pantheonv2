@@ -3,15 +3,52 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.card {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.header svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.badgeSlot {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.badgeSlot > span {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.priorityFallback {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text-secondary);
+  font-size: 12pt;
+  overflow-wrap: anywhere;
 }
 
 .description {
+  min-width: 0;
+  max-width: 100%;
   color: var(--text);
   font-size: 12pt;
   line-height: 1.4;
@@ -23,27 +60,43 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .statRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 4px 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .statLabel {
+  min-width: 0;
   color: var(--text-secondary);
   font-size: 12pt;
+  overflow-wrap: anywhere;
 }
 
 .statValue {
+  min-width: 0;
   color: var(--text);
   font-size: 12pt;
+  overflow-wrap: anywhere;
 }
 
 .updated {
+  min-width: 0;
+  max-width: 100%;
   color: var(--text-secondary);
   font-size: 11pt;
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .card > div {
+    padding: 8px;
+  }
 }
