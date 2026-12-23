@@ -2,7 +2,6 @@ package item_completions
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 
 	"backend/dto"
@@ -27,7 +26,7 @@ func (c *ItemCompletionsController) Register(mux *http.ServeMux) {
 func (c *ItemCompletionsController) handleCompletions(w http.ResponseWriter, r *http.Request) {
 	var in dto.ItemCompletionInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный JSON"))
 		return
 	}
 
@@ -54,8 +53,10 @@ func toDTO(items []svc.ItemCompletion) dto.ItemCompletionDTO {
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrInvalidInput):
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный запрос автодополнения"))
+	case errors.Is(err, svc.ErrConflict):
+		lib.WriteError(w, http.StatusConflict, errors.New("конфликт при получении подсказок"))
 	default:
-		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("item_completions: %w", err))
+		lib.WriteError(w, http.StatusInternalServerError, errors.New("internal error"))
 	}
 }

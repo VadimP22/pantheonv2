@@ -3,6 +3,7 @@ package item_registry
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"testing"
 
 	"backend/internal/testdb"
@@ -79,5 +80,16 @@ func TestGetByItemIDNotFound(t *testing.T) {
 
 	if _, err := svc.GetByItemID("en", "minecraft:stick"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ожидалась ErrNotFound, получено %v", err)
+	}
+}
+
+func TestMapRepoError(t *testing.T) {
+	wrapped := fmt.Errorf("wrap: %w", repo.ErrConflict)
+	if mapped := mapRepoError(wrapped); !errors.Is(mapped, ErrConflict) {
+		t.Fatalf("mapRepoError(wrapped conflict) = %v, ожидается ErrConflict", mapped)
+	}
+	other := errors.New("boom")
+	if mapped := mapRepoError(other); mapped != other {
+		t.Fatalf("mapRepoError(other) = %v, ожидается исходная ошибка", mapped)
 	}
 }

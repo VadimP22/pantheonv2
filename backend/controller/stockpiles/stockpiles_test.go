@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -116,6 +117,79 @@ func TestStockpilesListBadQuery(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 			}
+			body := decode[map[string]string](t, rec)
+			if body["error"] != "некорректные параметры пагинации" {
+				t.Fatalf("error = %q, ожидается некорректные параметры пагинации", body["error"])
+			}
+		})
+	}
+}
+
+func TestStockpilesListPagination(t *testing.T) {
+	mux, db := newTestMux(t)
+	ids := make([]int64, 0, 7)
+	for i := 1; i <= 7; i++ {
+		ids = append(ids, insertStockpile(t, db, "Склад "+strconv.Itoa(i)))
+	}
+
+	cases := []struct {
+		name           string
+		query          string
+		wantIDs        []int64
+		wantTotal      int64
+		wantPage       int
+		wantPageSize   int
+		wantTotalPages int
+	}{
+		{
+			name:           "вторая страница по умолчанию",
+			query:          "page=2",
+			wantIDs:        []int64{ids[6]},
+			wantTotal:      7,
+			wantPage:       2,
+			wantPageSize:   6,
+			wantTotalPages: 2,
+		},
+		{
+			name:           "вторая страница размером 2",
+			query:          "page=2&page_size=2",
+			wantIDs:        []int64{ids[2], ids[3]},
+			wantTotal:      7,
+			wantPage:       2,
+			wantPageSize:   2,
+			wantTotalPages: 4,
+		},
+		{
+			name:           "страница за пределами списка",
+			query:          "page=10&page_size=2",
+			wantIDs:        nil,
+			wantTotal:      7,
+			wantPage:       10,
+			wantPageSize:   2,
+			wantTotalPages: 4,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := do(t, mux, http.MethodGet, "/api/stockpiles?"+tc.query, "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+			}
+			page := decode[dto.StockpilePageDTO](t, rec)
+			if page.Total != tc.wantTotal || page.Page != tc.wantPage ||
+				page.PageSize != tc.wantPageSize || page.TotalPages != tc.wantTotalPages {
+				t.Fatalf("page=%+v, ожидается total=%d page=%d page_size=%d total_pages=%d",
+					page, tc.wantTotal, tc.wantPage, tc.wantPageSize, tc.wantTotalPages)
+			}
+			if len(page.Items) != len(tc.wantIDs) {
+				t.Fatalf("len(items)=%d, ожидается %d", len(page.Items), len(tc.wantIDs))
+			}
+			for i, wantID := range tc.wantIDs {
+				if page.Items[i].ID != wantID {
+					t.Fatalf("items[%d].id = %d, ожидается %d", i, page.Items[i].ID, wantID)
+				}
+			}
 		})
 	}
 }
@@ -139,6 +213,10 @@ func TestStockpilesCreate(t *testing.T) {
 		rec := do(t, mux, http.MethodPost, "/api/stockpiles", `{`)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "некорректный JSON" {
+			t.Fatalf("error = %q, ожидается некорректный JSON", body["error"])
 		}
 	})
 
@@ -179,12 +257,20 @@ func TestStockpilesGetByID(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		body := decode[map[string]string](t, rec)
+		if !strings.Contains(body["error"], "не найден") {
+			t.Fatalf("error = %q, ожидается сообщение с 'не найден'", body["error"])
+		}
 	})
 
 	t.Run("некорректный id", func(t *testing.T) {
 		rec := do(t, mux, http.MethodGet, "/api/stockpiles/abc", "")
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "некорректный идентификатор склада" {
+			t.Fatalf("error = %q, ожидается некорректный идентификатор склада", body["error"])
 		}
 	})
 }
@@ -201,6 +287,22 @@ func TestStockpilesUpdate(t *testing.T) {
 		got := decode[dto.StockpileDTO](t, rec)
 		if got.Name != "Новый" {
 			t.Fatalf("name = %q, ожидается Новый", got.Name)
+		}
+	})
+
+	t.Run("пустое имя", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/stockpiles/"+itoa(id), `{"name":"   "}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "некорректные данные склада" {
+			t.Fatalf("error = %q, ожидается некорректные данные склада", body["error"])
+		}
+		gotRec := do(t, mux, http.MethodGet, "/api/stockpiles/"+itoa(id), "")
+		got := decode[dto.StockpileDTO](t, gotRec)
+		if got.Name != "Новый" {
+			t.Fatalf("name = %q, ожидается Новый (имя не должно измениться)", got.Name)
 		}
 	})
 
@@ -268,11 +370,11 @@ func TestStockpilesDatabaseErrors(t *testing.T) {
 		body      string
 		wantError string
 	}{
-		{"список", http.MethodGet, "/api/stockpiles", "", "list stockpiles: sql: database is closed"},
-		{"создание", http.MethodPost, "/api/stockpiles", `{"name":"Склад","dimension":"minecraft:overworld"}`, "create stockpile: sql: database is closed"},
-		{"получение", http.MethodGet, "/api/stockpiles/1", "", "sql: database is closed"},
-		{"обновление", http.MethodPut, "/api/stockpiles/1", `{"name":"Новый"}`, "sql: database is closed"},
-		{"удаление", http.MethodDelete, "/api/stockpiles/1", "", "delete stockpile 1: sql: database is closed"},
+		{"список", http.MethodGet, "/api/stockpiles", "", "internal error"},
+		{"создание", http.MethodPost, "/api/stockpiles", `{"name":"Склад","dimension":"minecraft:overworld"}`, "internal error"},
+		{"получение", http.MethodGet, "/api/stockpiles/1", "", "internal error"},
+		{"обновление", http.MethodPut, "/api/stockpiles/1", `{"name":"Новый"}`, "internal error"},
+		{"удаление", http.MethodDelete, "/api/stockpiles/1", "", "internal error"},
 	}
 
 	for _, tc := range tests {
@@ -306,8 +408,8 @@ func TestStockpilesHandlerConflict(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
 		body := decode[map[string]string](t, rec)
-		if !strings.Contains(body["error"], "stockpiles: conflict") {
-			t.Fatalf("error = %q, ожидается stockpiles: conflict", body["error"])
+		if body["error"] != "конфликт при сохранении склада" {
+			t.Fatalf("error = %q, ожидается конфликт при сохранении склада", body["error"])
 		}
 		var count int
 		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles").Scan(&count); err != nil {
@@ -331,8 +433,8 @@ func TestStockpilesHandlerConflict(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
 		body := decode[map[string]string](t, rec)
-		if !strings.Contains(body["error"], "stockpiles: conflict") {
-			t.Fatalf("error = %q, ожидается stockpiles: conflict", body["error"])
+		if body["error"] != "конфликт при сохранении склада" {
+			t.Fatalf("error = %q, ожидается конфликт при сохранении склада", body["error"])
 		}
 		var name string
 		if err := db.QueryRow("SELECT name FROM stockpiles WHERE id = ?", idB).Scan(&name); err != nil {
@@ -361,8 +463,8 @@ func TestStockpilesHandlerConflict(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
 		body := decode[map[string]string](t, rec)
-		if !strings.Contains(body["error"], "stockpiles: conflict") {
-			t.Fatalf("error = %q, ожидается stockpiles: conflict", body["error"])
+		if body["error"] != "конфликт при удалении склада" {
+			t.Fatalf("error = %q, ожидается конфликт при удалении склада", body["error"])
 		}
 		var count int
 		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", id).Scan(&count); err != nil {
@@ -376,14 +478,16 @@ func TestStockpilesHandlerConflict(t *testing.T) {
 
 func TestWriteServiceError(t *testing.T) {
 	tests := []struct {
-		name string
-		err  error
-		want int
+		name    string
+		err     error
+		want    int
+		wantMsg string
 	}{
-		{"не найдено", svc.ErrNotFound, http.StatusNotFound},
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
-		{"конфликт", svc.ErrConflict, http.StatusConflict},
-		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
+		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "склад не найден"},
+		{"обёрнутое не найдено", fmt.Errorf("wrap: %w", svc.ErrNotFound), http.StatusNotFound, "склад не найден"},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "некорректные данные склада"},
+		{"конфликт", svc.ErrConflict, http.StatusConflict, "конфликт при сохранении склада"},
+		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, "internal error"},
 	}
 
 	for _, tc := range tests {
@@ -395,10 +499,26 @@ func TestWriteServiceError(t *testing.T) {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
 			}
 			body := decode[map[string]string](t, rec)
-			if _, ok := body["error"]; !ok {
-				t.Fatalf("в теле нет ключа error: %v", body)
+			if body["error"] != tc.wantMsg {
+				t.Fatalf("error = %q, ожидается %q", body["error"], tc.wantMsg)
 			}
 		})
+	}
+}
+
+func TestStockpilesInternalError(t *testing.T) {
+	mux, db := newTestMux(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+
+	rec := do(t, mux, http.MethodGet, "/api/stockpiles", "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+	}
+	body := decode[map[string]string](t, rec)
+	if body["error"] != "internal error" {
+		t.Fatalf("error = %q, ожидается internal error", body["error"])
 	}
 }
 
@@ -410,8 +530,8 @@ func TestWriteStockpileDeleteError(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
 		body := decode[map[string]string](t, rec)
-		if _, ok := body["error"]; !ok {
-			t.Fatalf("в теле нет ключа error: %v", body)
+		if body["error"] != "конфликт при удалении склада" {
+			t.Fatalf("error = %q, ожидается конфликт при удалении склада", body["error"])
 		}
 	})
 
@@ -422,8 +542,8 @@ func TestWriteStockpileDeleteError(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
 		}
 		body := decode[map[string]string](t, rec)
-		if body["error"] != "delete stockpile 1: boom" {
-			t.Fatalf("error = %q, ожидается delete stockpile 1: boom", body["error"])
+		if body["error"] != "internal error" {
+			t.Fatalf("error = %q, ожидается internal error", body["error"])
 		}
 	})
 }
@@ -436,8 +556,8 @@ func TestWriteStockpileListError(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
 		body := decode[map[string]string](t, rec)
-		if !strings.Contains(body["error"], "list stockpiles:") {
-			t.Fatalf("error = %q, ожидается префикс list stockpiles:", body["error"])
+		if body["error"] != "конфликт при чтении складов" {
+			t.Fatalf("error = %q, ожидается конфликт при чтении складов", body["error"])
 		}
 	})
 
@@ -448,8 +568,8 @@ func TestWriteStockpileListError(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
 		body := decode[map[string]string](t, rec)
-		if !strings.Contains(body["error"], "count stockpiles:") {
-			t.Fatalf("error = %q, ожидается префикс count stockpiles:", body["error"])
+		if body["error"] != "конфликт при чтении складов" {
+			t.Fatalf("error = %q, ожидается конфликт при чтении складов", body["error"])
 		}
 	})
 
@@ -460,8 +580,8 @@ func TestWriteStockpileListError(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
 		}
 		body := decode[map[string]string](t, rec)
-		if body["error"] != "list stockpiles: boom" {
-			t.Fatalf("error = %q, ожидается list stockpiles: boom", body["error"])
+		if body["error"] != "internal error" {
+			t.Fatalf("error = %q, ожидается internal error", body["error"])
 		}
 	})
 }

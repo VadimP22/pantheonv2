@@ -2,7 +2,6 @@ package item_registry
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 
 	"backend/dto"
@@ -50,10 +49,12 @@ func toDTO(m model.ItemLocalization) dto.ItemLocalizationDTO {
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):
-		lib.WriteError(w, http.StatusNotFound, err)
+		lib.WriteError(w, http.StatusNotFound, errors.New("предмет не найден"))
 	case errors.Is(err, svc.ErrInvalidInput):
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный язык или предмет"))
+	case errors.Is(err, svc.ErrConflict):
+		lib.WriteError(w, http.StatusConflict, errors.New("конфликт при получении данных предмета"))
 	default:
-		lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("item registry: %w", err))
+		lib.WriteError(w, http.StatusInternalServerError, errors.New("internal error"))
 	}
 }

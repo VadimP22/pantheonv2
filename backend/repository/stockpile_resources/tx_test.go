@@ -690,8 +690,8 @@ func TestWithTxBusyExhaustionReturnsConflict(t *testing.T) {
 	if callbackCalls != 0 {
 		t.Fatalf("вызовов callback = %d, ожидается 0", callbackCalls)
 	}
-	if beginCalls != maxAttempts {
-		t.Fatalf("вызовов BEGIN = %d, ожидается %d", beginCalls, maxAttempts)
+	if beginCalls < 2 || beginCalls > 1000 {
+		t.Fatalf("вызовов BEGIN = %d, ожидается повторные попытки в пределах бюджета", beginCalls)
 	}
 }
 
@@ -739,8 +739,8 @@ func TestWithConnBusyExhaustionReturnsConflict(t *testing.T) {
 	if errors.Is(err, errTxState) {
 		t.Fatalf("err = %v не должен быть errTxState", err)
 	}
-	if calls != maxAttempts {
-		t.Fatalf("вызовов callback = %d, ожидается %d", calls, maxAttempts)
+	if calls < 2 || calls > 1000 {
+		t.Fatalf("вызовов callback = %d, ожидается повторные попытки в пределах бюджета", calls)
 	}
 }
 
@@ -823,58 +823,51 @@ func TestTxPreludeErrors(t *testing.T) {
 			t.Fatalf("вызовов callback = %d, ожидается 0", calls)
 		}
 	})
-	t.Run("ошибка busy_timeout в withConn", func(t *testing.T) {
-		preludeErr := errors.New("pragma boom")
-		pragmaCalls, calls := 0, 0
+	t.Run("withConn не выставляет PRAGMA busy_timeout", func(t *testing.T) {
+		var queries []string
 		db := openTxStubDB(t, func(query string) error {
-			if strings.HasPrefix(query, "PRAGMA busy_timeout") {
-				pragmaCalls++
-				return preludeErr
-			}
+			queries = append(queries, query)
 			return nil
 		})
+		calls := 0
 		err := withConn(db, func(*sql.Conn) error {
 			calls++
 			return nil
 		})
-		if err != preludeErr {
-			t.Fatalf("err = %v, ожидается %v", err, preludeErr)
+		if err != nil {
+			t.Fatalf("err = %v, ожидается nil", err)
 		}
-		if pragmaCalls != 1 {
-			t.Fatalf("вызовов PRAGMA = %d, ожидается 1", pragmaCalls)
+		if calls != 1 {
+			t.Fatalf("вызовов callback = %d, ожидается 1", calls)
 		}
-		if calls != 0 {
-			t.Fatalf("вызовов callback = %d, ожидается 0", calls)
-		}
-		if errors.Is(err, ErrConflict) || errors.Is(err, errTxState) {
-			t.Fatalf("err = %v не должен быть ErrConflict/errTxState", err)
+		if len(queries) != 0 {
+			t.Fatalf("запросы = %v, ожидается отсутствие PRAGMA busy_timeout", queries)
 		}
 	})
-	t.Run("ошибка busy_timeout в withTx", func(t *testing.T) {
-		preludeErr := errors.New("pragma boom")
-		pragmaCalls, calls := 0, 0
+	t.Run("withTx не выставляет PRAGMA busy_timeout", func(t *testing.T) {
+		var queries []string
 		db := openTxStubDB(t, func(query string) error {
+			queries = append(queries, query)
 			if strings.HasPrefix(query, "PRAGMA busy_timeout") {
-				pragmaCalls++
-				return preludeErr
+				return errors.New("pragma boom")
 			}
 			return nil
 		})
+		calls := 0
 		err := withTx(db, func(*sql.Conn) error {
 			calls++
 			return nil
 		})
-		if err != preludeErr {
-			t.Fatalf("err = %v, ожидается %v", err, preludeErr)
+		if err != nil {
+			t.Fatalf("err = %v, ожидается nil", err)
 		}
-		if pragmaCalls != 1 {
-			t.Fatalf("вызовов PRAGMA = %d, ожидается 1", pragmaCalls)
+		if calls != 1 {
+			t.Fatalf("вызовов callback = %d, ожидается 1", calls)
 		}
-		if calls != 0 {
-			t.Fatalf("вызовов callback = %d, ожидается 0", calls)
-		}
-		if errors.Is(err, ErrConflict) || errors.Is(err, errTxState) {
-			t.Fatalf("err = %v не должен быть ErrConflict/errTxState", err)
+		for _, q := range queries {
+			if strings.HasPrefix(q, "PRAGMA busy_timeout") {
+				t.Fatalf("запрос = %q, ожидается отсутствие PRAGMA busy_timeout", q)
+			}
 		}
 	})
 }
@@ -883,20 +876,21 @@ func TestBackoffBounds(t *testing.T) {
 	cases := []struct {
 		name    string
 		attempt int
-		want    time.Duration
+		min     time.Duration
+		max     time.Duration
 	}{
-		{"первая ступень", 1, 10 * time.Millisecond},
-		{"вторая ступень", 2, 20 * time.Millisecond},
-		{"третья ступень", 3, 40 * time.Millisecond},
-		{"четвёртая ступень", 4, 80 * time.Millisecond},
-		{"первое ограничение", 5, 100 * time.Millisecond},
-		{"после ограничения", 6, 100 * time.Millisecond},
-		{"большой номер попытки", 100, 100 * time.Millisecond},
+		{"первая ступень", 1, 10 * time.Millisecond, 10*time.Millisecond + jitterMax},
+		{"вторая ступень", 2, 20 * time.Millisecond, 20*time.Millisecond + jitterMax},
+		{"третья ступень", 3, 40 * time.Millisecond, 40*time.Millisecond + jitterMax},
+		{"первое ограничение", 4, maxBackoff, maxBackoff + jitterMax},
+		{"после ограничения", 5, maxBackoff, maxBackoff + jitterMax},
+		{"большой номер попытки", 100, maxBackoff, maxBackoff + jitterMax},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := backoff(tc.attempt); got != tc.want {
-				t.Fatalf("backoff(%d) = %v, ожидается %v", tc.attempt, got, tc.want)
+			got := nextDelay(tc.attempt)
+			if got < tc.min || got > tc.max {
+				t.Fatalf("nextDelay(%d) = %v, ожидается в диапазоне [%v, %v]", tc.attempt, got, tc.min, tc.max)
 			}
 		})
 	}

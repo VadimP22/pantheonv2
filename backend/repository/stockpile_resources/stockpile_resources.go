@@ -23,6 +23,7 @@ const (
 		VALUES (?, ?, ?)
 		ON CONFLICT(stockpile_id, item_id) DO UPDATE
 		SET item_count = stockpile_resources.item_count + excluded.item_count
+		WHERE stockpile_resources.item_count <= ?
 		RETURNING id, stockpile_id, item_id, item_count`
 	queryTouchStockpile = `UPDATE stockpiles SET updated_at = ? WHERE id = ?`
 )
@@ -51,6 +52,16 @@ func New(db *sql.DB) *StockpileResourcesRepository {
 func (r *StockpileResourcesRepository) Create(rec *model.StockpileResource) error {
 	const query = `INSERT INTO stockpile_resources (stockpile_id, item_id, item_count)
 		VALUES (?, ?, ?)`
+
+	if rec.StockpileID < 1 {
+		return fmt.Errorf("%w: stockpile id must be positive", ErrInvalidInput)
+	}
+	if strings.TrimSpace(rec.ItemID) == "" {
+		return fmt.Errorf("%w: item id is required", ErrInvalidInput)
+	}
+	if rec.ItemCount < 1 || rec.ItemCount > model.MaxResourceCount {
+		return fmt.Errorf("%w: count out of range", ErrInvalidInput)
+	}
 
 	var id int64
 	err := withTx(r.db, func(conn *sql.Conn) error {
@@ -157,6 +168,9 @@ func (r *StockpileResourcesRepository) Update(id int64, in model.UpdateStockpile
 	if len(sets) == 0 {
 		return false, ErrNoUpdateFields
 	}
+	if in.ItemCount != nil && (*in.ItemCount < 1 || *in.ItemCount > model.MaxResourceCount) {
+		return false, fmt.Errorf("%w: count out of range", ErrInvalidInput)
+	}
 
 	query := "UPDATE stockpile_resources SET " + strings.Join(sets, ", ") + " WHERE id = ?"
 	args = append(args, id)
@@ -203,8 +217,8 @@ func validateResourceArgs(stockpileID int64, itemID string, count int64) (string
 	if trimmed == "" {
 		return "", fmt.Errorf("%w: item id is required", ErrInvalidInput)
 	}
-	if count < 1 {
-		return "", fmt.Errorf("%w: count must be positive", ErrInvalidInput)
+	if count < 1 || count > model.MaxResourceCount {
+		return "", fmt.Errorf("%w: count out of range", ErrInvalidInput)
 	}
 	return trimmed, nil
 }
@@ -226,9 +240,12 @@ func (r *StockpileResourcesRepository) Deposit(stockpileID int64, itemID string,
 		if !exists {
 			return fmt.Errorf("%w: unknown item %q", ErrInvalidInput, trimmedItemID)
 		}
-		if err := conn.QueryRowContext(context.Background(), queryUpsertResource, stockpileID, trimmedItemID, count).Scan(
+		if err := conn.QueryRowContext(context.Background(), queryUpsertResource, stockpileID, trimmedItemID, count, model.MaxResourceCount-count).Scan(
 			&rec.ID, &rec.StockpileID, &rec.ItemID, &rec.ItemCount,
 		); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: resource count limit exceeded", ErrInvalidInput)
+			}
 			return fmt.Errorf("deposit resource: %w", err)
 		}
 		res, err := conn.ExecContext(context.Background(), queryTouchStockpile, time.Now().UTC().Format(time.RFC3339), stockpileID)

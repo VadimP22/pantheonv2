@@ -93,6 +93,10 @@ func TestItemCompletionsBadInput(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 			}
+			body := decode[map[string]string](t, rec)
+			if body["error"] != "некорректный запрос автодополнения" {
+				t.Fatalf("error = %q, ожидается некорректный запрос автодополнения", body["error"])
+			}
 		})
 	}
 }
@@ -104,16 +108,38 @@ func TestItemCompletionsBadJSON(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 	}
+	body := decode[map[string]string](t, rec)
+	if body["error"] != "некорректный JSON" {
+		t.Fatalf("error = %q, ожидается некорректный JSON", body["error"])
+	}
+}
+
+func TestItemCompletionsInternalError(t *testing.T) {
+	mux, db := newTestMux(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+
+	rec := do(t, mux, http.MethodPost, "/api/itemcompletions", `{"query":"stick","limit":10}`)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+	}
+	body := decode[map[string]string](t, rec)
+	if body["error"] != "internal error" {
+		t.Fatalf("error = %q, ожидается internal error", body["error"])
+	}
 }
 
 func TestWriteServiceError(t *testing.T) {
 	tests := []struct {
-		name string
-		err  error
-		want int
+		name    string
+		err     error
+		want    int
+		wantMsg string
 	}{
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
-		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "некорректный запрос автодополнения"},
+		{"конфликт", svc.ErrConflict, http.StatusConflict, "конфликт при получении подсказок"},
+		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, "internal error"},
 	}
 
 	for _, tc := range tests {
@@ -125,8 +151,8 @@ func TestWriteServiceError(t *testing.T) {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
 			}
 			body := decode[map[string]string](t, rec)
-			if _, ok := body["error"]; !ok {
-				t.Fatalf("в теле нет ключа error: %v", body)
+			if body["error"] != tc.wantMsg {
+				t.Fatalf("error = %q, ожидается %q", body["error"], tc.wantMsg)
 			}
 		})
 	}

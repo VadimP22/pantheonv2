@@ -93,6 +93,14 @@ func TestCreateGetListCount(t *testing.T) {
 		t.Fatalf("ListPaged: %d записей, ожидается 2", len(paged))
 	}
 
+	pagedWithTotal, total, err := svc.ListPagedWithTotal(10, 0)
+	if err != nil {
+		t.Fatalf("ListPagedWithTotal: %v", err)
+	}
+	if len(pagedWithTotal) != 2 || total != 2 {
+		t.Fatalf("ListPagedWithTotal: %d записей total=%d, ожидается 2 и 2", len(pagedWithTotal), total)
+	}
+
 	if n, err := svc.Count(); err != nil || n != 2 {
 		t.Fatalf("Count = %d (err=%v), ожидается 2", n, err)
 	}
@@ -138,6 +146,25 @@ func TestUpdate(t *testing.T) {
 	t.Run("dimension из пробелов", func(t *testing.T) {
 		if _, err := svc.Update(created.ID, model.UpdateStockpileInput{Dimension: ptr("   ")}); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+
+	t.Run("пустое имя", func(t *testing.T) {
+		if _, err := svc.Update(created.ID, model.UpdateStockpileInput{Name: ptr("")}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+
+	t.Run("имя из пробелов", func(t *testing.T) {
+		if _, err := svc.Update(created.ID, model.UpdateStockpileInput{Name: ptr("   ")}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+		got, err := svc.GetByID(created.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.Name != "база" {
+			t.Fatalf("Name = %q, ожидается база (имя не должно измениться)", got.Name)
 		}
 	})
 
