@@ -25,11 +25,11 @@ func TestMapReadErrorConflict(t *testing.T) {
 }
 
 func TestTaskReadMethodsMapBusyExhaustionToConflict(t *testing.T) {
-	path, _ := openConcurrentTasksDB(t)
-	svcDB := openConcurrentTasksHandle(t, path)
+	path, _ := openConcurrentTasksDB(t, 10, false)
+	svcDB := openConcurrentTasksHandle(t, path, 10, false)
 	svcDB.SetMaxOpenConns(16)
 	svc := newConcurrentTasksService(svcDB)
-	lockDB := openConcurrentTasksHandle(t, path)
+	lockDB := openConcurrentTasksHandle(t, path, 10, false)
 	lockConn, err := lockDB.Conn(context.Background())
 	if err != nil {
 		t.Fatalf("соединение для блокировки: %v", err)
@@ -45,19 +45,15 @@ func TestTaskReadMethodsMapBusyExhaustionToConflict(t *testing.T) {
 		}
 	}()
 
+	projectID := int64(1)
 	calls := []struct {
 		name string
 		call func() error
 	}{
-		{"ListPaged", func() error { _, err := svc.ListPaged(10, 0); return err }},
-		{"Count", func() error { _, err := svc.Count(); return err }},
+		{"ListPage", func() error { _, err := svc.ListPage(10, 0, 1, false, nil); return err }},
+		{"ListPage mine", func() error { _, err := svc.ListPage(10, 0, 1, true, nil); return err }},
+		{"ListPage project", func() error { _, err := svc.ListPage(10, 0, 1, false, &projectID); return err }},
 		{"Search", func() error { _, err := svc.Search("x"); return err }},
-		{"ListPagedByUser", func() error { _, err := svc.ListPagedByUser(10, 0, 1); return err }},
-		{"CountByUser", func() error { _, err := svc.CountByUser(1); return err }},
-		{"ListPagedByProject", func() error { _, err := svc.ListPagedByProject(1, 10, 0); return err }},
-		{"ListPagedByProjectAndUser", func() error { _, err := svc.ListPagedByProjectAndUser(1, 1, 10, 0); return err }},
-		{"CountByProject", func() error { _, err := svc.CountByProject(1); return err }},
-		{"CountByProjectAndUser", func() error { _, err := svc.CountByProjectAndUser(1, 1); return err }},
 	}
 
 	type result struct {
@@ -92,7 +88,7 @@ func TestTaskReadMethodsMapBusyExhaustionToConflict(t *testing.T) {
 			t.Errorf("%s: err = %v, ожидается ErrConflict", res.name, res.err)
 		}
 	}
-	if _, err := svc.Count(); err != nil {
-		t.Fatalf("Count после снятия блокировки: %v", err)
+	if _, err := svc.ListPage(10, 0, 1, false, nil); err != nil {
+		t.Fatalf("ListPage после снятия блокировки: %v", err)
 	}
 }

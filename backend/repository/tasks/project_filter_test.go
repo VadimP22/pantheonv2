@@ -8,17 +8,17 @@ func TestTaskStockpileName(t *testing.T) {
 	r, db := newRepo(t)
 	stockpileID := seedStockpile(t, db, "Северный склад")
 
-	withStockpile, err := r.Create("со складом", "", "minecraft:stone", false, false, "minecraft:stone", 0, 0, &stockpileID)
+	withStockpileTask, err := r.CreateAtomic("со складом", "", "minecraft:stone", false, false, "minecraft:stone", 0, 0, &stockpileID, nil)
 	if err != nil {
-		t.Fatalf("Create со складом: %v", err)
+		t.Fatalf("CreateAtomic со складом: %v", err)
 	}
-	withoutStockpile, err := r.Create("без склада", "", "minecraft:stone", false, false, "minecraft:stone", 0, 0, nil)
+	withoutStockpileTask, err := r.CreateAtomic("без склада", "", "minecraft:stone", true, false, "", 0, 0, nil, nil)
 	if err != nil {
-		t.Fatalf("Create без склада: %v", err)
+		t.Fatalf("CreateAtomic без склада: %v", err)
 	}
 
 	t.Run("со складом", func(t *testing.T) {
-		got, err := r.GetByID(withStockpile)
+		got, err := r.GetByID(withStockpileTask.ID)
 		if err != nil {
 			t.Fatalf("GetByID: %v", err)
 		}
@@ -28,7 +28,7 @@ func TestTaskStockpileName(t *testing.T) {
 	})
 
 	t.Run("без склада", func(t *testing.T) {
-		got, err := r.GetByID(withoutStockpile)
+		got, err := r.GetByID(withoutStockpileTask.ID)
 		if err != nil {
 			t.Fatalf("GetByID: %v", err)
 		}
@@ -38,26 +38,26 @@ func TestTaskStockpileName(t *testing.T) {
 	})
 
 	t.Run("в списке", func(t *testing.T) {
-		items, err := r.ListPaged(10, 0)
+		page, err := r.ListPage(10, 0, 0, false, nil)
 		if err != nil {
-			t.Fatalf("ListPaged: %v", err)
+			t.Fatalf("ListPage: %v", err)
 		}
-		names := make(map[int64]string, len(items))
-		for _, item := range items {
+		names := make(map[int64]string, len(page.Items))
+		for _, item := range page.Items {
 			names[item.ID] = item.StockpileName
 		}
-		if names[withStockpile] != "Северный склад" || names[withoutStockpile] != "" {
+		if names[withStockpileTask.ID] != "Северный склад" || names[withoutStockpileTask.ID] != "" {
 			t.Fatalf("имена складов = %v", names)
 		}
 	})
 
 	t.Run("пустое имя склада", func(t *testing.T) {
 		emptyStockpileID := seedStockpile(t, db, "")
-		id, err := r.Create("пустой склад", "", "minecraft:stone", false, false, "minecraft:stone", 0, 0, &emptyStockpileID)
+		created, err := r.CreateAtomic("пустой склад", "", "minecraft:stone", false, false, "minecraft:stone", 0, 0, &emptyStockpileID, nil)
 		if err != nil {
-			t.Fatalf("Create с пустым именем склада: %v", err)
+			t.Fatalf("CreateAtomic с пустым именем склада: %v", err)
 		}
-		got, err := r.GetByID(id)
+		got, err := r.GetByID(created.ID)
 		if err != nil {
 			t.Fatalf("GetByID: %v", err)
 		}
@@ -83,69 +83,60 @@ func TestTasksByProject(t *testing.T) {
 	addParticipant(t, db, first, userID)
 
 	t.Run("список и пагинация", func(t *testing.T) {
-		items, err := r.ListPagedByProject(firstProject, 10, 0)
+		page, err := r.ListPage(10, 0, userID, false, &firstProject)
 		if err != nil {
-			t.Fatalf("ListPagedByProject: %v", err)
+			t.Fatalf("ListPage: %v", err)
 		}
-		if len(items) != 2 || items[0].ID != first || items[1].ID != second {
-			t.Fatalf("items = %+v, ожидается [%d %d]", items, first, second)
+		if page.Total != 2 || page.TotalAll != 3 || page.TotalMine != 1 {
+			t.Fatalf("итоги = %d/%d/%d, ожидается 2/3/1", page.Total, page.TotalAll, page.TotalMine)
+		}
+		if len(page.Items) != 2 || page.Items[0].ID != first || page.Items[1].ID != second {
+			t.Fatalf("items = %+v, ожидается [%d %d]", page.Items, first, second)
 		}
 
-		page, err := r.ListPagedByProject(firstProject, 1, 1)
+		page, err = r.ListPage(1, 1, userID, false, &firstProject)
 		if err != nil {
-			t.Fatalf("ListPagedByProject пагинация: %v", err)
+			t.Fatalf("ListPage пагинация: %v", err)
 		}
-		if len(page) != 1 || page[0].ID != second {
-			t.Fatalf("вторая страница = %+v, ожидается [%d]", page, second)
+		if len(page.Items) != 1 || page.Items[0].ID != second {
+			t.Fatalf("вторая страница = %+v, ожидается [%d]", page.Items, second)
 		}
 	})
 
-	t.Run("подсчёт", func(t *testing.T) {
-		count, err := r.CountByProject(firstProject)
+	t.Run("подсчёт другого проекта", func(t *testing.T) {
+		page, err := r.ListPage(10, 0, userID, false, &secondProject)
 		if err != nil {
-			t.Fatalf("CountByProject: %v", err)
+			t.Fatalf("ListPage второй проект: %v", err)
 		}
-		if count != 2 {
-			t.Fatalf("count = %d, ожидается 2", count)
-		}
-
-		otherCount, err := r.CountByProject(secondProject)
-		if err != nil {
-			t.Fatalf("CountByProject второй проект: %v", err)
-		}
-		if otherCount != 1 {
-			t.Fatalf("count второго проекта = %d, ожидается 1", otherCount)
+		if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != foreign {
+			t.Fatalf("page = %+v, ожидается foreign проект", page)
 		}
 	})
 
 	t.Run("проект и пользователь", func(t *testing.T) {
-		items, err := r.ListPagedByProjectAndUser(firstProject, userID, 10, 0)
+		page, err := r.ListPage(10, 0, userID, true, &firstProject)
 		if err != nil {
-			t.Fatalf("ListPagedByProjectAndUser: %v", err)
+			t.Fatalf("ListPage проект и пользователь: %v", err)
 		}
-		if len(items) != 1 || items[0].ID != first {
-			t.Fatalf("items = %+v, ожидается [%d]", items, first)
+		if page.Total != 1 || page.TotalAll != 3 || page.TotalMine != 1 {
+			t.Fatalf("итоги = %d/%d/%d, ожидается 1/3/1", page.Total, page.TotalAll, page.TotalMine)
 		}
-
-		count, err := r.CountByProjectAndUser(firstProject, userID)
-		if err != nil {
-			t.Fatalf("CountByProjectAndUser: %v", err)
-		}
-		if count != 1 {
-			t.Fatalf("count = %d, ожидается 1", count)
+		if len(page.Items) != 1 || page.Items[0].ID != first {
+			t.Fatalf("items = %+v, ожидается [%d]", page.Items, first)
 		}
 	})
 
 	t.Run("неизвестный проект", func(t *testing.T) {
-		items, err := r.ListPagedByProject(999, 10, 0)
+		missing := int64(999)
+		page, err := r.ListPage(10, 0, userID, false, &missing)
 		if err != nil {
-			t.Fatalf("ListPagedByProject неизвестный: %v", err)
+			t.Fatalf("ListPage неизвестный: %v", err)
 		}
-		if items == nil {
-			t.Fatal("ListPagedByProject вернул nil")
+		if page.Items == nil {
+			t.Fatal("ListPage вернул nil")
 		}
-		if len(items) != 0 {
-			t.Fatalf("len(items) = %d, ожидается 0", len(items))
+		if page.Total != 0 || len(page.Items) != 0 {
+			t.Fatalf("page = %+v, ожидается пустая выборка", page)
 		}
 	})
 }

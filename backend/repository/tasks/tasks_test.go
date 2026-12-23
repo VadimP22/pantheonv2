@@ -127,53 +127,47 @@ func addParticipant(t *testing.T, db *sql.DB, taskID, userID int64) {
 func TestCreateAndGetByID(t *testing.T) {
 	r, db := newRepo(t)
 
-	t.Run("все поля сохраняются", func(t *testing.T) {
-		id, err := r.Create("задача", "описание", "minecraft:stone", false, true, "minecraft:stone", 5, 10, nil)
+	t.Run("ресурсная задача со всеми полями", func(t *testing.T) {
+		stockpileID := seedStockpile(t, db, "склад")
+		created, err := r.CreateAtomic("задача", "описание", "minecraft:stone", false, true, "minecraft:stone", 5, 10, &stockpileID, nil)
 		if err != nil {
-			t.Fatalf("Create: %v", err)
+			t.Fatalf("CreateAtomic: %v", err)
+		}
+		if created.ID < 1 || created.Name != "задача" || created.Description != "описание" || created.IconItemName != "minecraft:stone" {
+			t.Fatalf("создано %+v", created)
+		}
+		if created.IsCheckbox || !created.Done {
+			t.Fatalf("флаги: is_checkbox=%v done=%v", created.IsCheckbox, created.Done)
+		}
+		if created.ItemID != "minecraft:stone" || created.ItemCount != 5 || created.TargetItemCount != 10 {
+			t.Fatalf("количества: %+v", created)
+		}
+		if created.Deleted {
+			t.Fatal("новая задача помечена удалённой")
+		}
+		if created.StockpileID == nil || *created.StockpileID != stockpileID || created.StockpileName != "склад" {
+			t.Fatalf("склад: %+v", created)
+		}
+		if created.ProjectID != nil {
+			t.Fatalf("project_id не nil: %d", *created.ProjectID)
 		}
 
-		got, err := r.GetByID(id)
+		got, err := r.GetByID(created.ID)
 		if err != nil {
 			t.Fatalf("GetByID: %v", err)
 		}
-		if got.ID != id || got.Name != "задача" || got.Description != "описание" || got.IconItemName != "minecraft:stone" {
-			t.Fatalf("получено %+v", *got)
-		}
-		if got.IsCheckbox || !got.Done {
-			t.Fatalf("флаги: is_checkbox=%v done=%v", got.IsCheckbox, got.Done)
-		}
-		if got.ItemID != "minecraft:stone" || got.ItemCount != 5 || got.TargetItemCount != 10 {
-			t.Fatalf("количества: %+v", *got)
-		}
-		if got.Deleted {
-			t.Fatal("новая задача помечена удалённой")
-		}
-		if got.StockpileID != nil {
-			t.Fatalf("stockpile_id не nil: %d", *got.StockpileID)
-		}
-		if got.ProjectID != nil {
-			t.Fatalf("project_id не nil: %d", *got.ProjectID)
+		if got.ID != created.ID || got.Name != created.Name || got.StockpileName != created.StockpileName {
+			t.Fatalf("получено %+v, ожидается %+v", *got, created)
 		}
 	})
 
-	t.Run("stockpile_id задан", func(t *testing.T) {
-		stockpileID := seedStockpile(t, db, "склад")
-
-		id, err := r.Create("задача со складом", "", "minecraft:stone", false, false, "minecraft:stone", 0, 0, &stockpileID)
+	t.Run("чекбокс без склада", func(t *testing.T) {
+		created, err := r.CreateAtomic("чек", "", "minecraft:stone", true, false, "", 0, 0, nil, nil)
 		if err != nil {
-			t.Fatalf("Create: %v", err)
+			t.Fatalf("CreateAtomic: %v", err)
 		}
-
-		got, err := r.GetByID(id)
-		if err != nil {
-			t.Fatalf("GetByID: %v", err)
-		}
-		if got.StockpileID == nil {
-			t.Fatal("stockpile_id = nil, ожидается указатель")
-		}
-		if *got.StockpileID != stockpileID {
-			t.Fatalf("stockpile_id = %d, ожидается %d", *got.StockpileID, stockpileID)
+		if created.StockpileID != nil || created.StockpileName != "" {
+			t.Fatalf("склад = %+v, ожидается nil и пустое имя", created)
 		}
 	})
 }
@@ -266,288 +260,97 @@ func TestListExcludesDeleted(t *testing.T) {
 	})
 }
 
-func TestListPaged(t *testing.T) {
+func TestListPage(t *testing.T) {
 	r, db := newRepo(t)
+	userID := seedUser(t, db, "neo")
+	firstProject := seedProject(t, db, "Первый")
+	secondProject := seedProject(t, db, "Второй")
 
 	first := seedTask(t, db, "первая", false, 0)
 	second := seedTask(t, db, "вторая", false, 0)
-	third := seedTask(t, db, "третья", false, 0)
+	foreign := seedTask(t, db, "чужая", false, 0)
 	seedTask(t, db, "удалённая", true, 0)
+	linkTaskToProject(t, db, firstProject, first)
+	linkTaskToProject(t, db, firstProject, second)
+	linkTaskToProject(t, db, secondProject, foreign)
+	addParticipant(t, db, first, userID)
+	addParticipant(t, db, foreign, userID)
 
-	items, err := r.ListPaged(2, 0)
-	if err != nil {
-		t.Fatalf("ListPaged: %v", err)
-	}
-	if len(items) != 2 || items[0].ID != first || items[1].ID != second {
-		t.Fatalf("первая страница = %v", items)
-	}
-
-	items, err = r.ListPaged(2, 2)
-	if err != nil {
-		t.Fatalf("ListPaged: %v", err)
-	}
-	if len(items) != 1 || items[0].ID != third {
-		t.Fatalf("вторая страница = %v", items)
-	}
-
-	items, err = r.ListPaged(2, 10)
-	if err != nil {
-		t.Fatalf("ListPaged: %v", err)
-	}
-	if items == nil {
-		t.Fatal("ListPaged вернул nil вместо пустого слайса")
-	}
-	if len(items) != 0 {
-		t.Fatalf("len(items) = %d, ожидается 0", len(items))
-	}
-}
-
-func TestCount(t *testing.T) {
-	r, db := newRepo(t)
-
-	n, err := r.Count()
-	if err != nil {
-		t.Fatalf("Count: %v", err)
-	}
-	if n != 0 {
-		t.Fatalf("Count = %d, ожидается 0", n)
-	}
-
-	seedTask(t, db, "первая", false, 0)
-	seedTask(t, db, "вторая", false, 0)
-	seedTask(t, db, "удалённая", true, 0)
-
-	n, err = r.Count()
-	if err != nil {
-		t.Fatalf("Count: %v", err)
-	}
-	if n != 2 {
-		t.Fatalf("Count = %d, ожидается 2", n)
-	}
-}
-
-func TestUpdate(t *testing.T) {
-	r, db := newRepo(t)
-
-	t.Run("только не-nil поля", func(t *testing.T) {
-		id := seedTask(t, db, "старое имя", false, 0)
-
-		ok, err := r.Update(id, model.UpdateTaskInput{Name: ptr("новое имя")})
+	t.Run("без фильтров и пагинация", func(t *testing.T) {
+		page, err := r.ListPage(2, 1, userID, false, nil)
 		if err != nil {
-			t.Fatalf("Update: %v", err)
+			t.Fatalf("ListPage: %v", err)
 		}
-		if !ok {
-			t.Fatal("Update вернул false")
+		if page.Total != 3 || page.TotalAll != 3 || page.TotalMine != 2 {
+			t.Fatalf("итоги = %d/%d/%d, ожидается 3/3/2", page.Total, page.TotalAll, page.TotalMine)
 		}
+		if len(page.Items) != 2 || page.Items[0].ID != second || page.Items[1].ID != foreign {
+			t.Fatalf("items = %+v, ожидается [%d %d]", page.Items, second, foreign)
+		}
+	})
 
-		got, err := r.GetByID(id)
+	t.Run("пустая страница", func(t *testing.T) {
+		page, err := r.ListPage(10, 10, userID, false, nil)
 		if err != nil {
-			t.Fatalf("GetByID: %v", err)
+			t.Fatalf("ListPage: %v", err)
 		}
-		if got.Name != "новое имя" {
-			t.Fatalf("Name = %q, ожидается %q", got.Name, "новое имя")
+		if page.Items == nil {
+			t.Fatal("ListPage вернул nil вместо пустого слайса")
 		}
-		if got.Description != "" || got.IconItemName != "minecraft:stone" {
-			t.Fatalf("остальные поля изменились: %+v", *got)
-		}
-		if got.IsCheckbox || got.Done {
-			t.Fatalf("флаги изменились: is_checkbox=%v done=%v", got.IsCheckbox, got.Done)
-		}
-		if got.ItemCount != 0 || got.TargetItemCount != 0 {
-			t.Fatalf("количества изменились: %+v", *got)
-		}
-		if got.StockpileID != nil {
-			t.Fatalf("stockpile_id не nil: %d", *got.StockpileID)
+		if len(page.Items) != 0 {
+			t.Fatalf("len(items) = %d, ожидается 0", len(page.Items))
 		}
 	})
 
-	t.Run("каждое поле применяется", func(t *testing.T) {
-		stockpileID := seedStockpile(t, db, "склад")
-
-		cases := []struct {
-			name  string
-			in    model.UpdateTaskInput
-			check func(t *testing.T, got *model.Task)
-		}{
-			{"Name", model.UpdateTaskInput{Name: ptr("имя")}, func(t *testing.T, got *model.Task) {
-				if got.Name != "имя" {
-					t.Fatalf("Name = %q", got.Name)
-				}
-			}},
-			{"Description", model.UpdateTaskInput{Description: ptr("описание")}, func(t *testing.T, got *model.Task) {
-				if got.Description != "описание" {
-					t.Fatalf("Description = %q", got.Description)
-				}
-			}},
-			{"IconItemName", model.UpdateTaskInput{IconItemName: ptr("minecraft:dirt")}, func(t *testing.T, got *model.Task) {
-				if got.IconItemName != "minecraft:dirt" {
-					t.Fatalf("IconItemName = %q", got.IconItemName)
-				}
-			}},
-			{"IsCheckbox", model.UpdateTaskInput{IsCheckbox: ptr(true)}, func(t *testing.T, got *model.Task) {
-				if !got.IsCheckbox {
-					t.Fatal("IsCheckbox = false, ожидается true")
-				}
-			}},
-			{"Done", model.UpdateTaskInput{Done: ptr(true)}, func(t *testing.T, got *model.Task) {
-				if !got.Done {
-					t.Fatal("Done = false, ожидается true")
-				}
-			}},
-			{"ItemID", model.UpdateTaskInput{ItemID: ptr("minecraft:dirt")}, func(t *testing.T, got *model.Task) {
-				if got.ItemID != "minecraft:dirt" {
-					t.Fatalf("ItemID = %q", got.ItemID)
-				}
-			}},
-			{"ItemCount", model.UpdateTaskInput{ItemCount: ptr(int64(7))}, func(t *testing.T, got *model.Task) {
-				if got.ItemCount != 7 {
-					t.Fatalf("ItemCount = %d", got.ItemCount)
-				}
-			}},
-			{"TargetItemCount", model.UpdateTaskInput{TargetItemCount: ptr(int64(11))}, func(t *testing.T, got *model.Task) {
-				if got.TargetItemCount != 11 {
-					t.Fatalf("TargetItemCount = %d", got.TargetItemCount)
-				}
-			}},
-			{"StockpileID", model.UpdateTaskInput{StockpileID: &stockpileID}, func(t *testing.T, got *model.Task) {
-				if got.StockpileID == nil || *got.StockpileID != stockpileID {
-					t.Fatalf("StockpileID = %v", got.StockpileID)
-				}
-			}},
-		}
-
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				id, err := r.Create("исходная", "исходное", "minecraft:stone", false, false, "minecraft:stone", 1, 2, nil)
-				if err != nil {
-					t.Fatalf("Create: %v", err)
-				}
-
-				ok, err := r.Update(id, tc.in)
-				if err != nil {
-					t.Fatalf("Update: %v", err)
-				}
-				if !ok {
-					t.Fatal("Update вернул false")
-				}
-
-				got, err := r.GetByID(id)
-				if err != nil {
-					t.Fatalf("GetByID: %v", err)
-				}
-				tc.check(t, got)
-			})
-		}
-	})
-
-	t.Run("нет полей", func(t *testing.T) {
-		id := seedTask(t, db, "задача", false, 0)
-
-		ok, err := r.Update(id, model.UpdateTaskInput{})
-		if !errors.Is(err, ErrNoUpdateFields) {
-			t.Fatalf("err = %v, ожидается ErrNoUpdateFields", err)
-		}
-		if ok {
-			t.Fatal("Update вернул true без полей")
-		}
-	})
-
-	t.Run("отсутствующий id", func(t *testing.T) {
-		ok, err := r.Update(999, model.UpdateTaskInput{Name: ptr("имя")})
+	t.Run("mine", func(t *testing.T) {
+		page, err := r.ListPage(10, 0, userID, true, nil)
 		if err != nil {
-			t.Fatalf("Update: %v", err)
+			t.Fatalf("ListPage mine: %v", err)
 		}
-		if ok {
-			t.Fatal("Update вернул true для отсутствующего id")
+		if page.Total != 2 || page.TotalAll != 3 || page.TotalMine != 2 {
+			t.Fatalf("итоги = %d/%d/%d, ожидается 2/3/2", page.Total, page.TotalAll, page.TotalMine)
+		}
+		if len(page.Items) != 2 || page.Items[0].ID != first || page.Items[1].ID != foreign {
+			t.Fatalf("items = %+v, ожидается [%d %d]", page.Items, first, foreign)
 		}
 	})
 
-	t.Run("удалённая строка", func(t *testing.T) {
-		id := seedTask(t, db, "удалённая", true, 0)
-
-		ok, err := r.Update(id, model.UpdateTaskInput{Name: ptr("имя")})
+	t.Run("проект", func(t *testing.T) {
+		page, err := r.ListPage(10, 0, userID, false, &firstProject)
 		if err != nil {
-			t.Fatalf("Update: %v", err)
+			t.Fatalf("ListPage project: %v", err)
 		}
-		if ok {
-			t.Fatal("Update вернул true для удалённой задачи")
+		if page.Total != 2 || page.TotalAll != 3 || page.TotalMine != 2 {
+			t.Fatalf("итоги = %d/%d/%d, ожидается 2/3/2", page.Total, page.TotalAll, page.TotalMine)
 		}
-
-		var name string
-		if err := db.QueryRow("SELECT name FROM tasks WHERE id = ?", id).Scan(&name); err != nil {
-			t.Fatalf("прочитать name: %v", err)
-		}
-		if name != "удалённая" {
-			t.Fatalf("Name = %q, ожидается %q", name, "удалённая")
+		if len(page.Items) != 2 || page.Items[0].ID != first || page.Items[1].ID != second {
+			t.Fatalf("items = %+v, ожидается [%d %d]", page.Items, first, second)
 		}
 	})
-}
 
-func TestAddItemCount(t *testing.T) {
-	r, db := newRepo(t)
+	t.Run("проект и mine", func(t *testing.T) {
+		page, err := r.ListPage(10, 0, userID, true, &firstProject)
+		if err != nil {
+			t.Fatalf("ListPage project mine: %v", err)
+		}
+		if page.Total != 1 || page.TotalAll != 3 || page.TotalMine != 2 {
+			t.Fatalf("итоги = %d/%d/%d, ожидается 1/3/2", page.Total, page.TotalAll, page.TotalMine)
+		}
+		if len(page.Items) != 1 || page.Items[0].ID != first {
+			t.Fatalf("items = %+v, ожидается [%d]", page.Items, first)
+		}
+	})
 
-	id, err := r.Create("задача", "", "minecraft:stone", false, false, "minecraft:stone", 5, 10, nil)
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	ok, err := r.AddItemCount(id, 3)
-	if err != nil {
-		t.Fatalf("AddItemCount: %v", err)
-	}
-	if !ok {
-		t.Fatal("AddItemCount вернул false")
-	}
-
-	got, err := r.GetByID(id)
-	if err != nil {
-		t.Fatalf("GetByID: %v", err)
-	}
-	if got.ItemCount != 8 {
-		t.Fatalf("ItemCount = %d, ожидается 8", got.ItemCount)
-	}
-
-	ok, err = r.AddItemCount(id, -2)
-	if err != nil {
-		t.Fatalf("AddItemCount с отрицательным delta: %v", err)
-	}
-	if !ok {
-		t.Fatal("AddItemCount вернул false")
-	}
-
-	got, err = r.GetByID(id)
-	if err != nil {
-		t.Fatalf("GetByID: %v", err)
-	}
-	if got.ItemCount != 6 {
-		t.Fatalf("ItemCount = %d, ожидается 6", got.ItemCount)
-	}
-
-	ok, err = r.AddItemCount(999, 1)
-	if err != nil {
-		t.Fatalf("AddItemCount отсутствующего id: %v", err)
-	}
-	if ok {
-		t.Fatal("AddItemCount вернул true для отсутствующего id")
-	}
-
-	deletedID := seedTask(t, db, "удалённая", true, 0)
-
-	ok, err = r.AddItemCount(deletedID, 1)
-	if err != nil {
-		t.Fatalf("AddItemCount удалённой задачи: %v", err)
-	}
-	if ok {
-		t.Fatal("AddItemCount вернул true для удалённой задачи")
-	}
-
-	var itemCount int64
-	if err := db.QueryRow("SELECT item_count FROM tasks WHERE id = ?", deletedID).Scan(&itemCount); err != nil {
-		t.Fatalf("прочитать item_count: %v", err)
-	}
-	if itemCount != 0 {
-		t.Fatalf("item_count = %d, ожидается 0", itemCount)
-	}
+	t.Run("неизвестный проект", func(t *testing.T) {
+		missing := int64(999)
+		page, err := r.ListPage(10, 0, userID, false, &missing)
+		if err != nil {
+			t.Fatalf("ListPage неизвестный проект: %v", err)
+		}
+		if page.Total != 0 || page.TotalAll != 3 || page.TotalMine != 2 || len(page.Items) != 0 {
+			t.Fatalf("page = %+v, ожидается пустая выборка и глобальные итоги", page)
+		}
+	})
 }
 
 func TestProjectIDIsDeterministic(t *testing.T) {
@@ -585,98 +388,6 @@ func TestProjectIDIsDeterministic(t *testing.T) {
 	t.Run("подзапрос детерминирован", func(t *testing.T) {
 		if !strings.Contains(buildSelect(""), "ORDER BY pt.project_id LIMIT 1") {
 			t.Fatalf("buildSelect не содержит детерминирующий ORDER BY: %s", buildSelect(""))
-		}
-	})
-}
-
-func TestListPagedByUserAndCountByUser(t *testing.T) {
-	r, db := newRepo(t)
-
-	userID := seedUser(t, db, "первый")
-	otherID := seedUser(t, db, "второй")
-	strangerID := seedUser(t, db, "третий")
-
-	first := seedTask(t, db, "первая", false, 0)
-	second := seedTask(t, db, "вторая", false, 0)
-	deletedID := seedTask(t, db, "удалённая", true, 0)
-	foreign := seedTask(t, db, "чужая", false, 0)
-
-	addParticipant(t, db, first, userID)
-	addParticipant(t, db, second, userID)
-	addParticipant(t, db, second, otherID)
-	addParticipant(t, db, deletedID, userID)
-	addParticipant(t, db, foreign, otherID)
-
-	t.Run("count", func(t *testing.T) {
-		n, err := r.CountByUser(userID)
-		if err != nil {
-			t.Fatalf("CountByUser: %v", err)
-		}
-		if n != 2 {
-			t.Fatalf("CountByUser = %d, ожидается 2", n)
-		}
-
-		n, err = r.CountByUser(otherID)
-		if err != nil {
-			t.Fatalf("CountByUser: %v", err)
-		}
-		if n != 2 {
-			t.Fatalf("CountByUser = %d, ожидается 2", n)
-		}
-	})
-
-	t.Run("чужой пользователь", func(t *testing.T) {
-		n, err := r.CountByUser(strangerID)
-		if err != nil {
-			t.Fatalf("CountByUser: %v", err)
-		}
-		if n != 0 {
-			t.Fatalf("CountByUser = %d, ожидается 0", n)
-		}
-
-		items, err := r.ListPagedByUser(10, 0, strangerID)
-		if err != nil {
-			t.Fatalf("ListPagedByUser: %v", err)
-		}
-		if items == nil {
-			t.Fatal("ListPagedByUser вернул nil вместо пустого слайса")
-		}
-		if len(items) != 0 {
-			t.Fatalf("len(items) = %d, ожидается 0", len(items))
-		}
-	})
-
-	t.Run("список", func(t *testing.T) {
-		items, err := r.ListPagedByUser(10, 0, userID)
-		if err != nil {
-			t.Fatalf("ListPagedByUser: %v", err)
-		}
-		if len(items) != 2 {
-			t.Fatalf("len(items) = %d, ожидается 2", len(items))
-		}
-		if items[0].ID != first || items[1].ID != second {
-			t.Fatalf("порядок id = %d, %d, ожидается %d, %d", items[0].ID, items[1].ID, first, second)
-		}
-	})
-
-	t.Run("пагинация", func(t *testing.T) {
-		items, err := r.ListPagedByUser(1, 1, userID)
-		if err != nil {
-			t.Fatalf("ListPagedByUser: %v", err)
-		}
-		if len(items) != 1 || items[0].ID != second {
-			t.Fatalf("страница = %v, ожидается [%d]", items, second)
-		}
-
-		items, err = r.ListPagedByUser(10, 10, userID)
-		if err != nil {
-			t.Fatalf("ListPagedByUser: %v", err)
-		}
-		if items == nil {
-			t.Fatal("ListPagedByUser вернул nil вместо пустого слайса")
-		}
-		if len(items) != 0 {
-			t.Fatalf("len(items) = %d, ожидается 0", len(items))
 		}
 	})
 }

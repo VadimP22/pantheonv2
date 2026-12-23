@@ -10,7 +10,7 @@ import (
 )
 
 func TestWriteBusyExhaustionReturnsConflict(t *testing.T) {
-	path, admin := openConcurrentTasksDB(t)
+	path, admin := openConcurrentTasksDB(t, 10, false)
 	res, err := admin.Exec(
 		"INSERT INTO tasks (name, icon_item_name, is_checkbox) VALUES ('задача', 'minecraft:stick', 1)",
 	)
@@ -22,8 +22,8 @@ func TestWriteBusyExhaustionReturnsConflict(t *testing.T) {
 		t.Fatalf("id задачи: %v", err)
 	}
 
-	svc := newConcurrentTasksService(openConcurrentTasksHandle(t, path))
-	lockDB := openConcurrentTasksHandle(t, path)
+	svc := newConcurrentTasksService(openConcurrentTasksHandle(t, path, 10, false))
+	lockDB := openConcurrentTasksHandle(t, path, 10, false)
 	lockConn, err := lockDB.Conn(context.Background())
 	if err != nil {
 		t.Fatalf("соединение для блокировки: %v", err)

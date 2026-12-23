@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,81 @@ import (
 
 	"backend/internal/testdb"
 )
+
+func openFileDBWithPragmas(t *testing.T, path string, pragmas ...string) *sql.DB {
+	t.Helper()
+	values := url.Values{}
+	for _, p := range pragmas {
+		values.Add("_pragma", p)
+	}
+	db, err := sql.Open("sqlite", path+"?"+values.Encode())
+	if err != nil {
+		t.Fatalf("открыть файловую БД: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func TestBusyTimeoutFromDSNPreserved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "busy.db")
+	db := openFileDBWithPragmas(t, path, fmt.Sprintf("busy_timeout(%d)", 1234))
+
+	readTimeout := func(conn *sql.Conn) error {
+		var timeout int
+		if err := conn.QueryRowContext(context.Background(), "PRAGMA busy_timeout").Scan(&timeout); err != nil {
+			return err
+		}
+		if timeout != 1234 {
+			return fmt.Errorf("busy_timeout = %d, ожидается 1234", timeout)
+		}
+		return nil
+	}
+
+	if err := withConn(db, readTimeout); err != nil {
+		t.Fatalf("withConn: %v", err)
+	}
+	if err := withTx(db, readTimeout); err != nil {
+		t.Fatalf("withTx: %v", err)
+	}
+}
+
+func TestWithReadTxKeepsSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.db")
+	db := openFileDBWithPragmas(t, path, "busy_timeout(1000)", "journal_mode(WAL)")
+	writer := openFileDBWithPragmas(t, path, "busy_timeout(1000)", "journal_mode(WAL)")
+
+	if _, err := db.Exec("CREATE TABLE snapshot_items (v INTEGER NOT NULL)"); err != nil {
+		t.Fatalf("создать таблицу: %v", err)
+	}
+	if _, err := db.Exec("INSERT INTO snapshot_items (v) VALUES (1)"); err != nil {
+		t.Fatalf("вставить исходную строку: %v", err)
+	}
+
+	var first, second int
+	err := withReadTx(db, func(conn *sql.Conn) error {
+		if err := conn.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM snapshot_items").Scan(&first); err != nil {
+			return err
+		}
+		if _, err := writer.Exec("INSERT INTO snapshot_items (v) VALUES (2)"); err != nil {
+			return fmt.Errorf("запись из второго соединения: %w", err)
+		}
+		return conn.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM snapshot_items").Scan(&second)
+	})
+	if err != nil {
+		t.Fatalf("withReadTx: %v", err)
+	}
+	if first != 1 || second != 1 {
+		t.Fatalf("снимок изменился внутри read-транзакции: first=%d second=%d", first, second)
+	}
+
+	var total int
+	if err := db.QueryRow("SELECT COUNT(*) FROM snapshot_items").Scan(&total); err != nil {
+		t.Fatalf("прочитать итоговое число: %v", err)
+	}
+	if total != 2 {
+		t.Fatalf("итоговое число строк = %d, ожидается 2", total)
+	}
+}
 
 func TestWithTxPanicRollsBackAndPoolRemainsUsable(t *testing.T) {
 	db := testdb.New(t)
@@ -821,60 +897,6 @@ func TestTxPreludeErrors(t *testing.T) {
 		}
 		if calls != 0 {
 			t.Fatalf("вызовов callback = %d, ожидается 0", calls)
-		}
-	})
-	t.Run("ошибка busy_timeout в withConn", func(t *testing.T) {
-		preludeErr := errors.New("pragma boom")
-		pragmaCalls, calls := 0, 0
-		db := openTxStubDB(t, func(query string) error {
-			if strings.HasPrefix(query, "PRAGMA busy_timeout") {
-				pragmaCalls++
-				return preludeErr
-			}
-			return nil
-		})
-		err := withConn(db, func(*sql.Conn) error {
-			calls++
-			return nil
-		})
-		if err != preludeErr {
-			t.Fatalf("err = %v, ожидается %v", err, preludeErr)
-		}
-		if pragmaCalls != 1 {
-			t.Fatalf("вызовов PRAGMA = %d, ожидается 1", pragmaCalls)
-		}
-		if calls != 0 {
-			t.Fatalf("вызовов callback = %d, ожидается 0", calls)
-		}
-		if errors.Is(err, ErrConflict) || errors.Is(err, errTxState) {
-			t.Fatalf("err = %v не должен быть ErrConflict/errTxState", err)
-		}
-	})
-	t.Run("ошибка busy_timeout в withTx", func(t *testing.T) {
-		preludeErr := errors.New("pragma boom")
-		pragmaCalls, calls := 0, 0
-		db := openTxStubDB(t, func(query string) error {
-			if strings.HasPrefix(query, "PRAGMA busy_timeout") {
-				pragmaCalls++
-				return preludeErr
-			}
-			return nil
-		})
-		err := withTx(db, func(*sql.Conn) error {
-			calls++
-			return nil
-		})
-		if err != preludeErr {
-			t.Fatalf("err = %v, ожидается %v", err, preludeErr)
-		}
-		if pragmaCalls != 1 {
-			t.Fatalf("вызовов PRAGMA = %d, ожидается 1", pragmaCalls)
-		}
-		if calls != 0 {
-			t.Fatalf("вызовов callback = %d, ожидается 0", calls)
-		}
-		if errors.Is(err, ErrConflict) || errors.Is(err, errTxState) {
-			t.Fatalf("err = %v не должен быть ErrConflict/errTxState", err)
 		}
 	})
 }

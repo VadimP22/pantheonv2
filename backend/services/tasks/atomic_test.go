@@ -55,7 +55,7 @@ func TestCreateProjectAtomicAndNilProjects(t *testing.T) {
 		t.Fatalf("id проекта: %v", err)
 	}
 
-	id, err := svcTasks.Create(model.CreateTaskInput{
+	created, err := svcTasks.Create(model.CreateTaskInput{
 		Name:         "задача",
 		IsCheckbox:   true,
 		IconItemName: "minecraft:stick",
@@ -64,6 +64,7 @@ func TestCreateProjectAtomicAndNilProjects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create без ProjectsService: %v", err)
 	}
+	id := created.ID
 
 	var links int
 	if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND task_id = ?", projectID, id).Scan(&links); err != nil {
@@ -106,7 +107,7 @@ func TestCreateStockpileValidation(t *testing.T) {
 	seedItem(t, e.db, "minecraft:stick")
 	sp := seedStockpile(t, e.db)
 
-	id, err := e.svc.Create(model.CreateTaskInput{
+	created, err := e.svc.Create(model.CreateTaskInput{
 		Name:         "чек",
 		IsCheckbox:   true,
 		IconItemName: "minecraft:stick",
@@ -115,7 +116,7 @@ func TestCreateStockpileValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("checkbox с существующим складом: %v", err)
 	}
-	got, err := e.svc.GetByID(id)
+	got, err := e.svc.GetByID(created.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
@@ -132,7 +133,7 @@ func TestCreateStockpileValidation(t *testing.T) {
 		t.Fatalf("checkbox с неизвестным складом: ожидалась ErrInvalidInput, получено %v", err)
 	}
 
-	id, err = e.svc.Create(model.CreateTaskInput{
+	created, err = e.svc.Create(model.CreateTaskInput{
 		Name:         "чек",
 		IsCheckbox:   true,
 		IconItemName: "minecraft:stick",
@@ -140,7 +141,7 @@ func TestCreateStockpileValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("checkbox без склада: %v", err)
 	}
-	got, err = e.svc.GetByID(id)
+	got, err = e.svc.GetByID(created.ID)
 	if err != nil {
 		t.Fatalf("GetByID без склада: %v", err)
 	}
@@ -160,6 +161,7 @@ func TestCreateStockpileValidation(t *testing.T) {
 func TestUpdateAtomicFinalInvariantsAndPartial(t *testing.T) {
 	e := newEnv(t)
 	seedItem(t, e.db, "minecraft:stick")
+	seedItem(t, e.db, "minecraft:stone")
 	sp := seedStockpile(t, e.db)
 	id := createResource(t, e, sp)
 
@@ -181,6 +183,32 @@ func TestUpdateAtomicFinalInvariantsAndPartial(t *testing.T) {
 		t.Fatalf("ItemCount = %d, ожидается 11", updated.ItemCount)
 	}
 
+	partial, err := e.svc.Update(id, model.UpdateTaskInput{IsCheckbox: ptr(false)})
+	if err != nil {
+		t.Fatalf("частичное обновление типа resource: %v", err)
+	}
+	if partial.IsCheckbox || partial.ItemID != "minecraft:stick" || partial.StockpileID == nil || *partial.StockpileID != sp {
+		t.Fatalf("после частичного обновления = %+v", partial)
+	}
+
+	synced, err := e.svc.Update(id, model.UpdateTaskInput{ItemID: ptr("  minecraft:stone  ")})
+	if err != nil {
+		t.Fatalf("Update item_id с пробелами: %v", err)
+	}
+	if synced.ItemID != "minecraft:stone" || synced.IconItemName != "minecraft:stone" {
+		t.Fatalf("после смены item_id = %+v, ожидаются обрезанные item_id и иконка", synced)
+	}
+	explicit, err := e.svc.Update(id, model.UpdateTaskInput{
+		ItemID:       ptr("  minecraft:stick  "),
+		IconItemName: ptr("  minecraft:stone  "),
+	})
+	if err != nil {
+		t.Fatalf("Update с явной иконкой: %v", err)
+	}
+	if explicit.ItemID != "minecraft:stick" || explicit.IconItemName != "minecraft:stone" {
+		t.Fatalf("после явной иконки = %+v", explicit)
+	}
+
 	if _, err := e.svc.Update(id, model.UpdateTaskInput{StockpileID: ptr(int64(999))}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("Update с неизвестным складом: ожидалась ErrInvalidInput, получено %v", err)
 	}
@@ -191,12 +219,20 @@ func TestUpdateAtomicFinalInvariantsAndPartial(t *testing.T) {
 		t.Fatalf("Update отсутствующей задачи: ожидалась ErrNotFound, получено %v", err)
 	}
 
-	cbID, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "minecraft:stick"})
+	cbCreated, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "minecraft:stick"})
 	if err != nil {
 		t.Fatalf("Create checkbox: %v", err)
 	}
+	cbID := cbCreated.ID
 	if _, err := e.svc.Update(cbID, model.UpdateTaskInput{IconItemName: ptr("   ")}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("Update checkbox с пустой иконкой: ожидалась ErrInvalidInput, получено %v", err)
+	}
+	sameType, err := e.svc.Update(cbID, model.UpdateTaskInput{IsCheckbox: ptr(true)})
+	if err != nil {
+		t.Fatalf("частичное обновление типа checkbox: %v", err)
+	}
+	if !sameType.IsCheckbox || sameType.IconItemName != "minecraft:stick" {
+		t.Fatalf("после частичного обновления checkbox = %+v", sameType)
 	}
 	if _, err := e.svc.Update(cbID, model.UpdateTaskInput{
 		IsCheckbox: ptr(false),
@@ -206,13 +242,14 @@ func TestUpdateAtomicFinalInvariantsAndPartial(t *testing.T) {
 	}
 	converted, err := e.svc.Update(cbID, model.UpdateTaskInput{
 		IsCheckbox:  ptr(false),
-		ItemID:      ptr("minecraft:stick"),
+		ItemID:      ptr("  minecraft:stick  "),
 		StockpileID: ptr(sp),
 	})
 	if err != nil {
 		t.Fatalf("переход checkbox в ресурсную: %v", err)
 	}
-	if converted.IsCheckbox || converted.StockpileID == nil || *converted.StockpileID != sp || converted.ItemID != "minecraft:stick" {
+	if converted.IsCheckbox || converted.StockpileID == nil || *converted.StockpileID != sp ||
+		converted.ItemID != "minecraft:stick" || converted.IconItemName != "minecraft:stick" {
 		t.Fatalf("состояние после перехода = %+v", converted)
 	}
 }
@@ -380,7 +417,7 @@ func TestUpdateProjectAtomic(t *testing.T) {
 	e := newEnv(t)
 	seedItem(t, e.db, "minecraft:stick")
 
-	id, err := e.svc.Create(model.CreateTaskInput{
+	created, err := e.svc.Create(model.CreateTaskInput{
 		Name:         "задача",
 		IsCheckbox:   true,
 		IconItemName: "minecraft:stick",
@@ -388,6 +425,7 @@ func TestUpdateProjectAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
+	id := created.ID
 	p1, err := e.projects.Create(projmodel.CreateProjectInput{Name: "первый", Priority: 1})
 	if err != nil {
 		t.Fatalf("Create проекта 1: %v", err)
@@ -512,7 +550,7 @@ func TestCreateCheckboxStockpileNormalization(t *testing.T) {
 		{"отрицательный", -5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			id, err := e.svc.Create(model.CreateTaskInput{
+			created, err := e.svc.Create(model.CreateTaskInput{
 				Name:         "чек",
 				IsCheckbox:   true,
 				IconItemName: "minecraft:stick",
@@ -521,7 +559,7 @@ func TestCreateCheckboxStockpileNormalization(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Create: %v", err)
 			}
-			got, err := e.svc.GetByID(id)
+			got, err := e.svc.GetByID(created.ID)
 			if err != nil {
 				t.Fatalf("GetByID: %v", err)
 			}
@@ -529,7 +567,7 @@ func TestCreateCheckboxStockpileNormalization(t *testing.T) {
 				t.Fatalf("StockpileID = %v, ожидается nil", *got.StockpileID)
 			}
 			var stored sql.NullInt64
-			if err := e.db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", id).Scan(&stored); err != nil {
+			if err := e.db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", created.ID).Scan(&stored); err != nil {
 				t.Fatalf("прочитать stockpile_id: %v", err)
 			}
 			if stored.Valid {
@@ -559,5 +597,122 @@ func TestCreateCheckboxStockpileNormalization(t *testing.T) {
 		StockpileID: ptr(int64(999)),
 	}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("resource с отсутствующим складом: ожидалась ErrInvalidInput, получено %v", err)
+	}
+}
+
+func TestDepositStoredOverflowConflict(t *testing.T) {
+	t.Run("переполнение задачи", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+		sp := seedStockpile(t, e.db)
+		id := insertRawTask(t, e.db, "minecraft:stick", ptr(sp))
+		if _, err := e.db.Exec("UPDATE tasks SET item_count = ? WHERE id = ?", model.MaxItemCount, id); err != nil {
+			t.Fatalf("выставить счётчик: %v", err)
+		}
+		if _, err := e.svc.Deposit(id, 1); !errors.Is(err, ErrConflict) {
+			t.Fatalf("ожидалась ErrConflict, получено %v", err)
+		}
+		var taskCount, resourceRows int64
+		if err := e.db.QueryRow("SELECT item_count FROM tasks WHERE id = ?", id).Scan(&taskCount); err != nil {
+			t.Fatalf("прочитать задачу: %v", err)
+		}
+		if err := e.db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", sp).Scan(&resourceRows); err != nil {
+			t.Fatalf("посчитать ресурсы: %v", err)
+		}
+		if taskCount != model.MaxItemCount || resourceRows != 0 {
+			t.Fatalf("taskCount=%d resourceRows=%d", taskCount, resourceRows)
+		}
+	})
+
+	t.Run("переполнение ресурса склада", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+		sp := seedStockpile(t, e.db)
+		id := insertRawTask(t, e.db, "minecraft:stick", ptr(sp))
+		if _, err := e.db.Exec("INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)", sp, "minecraft:stick", model.MaxItemCount); err != nil {
+			t.Fatalf("вставить ресурс: %v", err)
+		}
+		if _, err := e.svc.Deposit(id, 1); !errors.Is(err, ErrConflict) {
+			t.Fatalf("ожидалась ErrConflict, получено %v", err)
+		}
+		var taskCount, resourceCount int64
+		if err := e.db.QueryRow("SELECT item_count FROM tasks WHERE id = ?", id).Scan(&taskCount); err != nil {
+			t.Fatalf("прочитать задачу: %v", err)
+		}
+		if err := e.db.QueryRow("SELECT item_count FROM stockpile_resources WHERE stockpile_id = ?", sp).Scan(&resourceCount); err != nil {
+			t.Fatalf("прочитать ресурс: %v", err)
+		}
+		if taskCount != 0 || resourceCount != model.MaxItemCount {
+			t.Fatalf("taskCount=%d resourceCount=%d", taskCount, resourceCount)
+		}
+	})
+}
+
+func TestDepositDeletedTask(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+	id := insertRawTask(t, e.db, "minecraft:stick", ptr(sp))
+	if _, err := e.db.Exec("UPDATE tasks SET deleted = 1 WHERE id = ?", id); err != nil {
+		t.Fatalf("пометить удалённой: %v", err)
+	}
+	if _, err := e.svc.Deposit(id, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ожидалась ErrNotFound, получено %v", err)
+	}
+}
+
+func TestProjectVersionTouchedByUpdateAndDeposit(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+	p, err := e.projects.Create(projmodel.CreateProjectInput{Name: "проект", Priority: 1})
+	if err != nil {
+		t.Fatalf("Create проекта: %v", err)
+	}
+	created, err := e.svc.Create(model.CreateTaskInput{
+		Name:        "задача",
+		ItemID:      "minecraft:stick",
+		StockpileID: ptr(sp),
+		ProjectID:   ptr(p.ID),
+	})
+	if err != nil {
+		t.Fatalf("Create задачи: %v", err)
+	}
+	const old = "2000-01-01T00:00:00Z"
+
+	if _, err := e.db.Exec("UPDATE projects SET updated_at = ? WHERE id = ?", old, p.ID); err != nil {
+		t.Fatalf("сбросить updated_at: %v", err)
+	}
+	_, versionBefore, err := e.projects.GetByIDWithVersion(p.ID)
+	if err != nil {
+		t.Fatalf("версия до Update: %v", err)
+	}
+	if _, err := e.svc.Update(created.ID, model.UpdateTaskInput{Name: ptr("новое")}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	_, versionAfterUpdate, err := e.projects.GetByIDWithVersion(p.ID)
+	if err != nil {
+		t.Fatalf("версия после Update: %v", err)
+	}
+	if versionAfterUpdate == versionBefore {
+		t.Fatal("версия проекта не изменилась после Update задачи")
+	}
+
+	if _, err := e.db.Exec("UPDATE projects SET updated_at = ? WHERE id = ?", old, p.ID); err != nil {
+		t.Fatalf("сбросить updated_at перед Deposit: %v", err)
+	}
+	_, versionBeforeDeposit, err := e.projects.GetByIDWithVersion(p.ID)
+	if err != nil {
+		t.Fatalf("версия до Deposit: %v", err)
+	}
+	if _, err := e.svc.Deposit(created.ID, 1); err != nil {
+		t.Fatalf("Deposit: %v", err)
+	}
+	_, versionAfterDeposit, err := e.projects.GetByIDWithVersion(p.ID)
+	if err != nil {
+		t.Fatalf("версия после Deposit: %v", err)
+	}
+	if versionAfterDeposit == versionBeforeDeposit {
+		t.Fatal("версия проекта не изменилась после Deposit задачи")
 	}
 }

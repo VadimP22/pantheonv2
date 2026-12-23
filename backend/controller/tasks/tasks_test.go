@@ -348,6 +348,23 @@ func TestTasksCreate(t *testing.T) {
 		}
 	})
 
+	t.Run("ресурсная с пробелами", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		insertItem(t, db, "minecraft:stone", "Камень")
+		stockID := insertStockpile(t, db)
+
+		rec := do(t, mux, http.MethodPost, "/api/tasks",
+			`{"name":"Копать","is_checkbox":false,"icon_item_name":"  ignored  ","item_id":"  minecraft:stone  ","stockpile_id":`+itoa(stockID)+`}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusCreated)
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if got.ItemID != "minecraft:stone" || got.IconItemName != "minecraft:stone" {
+			t.Fatalf("ответ = %+v, ожидаются обрезанные item_id и icon_item_name", got)
+		}
+		requireStockpileName(t, got.StockpileName, "Склад")
+	})
+
 	tests := []struct {
 		name string
 		body string
@@ -358,6 +375,7 @@ func TestTasksCreate(t *testing.T) {
 		{"ресурсная без предмета", `{"name":"x","is_checkbox":false,"stockpile_id":1}`},
 		{"ресурсная с неизвестным складом", `{"name":"x","is_checkbox":false,"item_id":"minecraft:stone","stockpile_id":999}`},
 		{"checkbox с неизвестным складом", `{"name":"x","is_checkbox":true,"icon_item_name":"minecraft:stick","stockpile_id":999}`},
+		{"нулевой проект", `{"name":"x","is_checkbox":true,"icon_item_name":"minecraft:stick","project_id":0}`},
 	}
 
 	for _, tc := range tests {
@@ -452,6 +470,26 @@ func TestTasksUpdate(t *testing.T) {
 		rec := do(t, mux, http.MethodPut, "/api/tasks/"+itoa(id), `{"stockpile_id":999}`)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("частичное обновление типа resource", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		insertItem(t, db, "minecraft:stone", "Камень")
+		stockID := insertStockpile(t, db)
+		rec := do(t, mux, http.MethodPost, "/api/tasks",
+			`{"name":"Копать","is_checkbox":false,"item_id":"minecraft:stone","stockpile_id":`+itoa(stockID)+`}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("создать resource: статус %d", rec.Code)
+		}
+		resourceID := decode[dto.TaskDTO](t, rec).ID
+		rec = do(t, mux, http.MethodPut, "/api/tasks/"+itoa(resourceID), `{"is_checkbox":false}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if got.IsCheckbox || got.ItemID != "minecraft:stone" || got.IconItemName != "minecraft:stone" {
+			t.Fatalf("ответ = %+v, поля resource должны сохраниться", got)
 		}
 	})
 }
@@ -620,14 +658,15 @@ func TestTasksDelete(t *testing.T) {
 
 func TestWriteServiceError(t *testing.T) {
 	tests := []struct {
-		name string
-		err  error
-		want int
+		name    string
+		err     error
+		want    int
+		message string
 	}{
-		{"не найдено", svc.ErrNotFound, http.StatusNotFound},
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
-		{"конфликт", svc.ErrConflict, http.StatusConflict},
-		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
+		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "Задача не найдена"},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "Некорректные данные задачи"},
+		{"конфликт", svc.ErrConflict, http.StatusConflict, "Конфликт при изменении задачи"},
+		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, "internal error"},
 	}
 
 	for _, tc := range tests {
@@ -639,8 +678,11 @@ func TestWriteServiceError(t *testing.T) {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
 			}
 			body := decode[map[string]string](t, rec)
-			if _, ok := body["error"]; !ok {
-				t.Fatalf("в теле нет ключа error: %v", body)
+			if body["error"] != tc.message {
+				t.Fatalf("error = %q, ожидается %q", body["error"], tc.message)
+			}
+			if strings.Contains(body["error"], "tasks:") || strings.Contains(body["error"], "boom") {
+				t.Fatalf("в ответ утекли внутренние детали: %q", body["error"])
 			}
 		})
 	}
@@ -649,25 +691,128 @@ func TestWriteServiceError(t *testing.T) {
 func TestWriteTaskListError(t *testing.T) {
 	t.Run("конфликт", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		writeTaskListError(rec, "list tasks", svc.ErrConflict)
+		writeTaskListError(rec, svc.ErrConflict)
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
 		body := decode[map[string]string](t, rec)
-		if !strings.Contains(body["error"], "list tasks:") {
-			t.Fatalf("error = %q, ожидается префикс list tasks:", body["error"])
+		if body["error"] != "Не удалось получить список задач из-за конфликта" {
+			t.Fatalf("error = %q", body["error"])
 		}
 	})
 
 	t.Run("обычная ошибка", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		writeTaskListError(rec, "list tasks", errors.New("boom"))
+		writeTaskListError(rec, errors.New("boom"))
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
 		}
 		body := decode[map[string]string](t, rec)
-		if body["error"] != "list tasks: boom" {
-			t.Fatalf("error = %q, ожидается list tasks: boom", body["error"])
+		if body["error"] != "internal error" {
+			t.Fatalf("error = %q, ожидается internal error", body["error"])
 		}
+	})
+}
+
+func requireErrorMessage(t *testing.T, rec *httptest.ResponseRecorder, want string) {
+	t.Helper()
+	body := decode[map[string]string](t, rec)
+	if body["error"] != want {
+		t.Fatalf("error = %q, ожидается %q", body["error"], want)
+	}
+}
+
+func TestTasksErrorResponses(t *testing.T) {
+	mux, db := newTestMux(t)
+	user := authmodel.User{ID: 42, Nickname: "neo"}
+	insertItem(t, db, "minecraft:stick", "Палка")
+	rec := do(t, mux, http.MethodPost, "/api/tasks", `{"name":"Чек","is_checkbox":true,"icon_item_name":"minecraft:stick"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("создать задачу: статус %d", rec.Code)
+	}
+	id := decode[dto.TaskDTO](t, rec).ID
+
+	t.Run("битый json", func(t *testing.T) {
+		checks := []struct {
+			method string
+			target string
+		}{
+			{http.MethodPost, "/api/tasks"},
+			{http.MethodPut, "/api/tasks/" + itoa(id)},
+			{http.MethodPost, "/api/tasks/" + itoa(id) + "/deposit"},
+		}
+		for _, tc := range checks {
+			rec := do(t, mux, tc.method, tc.target, `{`)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s %s: статус = %d, ожидается 400", tc.method, tc.target, rec.Code)
+			}
+			requireErrorMessage(t, rec, "некорректное тело запроса")
+		}
+	})
+
+	t.Run("некорректный id", func(t *testing.T) {
+		checks := []struct {
+			method string
+			target string
+			body   string
+		}{
+			{http.MethodGet, "/api/tasks/abc", ""},
+			{http.MethodPut, "/api/tasks/abc", `{"name":"x"}`},
+			{http.MethodDelete, "/api/tasks/abc", ""},
+			{http.MethodPost, "/api/tasks/abc/deposit", `{"count":1}`},
+		}
+		for _, tc := range checks {
+			rec := do(t, mux, tc.method, tc.target, tc.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s %s: статус = %d, ожидается 400", tc.method, tc.target, rec.Code)
+			}
+			requireErrorMessage(t, rec, "некорректный идентификатор")
+		}
+	})
+
+	t.Run("некорректные параметры списка", func(t *testing.T) {
+		for _, target := range []string{"/api/tasks?page=0", "/api/tasks?mine=maybe", "/api/tasks?project_id=0"} {
+			rec := doAs(t, mux, user, http.MethodGet, target, "")
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s: статус = %d, ожидается 400", target, rec.Code)
+			}
+			requireErrorMessage(t, rec, "Некорректные параметры запроса")
+		}
+	})
+
+	t.Run("не авторизован", func(t *testing.T) {
+		rec := do(t, mux, http.MethodGet, "/api/tasks", "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("статус = %d, ожидается 401", rec.Code)
+		}
+		requireErrorMessage(t, rec, "не авторизован")
+	})
+
+	t.Run("задача не найдена", func(t *testing.T) {
+		checks := []struct {
+			method string
+			target string
+			body   string
+		}{
+			{http.MethodGet, "/api/tasks/999", ""},
+			{http.MethodPut, "/api/tasks/999", `{"name":"x"}`},
+			{http.MethodDelete, "/api/tasks/999", ""},
+			{http.MethodPost, "/api/tasks/999/deposit", `{"count":1}`},
+		}
+		for _, tc := range checks {
+			rec := do(t, mux, tc.method, tc.target, tc.body)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("%s %s: статус = %d, ожидается 404", tc.method, tc.target, rec.Code)
+			}
+			requireErrorMessage(t, rec, "Задача не найдена")
+		}
+	})
+
+	t.Run("некорректные данные", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPost, "/api/tasks/"+itoa(id)+"/deposit", `{"count":0}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается 400", rec.Code)
+		}
+		requireErrorMessage(t, rec, "Некорректные данные задачи")
 	})
 }

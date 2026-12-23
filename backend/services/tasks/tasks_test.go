@@ -84,7 +84,7 @@ func insertTaskRaw(t *testing.T, db *sql.DB, isCheckbox int, itemID string, stoc
 
 func createResource(t *testing.T, e *env, stockpileID int64) int64 {
 	t.Helper()
-	id, err := e.svc.Create(model.CreateTaskInput{
+	created, err := e.svc.Create(model.CreateTaskInput{
 		Name:        "задача",
 		ItemID:      "minecraft:stick",
 		StockpileID: ptr(stockpileID),
@@ -92,7 +92,7 @@ func createResource(t *testing.T, e *env, stockpileID int64) int64 {
 	if err != nil {
 		t.Fatalf("Create ресурсной задачи: %v", err)
 	}
-	return id
+	return created.ID
 }
 
 func TestCreateValidation(t *testing.T) {
@@ -117,6 +117,12 @@ func TestCreateValidation(t *testing.T) {
 		{name: "чекбокс без icon_item_name", mut: func(in *model.CreateTaskInput) { in.IsCheckbox = true; in.IconItemName = "" }},
 		{name: "чекбокс с неизвестным icon_item_name", mut: func(in *model.CreateTaskInput) { in.IsCheckbox = true; in.IconItemName = "minecraft:unknown" }},
 		{name: "неизвестный проект", mut: func(in *model.CreateTaskInput) { in.ProjectID = ptr(int64(999)) }},
+		{name: "нулевой проект", mut: func(in *model.CreateTaskInput) { in.ProjectID = ptr(int64(0)) }},
+		{name: "отрицательный проект", mut: func(in *model.CreateTaskInput) { in.ProjectID = ptr(int64(-1)) }},
+		{name: "отрицательный item_count", mut: func(in *model.CreateTaskInput) { in.ItemCount = -1 }},
+		{name: "item_count выше максимума", mut: func(in *model.CreateTaskInput) { in.ItemCount = model.MaxItemCount + 1 }},
+		{name: "отрицательный target_item_count", mut: func(in *model.CreateTaskInput) { in.TargetItemCount = -1 }},
+		{name: "target_item_count выше максимума", mut: func(in *model.CreateTaskInput) { in.TargetItemCount = model.MaxItemCount + 1 }},
 	}
 
 	for _, tc := range tests {
@@ -138,25 +144,32 @@ func TestCreateResource(t *testing.T) {
 	in := model.CreateTaskInput{
 		Name:            "  собрать палки  ",
 		Description:     "описание",
-		ItemID:          "minecraft:stick",
+		IconItemName:    "  ignored  ",
+		ItemID:          "  minecraft:stick  ",
 		ItemCount:       3,
 		TargetItemCount: 10,
 		StockpileID:     ptr(sp),
 	}
-	id, err := e.svc.Create(in)
+	created, err := e.svc.Create(in)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if id < 1 {
-		t.Fatalf("id = %d, ожидается положительный", id)
+	if created.ID < 1 {
+		t.Fatalf("id = %d, ожидается положительный", created.ID)
+	}
+	if created.ItemID != "minecraft:stick" || created.IconItemName != "minecraft:stick" {
+		t.Fatalf("created = %+v, ожидаются обрезанные item_id и icon_item_name", created)
 	}
 
-	got, err := e.svc.GetByID(id)
+	got, err := e.svc.GetByID(created.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
 	if got.IconItemName != "minecraft:stick" {
 		t.Fatalf("IconItemName = %q, ожидается minecraft:stick", got.IconItemName)
+	}
+	if got.ItemID != "minecraft:stick" {
+		t.Fatalf("ItemID = %q, ожидается minecraft:stick", got.ItemID)
 	}
 	if got.IsCheckbox {
 		t.Fatal("IsCheckbox = true, ожидается false")
@@ -176,12 +189,12 @@ func TestCreateCheckbox(t *testing.T) {
 	e := newEnv(t)
 	seedItem(t, e.db, "minecraft:stick")
 
-	id, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "minecraft:stick"})
+	created, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "  minecraft:stick  "})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
-	got, err := e.svc.GetByID(id)
+	got, err := e.svc.GetByID(created.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
@@ -203,7 +216,7 @@ func TestCreateWithProject(t *testing.T) {
 		t.Fatalf("Create проекта: %v", err)
 	}
 
-	id, err := e.svc.Create(model.CreateTaskInput{
+	created, err := e.svc.Create(model.CreateTaskInput{
 		Name:        "задача",
 		ItemID:      "minecraft:stick",
 		StockpileID: ptr(sp),
@@ -212,8 +225,11 @@ func TestCreateWithProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
+	if created.ProjectID == nil || *created.ProjectID != p.ID || created.StockpileName == "" {
+		t.Fatalf("снимок Create = %+v, ожидаются project_id и stockpile_name", created)
+	}
 
-	got, err := e.svc.GetByID(id)
+	got, err := e.svc.GetByID(created.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
@@ -236,10 +252,11 @@ func TestUpdateValidation(t *testing.T) {
 	sp := seedStockpile(t, e.db)
 
 	resID := createResource(t, e, sp)
-	cbID, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "minecraft:stick"})
+	cbCreated, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "minecraft:stick"})
 	if err != nil {
 		t.Fatalf("Create чекбокса: %v", err)
 	}
+	cbID := cbCreated.ID
 
 	tests := []struct {
 		name string
@@ -251,7 +268,12 @@ func TestUpdateValidation(t *testing.T) {
 		{name: "ресурс без item_id при смене типа", id: cbID, in: model.UpdateTaskInput{IsCheckbox: ptr(false)}},
 		{name: "пустой item_id", id: resID, in: model.UpdateTaskInput{IsCheckbox: ptr(false), ItemID: ptr("")}},
 		{name: "неизвестный item", id: resID, in: model.UpdateTaskInput{ItemID: ptr("minecraft:unknown")}},
+		{name: "пустая иконка resource", id: resID, in: model.UpdateTaskInput{IconItemName: ptr("   ")}},
 		{name: "ресурс без склада при смене типа", id: cbID, in: model.UpdateTaskInput{IsCheckbox: ptr(false), ItemID: ptr("minecraft:stick"), StockpileID: ptr(int64(0))}},
+		{name: "отрицательный item_count", id: resID, in: model.UpdateTaskInput{ItemCount: ptr(int64(-1))}},
+		{name: "item_count выше максимума", id: resID, in: model.UpdateTaskInput{ItemCount: ptr(model.MaxItemCount + 1)}},
+		{name: "отрицательный target_item_count", id: resID, in: model.UpdateTaskInput{TargetItemCount: ptr(int64(-1))}},
+		{name: "target_item_count выше максимума", id: resID, in: model.UpdateTaskInput{TargetItemCount: ptr(model.MaxItemCount + 1)}},
 	}
 
 	for _, tc := range tests {
@@ -325,10 +347,11 @@ func TestDepositValidation(t *testing.T) {
 	sp := seedStockpile(t, e.db)
 
 	resID := createResource(t, e, sp)
-	cbID, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "minecraft:stick"})
+	cbCreated, err := e.svc.Create(model.CreateTaskInput{Name: "чек", IsCheckbox: true, IconItemName: "minecraft:stick"})
 	if err != nil {
 		t.Fatalf("Create чекбокса: %v", err)
 	}
+	cbID := cbCreated.ID
 
 	t.Run("count < 1", func(t *testing.T) {
 		if _, err := e.svc.Deposit(resID, 0); !errors.Is(err, ErrInvalidInput) {
@@ -336,6 +359,12 @@ func TestDepositValidation(t *testing.T) {
 		}
 		if _, err := e.svc.Deposit(resID, -1); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("count=-1: ожидалась ErrInvalidInput, получено %v", err)
+		}
+		if _, err := e.svc.Deposit(resID, model.MaxItemCount+1); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("count=max+1: ожидалась ErrInvalidInput, получено %v", err)
+		}
+		if _, err := e.svc.Deposit(resID, int64(9223372036854775807)); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("count=MaxInt64: ожидалась ErrInvalidInput, получено %v", err)
 		}
 	})
 
@@ -407,13 +436,13 @@ func TestDepositHappy(t *testing.T) {
 	}
 }
 
-func TestListCountByUser(t *testing.T) {
+func TestListPage(t *testing.T) {
 	e := newEnv(t)
 	seedItem(t, e.db, "minecraft:stick")
 
 	ids := make([]int64, 0, 3)
 	for i := 0; i < 3; i++ {
-		id, err := e.svc.Create(model.CreateTaskInput{
+		created, err := e.svc.Create(model.CreateTaskInput{
 			Name:         fmt.Sprintf("задача %d", i),
 			IsCheckbox:   true,
 			IconItemName: "minecraft:stick",
@@ -421,7 +450,7 @@ func TestListCountByUser(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create задачи %d: %v", i, err)
 		}
-		ids = append(ids, id)
+		ids = append(ids, created.ID)
 	}
 
 	if err := e.svc.Delete(ids[2]); err != nil {
@@ -434,31 +463,31 @@ func TestListCountByUser(t *testing.T) {
 		}
 	}
 
-	if n, err := e.svc.Count(); err != nil || n != 2 {
-		t.Fatalf("Count = %d (err=%v), ожидается 2 (удалённая не считается)", n, err)
-	}
-
-	list, err := e.svc.ListPaged(10, 0)
+	page, err := e.svc.ListPage(10, 0, 7, false, nil)
 	if err != nil {
-		t.Fatalf("ListPaged: %v", err)
+		t.Fatalf("ListPage: %v", err)
 	}
-	if len(list) != 2 {
-		t.Fatalf("ListPaged: %d записей, ожидается 2", len(list))
+	if page.Total != 2 || page.TotalAll != 2 || page.TotalMine != 2 {
+		t.Fatalf("итоги = %d/%d/%d, ожидается 2/2/2", page.Total, page.TotalAll, page.TotalMine)
+	}
+	if len(page.Items) != 2 || page.Items[0].ID != ids[0] || page.Items[1].ID != ids[1] {
+		t.Fatalf("items = %+v, ожидаются первые две задачи", page.Items)
 	}
 
-	mine, err := e.svc.ListPagedByUser(10, 0, 7)
+	mine, err := e.svc.ListPage(10, 0, 7, true, nil)
 	if err != nil {
-		t.Fatalf("ListPagedByUser: %v", err)
+		t.Fatalf("ListPage mine: %v", err)
 	}
-	if len(mine) != 2 {
-		t.Fatalf("ListPagedByUser: %d записей, ожидается 2", len(mine))
+	if mine.Total != 2 || mine.TotalMine != 2 || len(mine.Items) != 2 {
+		t.Fatalf("mine = %+v, ожидаются две свои задачи", mine)
 	}
 
-	if n, err := e.svc.CountByUser(7); err != nil || n != 2 {
-		t.Fatalf("CountByUser(7) = %d (err=%v), ожидается 2", n, err)
+	other, err := e.svc.ListPage(10, 0, 8, true, nil)
+	if err != nil {
+		t.Fatalf("ListPage другой пользователь: %v", err)
 	}
-	if n, err := e.svc.CountByUser(8); err != nil || n != 0 {
-		t.Fatalf("CountByUser(8) = %d (err=%v), ожидается 0", n, err)
+	if other.Total != 0 || other.TotalMine != 0 || len(other.Items) != 0 {
+		t.Fatalf("other = %+v, ожидается пусто", other)
 	}
 }
 

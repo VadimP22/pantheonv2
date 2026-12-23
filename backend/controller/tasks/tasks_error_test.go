@@ -7,28 +7,22 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"backend/dto"
 	authmodel "backend/model/auth"
 	model "backend/model/tasks"
 	svc "backend/services/tasks"
 )
 
 type fakeTasksService struct {
-	create                    func(model.CreateTaskInput) (int64, error)
-	getByID                   func(int64) (model.Task, error)
-	listPaged                 func(int, int) ([]model.Task, error)
-	listPagedByUser           func(int, int, int64) ([]model.Task, error)
-	listPagedByProject        func(int64, int, int) ([]model.Task, error)
-	listPagedByProjectAndUser func(int64, int64, int, int) ([]model.Task, error)
-	count                     func() (int64, error)
-	countByUser               func(int64) (int64, error)
-	countByProject            func(int64) (int64, error)
-	countByProjectAndUser     func(int64, int64) (int64, error)
-	update                    func(int64, model.UpdateTaskInput) (model.Task, error)
-	deposit                   func(int64, int64) (model.Task, error)
-	delete                    func(int64) error
+	create   func(model.CreateTaskInput) (model.Task, error)
+	getByID  func(int64) (model.Task, error)
+	listPage func(int, int, int64, bool, *int64) (model.TaskPage, error)
+	update   func(int64, model.UpdateTaskInput) (model.Task, error)
+	deposit  func(int64, int64) (model.Task, error)
+	delete   func(int64) error
 }
 
-func (f *fakeTasksService) Create(in model.CreateTaskInput) (int64, error) {
+func (f *fakeTasksService) Create(in model.CreateTaskInput) (model.Task, error) {
 	if f.create == nil {
 		panic("unexpected Create call")
 	}
@@ -42,60 +36,11 @@ func (f *fakeTasksService) GetByID(id int64) (model.Task, error) {
 	return f.getByID(id)
 }
 
-func (f *fakeTasksService) ListPaged(limit, offset int) ([]model.Task, error) {
-	if f.listPaged != nil {
-		return f.listPaged(limit, offset)
+func (f *fakeTasksService) ListPage(limit, offset int, userID int64, mine bool, projectID *int64) (model.TaskPage, error) {
+	if f.listPage != nil {
+		return f.listPage(limit, offset, userID, mine, projectID)
 	}
-	return nil, nil
-}
-
-func (f *fakeTasksService) ListPagedByUser(limit, offset int, userID int64) ([]model.Task, error) {
-	if f.listPagedByUser != nil {
-		return f.listPagedByUser(limit, offset, userID)
-	}
-	return nil, nil
-}
-
-func (f *fakeTasksService) ListPagedByProject(projectID int64, limit, offset int) ([]model.Task, error) {
-	if f.listPagedByProject != nil {
-		return f.listPagedByProject(projectID, limit, offset)
-	}
-	return nil, nil
-}
-
-func (f *fakeTasksService) ListPagedByProjectAndUser(projectID, userID int64, limit, offset int) ([]model.Task, error) {
-	if f.listPagedByProjectAndUser != nil {
-		return f.listPagedByProjectAndUser(projectID, userID, limit, offset)
-	}
-	return nil, nil
-}
-
-func (f *fakeTasksService) Count() (int64, error) {
-	if f.count != nil {
-		return f.count()
-	}
-	return 0, nil
-}
-
-func (f *fakeTasksService) CountByUser(userID int64) (int64, error) {
-	if f.countByUser != nil {
-		return f.countByUser(userID)
-	}
-	return 0, nil
-}
-
-func (f *fakeTasksService) CountByProject(projectID int64) (int64, error) {
-	if f.countByProject != nil {
-		return f.countByProject(projectID)
-	}
-	return 0, nil
-}
-
-func (f *fakeTasksService) CountByProjectAndUser(projectID, userID int64) (int64, error) {
-	if f.countByProjectAndUser != nil {
-		return f.countByProjectAndUser(projectID, userID)
-	}
-	return 0, nil
+	return model.TaskPage{}, nil
 }
 
 func (f *fakeTasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, error) {
@@ -158,23 +103,21 @@ func TestTasksInvalidIDErrors(t *testing.T) {
 
 func TestTasksClosedDatabaseErrors(t *testing.T) {
 	tests := []struct {
-		name      string
-		method    string
-		target    string
-		body      string
-		wantError string
+		name   string
+		method string
+		target string
+		body   string
 	}{
 		{
 			"создание",
 			http.MethodPost,
 			"/api/tasks",
 			`{"name":"Чек","is_checkbox":true,"icon_item_name":"minecraft:stick"}`,
-			`check item "minecraft:stick": check item exists item="minecraft:stick": sql: database is closed`,
 		},
-		{"получение", http.MethodGet, "/api/tasks/1", "", "sql: database is closed"},
-		{"обновление", http.MethodPut, "/api/tasks/1", `{"name":"Новое"}`, "sql: database is closed"},
-		{"пополнение", http.MethodPost, "/api/tasks/1/deposit", `{"count":1}`, "tasks: deposit 1: sql: database is closed"},
-		{"удаление", http.MethodDelete, "/api/tasks/1", "", "tasks: delete 1: sql: database is closed"},
+		{"получение", http.MethodGet, "/api/tasks/1", ""},
+		{"обновление", http.MethodPut, "/api/tasks/1", `{"name":"Новое"}`},
+		{"пополнение", http.MethodPost, "/api/tasks/1/deposit", `{"count":1}`},
+		{"удаление", http.MethodDelete, "/api/tasks/1", ""},
 	}
 
 	for _, tc := range tests {
@@ -184,7 +127,7 @@ func TestTasksClosedDatabaseErrors(t *testing.T) {
 				t.Fatalf("закрыть БД: %v", err)
 			}
 			rec := do(t, mux, tc.method, tc.target, tc.body)
-			requireErrorResponse(t, rec, http.StatusInternalServerError, tc.wantError)
+			requireErrorResponse(t, rec, http.StatusInternalServerError, "internal error")
 		})
 	}
 }
@@ -241,28 +184,34 @@ func TestTasksHandlerConflictErrors(t *testing.T) {
 			fake := &fakeTasksService{}
 			tc.setup(fake)
 			rec := do(t, newFakeMux(fake), tc.method, tc.target, tc.body)
-			requireErrorResponse(t, rec, http.StatusConflict, "wrapped: tasks: conflict")
+			requireErrorResponse(t, rec, http.StatusConflict, "Конфликт при изменении задачи")
 		})
 	}
 }
 
-func TestTasksCreatePostCreateFailure(t *testing.T) {
-	var gotID int64
+func TestTasksCreateReturnsServiceSnapshotWithoutGetByID(t *testing.T) {
 	var getCalls int
 	fake := &fakeTasksService{
-		create: func(model.CreateTaskInput) (int64, error) { return 42, nil },
-		getByID: func(id int64) (model.Task, error) {
+		create: func(model.CreateTaskInput) (model.Task, error) {
+			return model.Task{ID: 42, Name: "Чек", IconItemName: "minecraft:stick", IsCheckbox: true}, nil
+		},
+		getByID: func(int64) (model.Task, error) {
 			getCalls++
-			gotID = id
 			return model.Task{}, errors.New("boom")
 		},
 	}
 
 	rec := do(t, newFakeMux(fake), http.MethodPost, "/api/tasks",
 		`{"name":"Чек","is_checkbox":true,"icon_item_name":"minecraft:stick"}`)
-	requireErrorResponse(t, rec, http.StatusInternalServerError, "boom")
-	if getCalls != 1 || gotID != 42 {
-		t.Fatalf("GetByID вызовов=%d id=%d, ожидается 1 и 42", getCalls, gotID)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusCreated, rec.Body.String())
+	}
+	got := decode[dto.TaskDTO](t, rec)
+	if got.ID != 42 || got.Name != "Чек" || !got.IsCheckbox || got.IconItemName != "minecraft:stick" {
+		t.Fatalf("ответ = %+v, ожидается снимок созданной задачи", got)
+	}
+	if getCalls != 0 {
+		t.Fatalf("GetByID вызовов = %d, ожидается 0", getCalls)
 	}
 }
 
@@ -273,158 +222,76 @@ func TestTasksListServiceErrors(t *testing.T) {
 	tests := []struct {
 		name       string
 		query      string
-		setup      func(*fakeTasksService, error)
 		err        error
 		wantStatus int
 		wantError  string
 	}{
 		{
-			"проект и mine: ошибка списка",
+			"проект и mine: конфликт списка",
 			"?project_id=1&mine=1",
-			func(f *fakeTasksService, err error) {
-				f.listPagedByProjectAndUser = func(int64, int64, int, int) ([]model.Task, error) { return nil, err }
-			},
 			conflictErr,
 			http.StatusConflict,
-			"list project tasks: wrapped: tasks: conflict",
+			"Не удалось получить список задач из-за конфликта",
 		},
 		{
-			"проект и mine: ошибка счётчика по проекту и пользователю",
+			"проект и mine: внутренняя ошибка",
 			"?project_id=1&mine=1",
-			func(f *fakeTasksService, err error) {
-				f.countByProjectAndUser = func(int64, int64) (int64, error) { return 0, err }
-			},
 			boomErr,
 			http.StatusInternalServerError,
-			"count project tasks by user: boom",
+			"internal error",
 		},
 		{
-			"проект и mine: ошибка общего счётчика",
-			"?project_id=1&mine=1",
-			func(f *fakeTasksService, err error) {
-				f.count = func() (int64, error) { return 0, err }
-			},
+			"проект: конфликт списка",
+			"?project_id=1",
 			conflictErr,
 			http.StatusConflict,
-			"count tasks: wrapped: tasks: conflict",
+			"Не удалось получить список задач из-за конфликта",
 		},
 		{
-			"проект и mine: ошибка счётчика пользователя",
-			"?project_id=1&mine=1",
-			func(f *fakeTasksService, err error) {
-				f.countByUser = func(int64) (int64, error) { return 0, err }
-			},
+			"проект: внутренняя ошибка",
+			"?project_id=1",
 			boomErr,
 			http.StatusInternalServerError,
-			"count my tasks: boom",
+			"internal error",
 		},
 		{
-			"проект: ошибка списка",
-			"?project_id=1",
-			func(f *fakeTasksService, err error) {
-				f.listPagedByProject = func(int64, int, int) ([]model.Task, error) { return nil, err }
-			},
-			boomErr,
-			http.StatusInternalServerError,
-			"list project tasks: boom",
-		},
-		{
-			"проект: ошибка счётчика проекта",
-			"?project_id=1",
-			func(f *fakeTasksService, err error) {
-				f.countByProject = func(int64) (int64, error) { return 0, err }
-			},
-			conflictErr,
-			http.StatusConflict,
-			"count project tasks: wrapped: tasks: conflict",
-		},
-		{
-			"проект: ошибка общего счётчика",
-			"?project_id=1",
-			func(f *fakeTasksService, err error) {
-				f.count = func() (int64, error) { return 0, err }
-			},
-			boomErr,
-			http.StatusInternalServerError,
-			"count tasks: boom",
-		},
-		{
-			"проект: ошибка счётчика пользователя",
-			"?project_id=1",
-			func(f *fakeTasksService, err error) {
-				f.countByUser = func(int64) (int64, error) { return 0, err }
-			},
-			conflictErr,
-			http.StatusConflict,
-			"count my tasks: wrapped: tasks: conflict",
-		},
-		{
-			"mine: ошибка списка",
+			"mine: конфликт списка",
 			"?mine=1",
-			func(f *fakeTasksService, err error) {
-				f.listPagedByUser = func(int, int, int64) ([]model.Task, error) { return nil, err }
-			},
 			conflictErr,
 			http.StatusConflict,
-			"list my tasks: wrapped: tasks: conflict",
+			"Не удалось получить список задач из-за конфликта",
 		},
 		{
-			"mine: ошибка счётчика пользователя",
+			"mine: внутренняя ошибка",
 			"?mine=1",
-			func(f *fakeTasksService, err error) {
-				f.countByUser = func(int64) (int64, error) { return 0, err }
-			},
 			boomErr,
 			http.StatusInternalServerError,
-			"count my tasks: boom",
+			"internal error",
 		},
 		{
-			"mine: ошибка общего счётчика",
-			"?mine=1",
-			func(f *fakeTasksService, err error) {
-				f.count = func() (int64, error) { return 0, err }
-			},
+			"по умолчанию: конфликт списка",
+			"",
 			conflictErr,
 			http.StatusConflict,
-			"count tasks: wrapped: tasks: conflict",
+			"Не удалось получить список задач из-за конфликта",
 		},
 		{
-			"по умолчанию: ошибка списка",
+			"по умолчанию: внутренняя ошибка",
 			"",
-			func(f *fakeTasksService, err error) {
-				f.listPaged = func(int, int) ([]model.Task, error) { return nil, err }
-			},
 			boomErr,
 			http.StatusInternalServerError,
-			"list tasks: boom",
-		},
-		{
-			"по умолчанию: ошибка общего счётчика",
-			"",
-			func(f *fakeTasksService, err error) {
-				f.count = func() (int64, error) { return 0, err }
-			},
-			conflictErr,
-			http.StatusConflict,
-			"count tasks: wrapped: tasks: conflict",
-		},
-		{
-			"по умолчанию: ошибка счётчика пользователя",
-			"",
-			func(f *fakeTasksService, err error) {
-				f.countByUser = func(int64) (int64, error) { return 0, err }
-			},
-			boomErr,
-			http.StatusInternalServerError,
-			"count my tasks: boom",
+			"internal error",
 		},
 	}
 
 	user := authmodel.User{ID: 7, Nickname: "neo"}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeTasksService{}
-			tc.setup(fake, tc.err)
+			fake := &fakeTasksService{
+				listPage: func(int, int, int64, bool, *int64) (model.TaskPage, error) {
+					return model.TaskPage{}, tc.err
+				},
+			}
 			rec := doAs(t, newFakeMux(fake), user, http.MethodGet, "/api/tasks"+tc.query, "")
 			requireErrorResponse(t, rec, tc.wantStatus, tc.wantError)
 		})

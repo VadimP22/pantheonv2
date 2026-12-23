@@ -11,11 +11,10 @@ import (
 )
 
 var (
-	benchTasksSink        []model.Task
-	benchTasksCountSink   int64
-	benchTasksIDSink      int64
-	benchTasksTaskSink    model.Task
-	benchTasksUpdatedSink bool
+	benchTasksSink      []model.Task
+	benchTasksCountSink int64
+	benchTasksIDSink    int64
+	benchTasksTaskSink  model.Task
 )
 
 type benchTasksSeed struct {
@@ -217,11 +216,11 @@ func BenchmarkTasksListPaged(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		items, err := repo.ListPaged(50, 0)
+		page, err := repo.ListPage(50, 0, 0, false, nil)
 		if err != nil {
-			b.Fatalf("ListPaged: %v", err)
+			b.Fatalf("ListPage: %v", err)
 		}
-		benchTasksSink = items
+		benchTasksSink = page.Items
 	}
 }
 
@@ -232,11 +231,11 @@ func BenchmarkTasksCount(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		n, err := repo.Count()
+		page, err := repo.ListPage(1, 0, 0, false, nil)
 		if err != nil {
-			b.Fatalf("Count: %v", err)
+			b.Fatalf("ListPage: %v", err)
 		}
-		benchTasksCountSink = n
+		benchTasksCountSink = page.Total
 	}
 }
 
@@ -263,11 +262,11 @@ func BenchmarkTasksCreate(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		id, err := repo.Create("Бенчмарк задача", "Описание", "minecraft:stone", false, false, "minecraft:stone", 0, 10, &stockpileID)
+		created, err := repo.CreateAtomic("Бенчмарк задача", "Описание", "minecraft:stone", false, false, "minecraft:stone", 0, 10, &stockpileID, nil)
 		if err != nil {
-			b.Fatalf("Create: %v", err)
+			b.Fatalf("CreateAtomic: %v", err)
 		}
-		benchTasksIDSink = id
+		benchTasksIDSink = created.ID
 	}
 }
 
@@ -281,11 +280,11 @@ func BenchmarkTasksUpdate(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		updated, err := repo.Update(seed.activeTaskID, in)
+		updated, err := repo.UpdateAtomic(seed.activeTaskID, in)
 		if err != nil {
-			b.Fatalf("Update: %v", err)
+			b.Fatalf("UpdateAtomic: %v", err)
 		}
-		benchTasksUpdatedSink = updated
+		benchTasksTaskSink = updated
 	}
 }
 

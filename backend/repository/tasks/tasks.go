@@ -3,12 +3,14 @@ package tasks
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	model "backend/model/tasks"
+	"modernc.org/sqlite"
 )
 
 const (
@@ -29,12 +31,34 @@ const (
 	colParticipantsTable  = "task_participants"
 	colParticipantsTaskID = "task_id"
 	colParticipantsUserID = "user_id"
+
+	unicodeLowerFunc = "pantheonv2_tasks_lower"
 )
 
 var (
 	ErrNotFound     = errors.New("tasks: not found")
 	ErrInvalidInput = errors.New("tasks: invalid input")
 )
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction(
+		unicodeLowerFunc,
+		1,
+		func(ctx *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			if len(args) == 0 || args[0] == nil {
+				return nil, nil
+			}
+			switch v := args[0].(type) {
+			case string:
+				return strings.ToLower(v), nil
+			case []byte:
+				return strings.ToLower(string(v)), nil
+			default:
+				return nil, fmt.Errorf("%s: unsupported argument type %T", unicodeLowerFunc, args[0])
+			}
+		},
+	)
+}
 
 var listColumns = []string{
 	colID,
@@ -78,32 +102,97 @@ func insertTask(conn *sql.Conn, name, description, iconItemName string, isCheckb
 	return id, nil
 }
 
-func (r *TasksRepository) Create(name, description, iconItemName string, isCheckbox bool, done bool, itemID string, itemCount, targetItemCount int64, stockpileID *int64) (int64, error) {
-	var id int64
-	err := withTx(r.db, func(conn *sql.Conn) error {
-		var err error
-		id, err = insertTask(conn, name, description, iconItemName, isCheckbox, done, itemID, itemCount, targetItemCount, stockpileID)
-		return err
-	})
-	if err != nil {
-		return 0, err
+func normalizeUpdateInput(in model.UpdateTaskInput) model.UpdateTaskInput {
+	out := in
+	if in.ItemID != nil {
+		v := strings.TrimSpace(*in.ItemID)
+		out.ItemID = &v
 	}
-	return id, nil
+	if in.IconItemName != nil {
+		v := strings.TrimSpace(*in.IconItemName)
+		out.IconItemName = &v
+	}
+	return out
 }
 
-func (r *TasksRepository) CreateAtomic(name, description, iconItemName string, isCheckbox bool, done bool, itemID string, itemCount, targetItemCount int64, stockpileID, projectID *int64) (int64, error) {
+func validateCount(name string, value int64) error {
+	if value < 0 || value > model.MaxItemCount {
+		return fmt.Errorf("%w: %s out of range", ErrInvalidInput, name)
+	}
+	return nil
+}
+
+func validateDepositCount(count int64) error {
+	if count < 1 || count > model.MaxItemCount {
+		return fmt.Errorf("%w: deposit count out of range", ErrInvalidInput)
+	}
+	return nil
+}
+
+func hasUpdateFields(in model.UpdateTaskInput) bool {
+	return in.Name != nil ||
+		in.Description != nil ||
+		in.IconItemName != nil ||
+		in.IsCheckbox != nil ||
+		in.Done != nil ||
+		in.ItemID != nil ||
+		in.ItemCount != nil ||
+		in.TargetItemCount != nil ||
+		in.StockpileID != nil ||
+		in.ProjectID != nil
+}
+
+func touchProject(conn *sql.Conn, id int64) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := conn.ExecContext(context.Background(), "UPDATE projects SET updated_at = ? WHERE id = ?", now, id); err != nil {
+		return fmt.Errorf("touch project %d: %w", id, err)
+	}
+	return nil
+}
+
+func storedCountValue(raw any, sqlType string) (int64, error) {
+	value, ok := raw.(int64)
+	if sqlType != "integer" || !ok || value < 0 || value > model.MaxItemCount {
+		return 0, fmt.Errorf("%w: invalid stored item count", ErrConflict)
+	}
+	return value, nil
+}
+
+func (r *TasksRepository) CreateAtomic(name, description, iconItemName string, isCheckbox, done bool, itemID string, itemCount, targetItemCount int64, stockpileID, projectID *int64) (model.Task, error) {
+	if err := validateCount("item_count", itemCount); err != nil {
+		return model.Task{}, err
+	}
+	if err := validateCount("target_item_count", targetItemCount); err != nil {
+		return model.Task{}, err
+	}
+	if projectID != nil && *projectID < 1 {
+		return model.Task{}, fmt.Errorf("%w: project_id must be positive", ErrInvalidInput)
+	}
+
+	trimmedItemID := strings.TrimSpace(itemID)
+	trimmedIcon := strings.TrimSpace(iconItemName)
 	writeStockpileID := stockpileID
+	finalIcon := trimmedIcon
 	if isCheckbox {
+		if trimmedIcon == "" {
+			return model.Task{}, fmt.Errorf("%w: icon_item_name is required for checkbox tasks", ErrInvalidInput)
+		}
 		if writeStockpileID != nil && *writeStockpileID <= 0 {
 			writeStockpileID = nil
 		}
-	} else if writeStockpileID == nil || *writeStockpileID < 1 {
-		return 0, fmt.Errorf("%w: stockpile_id is required for resource tasks", ErrInvalidInput)
+	} else {
+		if trimmedItemID == "" {
+			return model.Task{}, fmt.Errorf("%w: item_id is required for resource tasks", ErrInvalidInput)
+		}
+		if writeStockpileID == nil || *writeStockpileID < 1 {
+			return model.Task{}, fmt.Errorf("%w: stockpile_id is required for resource tasks", ErrInvalidInput)
+		}
+		finalIcon = trimmedItemID
 	}
 
-	var id int64
+	var out model.Task
 	err := withTx(r.db, func(conn *sql.Conn) error {
-		if projectID != nil && *projectID != 0 {
+		if projectID != nil {
 			if err := ensureRowExists(conn, "projects", *projectID, "project"); err != nil {
 				return err
 			}
@@ -114,13 +203,12 @@ func (r *TasksRepository) CreateAtomic(name, description, iconItemName string, i
 			}
 		}
 
-		var err error
-		id, err = insertTask(conn, name, description, iconItemName, isCheckbox, done, itemID, itemCount, targetItemCount, writeStockpileID)
+		id, err := insertTask(conn, name, description, finalIcon, isCheckbox, done, trimmedItemID, itemCount, targetItemCount, writeStockpileID)
 		if err != nil {
 			return err
 		}
 
-		if projectID != nil && *projectID != 0 {
+		if projectID != nil {
 			if _, err := conn.ExecContext(context.Background(), "INSERT INTO project_tasks (project_id, task_id) VALUES (?, ?)", *projectID, id); err != nil {
 				return fmt.Errorf("link task %d to project %d: %w", id, *projectID, err)
 			}
@@ -137,12 +225,21 @@ func (r *TasksRepository) CreateAtomic(name, description, iconItemName string, i
 				return fmt.Errorf("%w: unknown project %d", ErrInvalidInput, *projectID)
 			}
 		}
+
+		created, err := scanTask(conn.QueryRowContext(context.Background(), buildSelect("WHERE "+colDeleted+" = 0 AND "+colID+" = ?"), id))
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: task %d", ErrNotFound, id)
+			}
+			return fmt.Errorf("get created task %d: %w", id, err)
+		}
+		out = created
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return model.Task{}, err
 	}
-	return id, nil
+	return out, nil
 }
 
 func ensureRowExists(conn *sql.Conn, table string, id int64, kind string) error {
@@ -182,23 +279,10 @@ func (r *TasksRepository) List() ([]model.Task, error) {
 
 	var out []model.Task
 	err := withConn(r.db, func(conn *sql.Conn) error {
-		rows, err := conn.QueryContext(context.Background(), query)
+		items, err := queryTasks(conn, query)
 		if err != nil {
 			return fmt.Errorf("list tasks: %w", err)
 		}
-		defer rows.Close()
-
-		items := make([]model.Task, 0)
-		for rows.Next() {
-			t, err := scanTask(rows)
-			if err != nil {
-				return err
-			}
-			items = append(items, t)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterate tasks: %w", err)
-		}
 		out = items
 		return nil
 	})
@@ -208,155 +292,90 @@ func (r *TasksRepository) List() ([]model.Task, error) {
 	return out, nil
 }
 
-func (r *TasksRepository) Count() (int64, error) {
-	const query = `SELECT COUNT(*) FROM tasks WHERE ` + colDeleted + ` = 0`
-
-	var n int64
-	err := withConn(r.db, func(conn *sql.Conn) error {
-		return conn.QueryRowContext(context.Background(), query).Scan(&n)
-	})
+func queryTasks(conn *sql.Conn, query string, args ...any) ([]model.Task, error) {
+	rows, err := conn.QueryContext(context.Background(), query, args...)
 	if err != nil {
-		return 0, fmt.Errorf("count tasks: %w", err)
+		return nil, err
 	}
-	return n, nil
-}
+	defer rows.Close()
 
-func (r *TasksRepository) ListPagedByUser(limit, offset int, userID int64) ([]model.Task, error) {
-	query := buildSelect("WHERE " + colDeleted + " = 0 AND " + mineFilter +
-		" ORDER BY " + colID + " LIMIT ? OFFSET ?")
-
-	var out []model.Task
-	err := withConn(r.db, func(conn *sql.Conn) error {
-		rows, err := conn.QueryContext(context.Background(), query, userID, limit, offset)
+	items := make([]model.Task, 0)
+	for rows.Next() {
+		t, err := scanTask(rows)
 		if err != nil {
-			return fmt.Errorf("list tasks page by user %d: %w", userID, err)
+			return nil, err
 		}
-		defer rows.Close()
-
-		items := make([]model.Task, 0)
-		for rows.Next() {
-			t, err := scanTask(rows)
-			if err != nil {
-				return err
-			}
-			items = append(items, t)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterate tasks: %w", err)
-		}
-		out = items
-		return nil
-	})
-	if err != nil {
+		items = append(items, t)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return items, nil
 }
 
-func (r *TasksRepository) CountByUser(userID int64) (int64, error) {
-	const query = `SELECT COUNT(*) FROM tasks WHERE ` + colDeleted + ` = 0 AND ` + mineFilter
+func (r *TasksRepository) ListPage(limit, offset int, userID int64, mine bool, projectID *int64) (model.TaskPage, error) {
+	var out model.TaskPage
+	err := withReadTx(r.db, func(conn *sql.Conn) error {
+		where := colDeleted + " = 0"
+		filterArgs := make([]any, 0, 2)
+		if projectID != nil {
+			where += " AND " + projectFilter
+			filterArgs = append(filterArgs, *projectID)
+		}
+		if mine {
+			where += " AND " + mineFilter
+			filterArgs = append(filterArgs, userID)
+		}
 
-	var n int64
-	err := withConn(r.db, func(conn *sql.Conn) error {
-		return conn.QueryRowContext(context.Background(), query, userID).Scan(&n)
-	})
-	if err != nil {
-		return 0, fmt.Errorf("count tasks by user %d: %w", userID, err)
-	}
-	return n, nil
-}
-
-func (r *TasksRepository) listQuery(query string, args ...any) ([]model.Task, error) {
-	var out []model.Task
-	err := withConn(r.db, func(conn *sql.Conn) error {
-		rows, err := conn.QueryContext(context.Background(), query, args...)
+		pageArgs := append(append([]any{}, filterArgs...), limit, offset)
+		items, err := queryTasks(conn, buildSelect("WHERE "+where+" ORDER BY "+colID+" LIMIT ? OFFSET ?"), pageArgs...)
 		if err != nil {
-			return fmt.Errorf("list tasks: %w", err)
+			return fmt.Errorf("list tasks page: %w", err)
 		}
-		defer rows.Close()
 
-		items := make([]model.Task, 0)
-		for rows.Next() {
-			t, err := scanTask(rows)
-			if err != nil {
-				return err
-			}
-			items = append(items, t)
+		var total int64
+		if err := conn.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM tasks WHERE "+where, filterArgs...).Scan(&total); err != nil {
+			return fmt.Errorf("count tasks page: %w", err)
 		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterate tasks: %w", err)
+
+		var totalAll int64
+		if err := conn.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM tasks WHERE "+colDeleted+" = 0").Scan(&totalAll); err != nil {
+			return fmt.Errorf("count all tasks: %w", err)
 		}
-		out = items
+
+		var totalMine int64
+		if err := conn.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM tasks WHERE "+colDeleted+" = 0 AND "+mineFilter, userID).Scan(&totalMine); err != nil {
+			return fmt.Errorf("count my tasks: %w", err)
+		}
+
+		out = model.TaskPage{
+			Items:     items,
+			Total:     total,
+			TotalAll:  totalAll,
+			TotalMine: totalMine,
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return model.TaskPage{}, err
 	}
 	return out, nil
-}
-
-func (r *TasksRepository) ListPagedByProject(projectID int64, limit, offset int) ([]model.Task, error) {
-	query := buildSelect("WHERE " + colDeleted + " = 0 AND " + projectFilter +
-		" ORDER BY " + colID + " LIMIT ? OFFSET ?")
-	return r.listQuery(query, projectID, limit, offset)
-}
-
-func (r *TasksRepository) ListPagedByProjectAndUser(projectID, userID int64, limit, offset int) ([]model.Task, error) {
-	query := buildSelect("WHERE " + colDeleted + " = 0 AND " + projectFilter +
-		" AND " + mineFilter + " ORDER BY " + colID + " LIMIT ? OFFSET ?")
-	return r.listQuery(query, projectID, userID, limit, offset)
-}
-
-func (r *TasksRepository) CountByProject(projectID int64) (int64, error) {
-	const query = `SELECT COUNT(*) FROM tasks WHERE ` + colDeleted + ` = 0 AND ` + projectFilter
-
-	var n int64
-	err := withConn(r.db, func(conn *sql.Conn) error {
-		return conn.QueryRowContext(context.Background(), query, projectID).Scan(&n)
-	})
-	if err != nil {
-		return 0, fmt.Errorf("count tasks by project %d: %w", projectID, err)
-	}
-	return n, nil
-}
-
-func (r *TasksRepository) CountByProjectAndUser(projectID, userID int64) (int64, error) {
-	const query = `SELECT COUNT(*) FROM tasks WHERE ` + colDeleted + ` = 0 AND ` +
-		projectFilter + ` AND ` + mineFilter
-
-	var n int64
-	err := withConn(r.db, func(conn *sql.Conn) error {
-		return conn.QueryRowContext(context.Background(), query, projectID, userID).Scan(&n)
-	})
-	if err != nil {
-		return 0, fmt.Errorf("count tasks by project %d and user %d: %w", projectID, userID, err)
-	}
-	return n, nil
 }
 
 func (r *TasksRepository) Search(query string) ([]model.Task, error) {
 	needle := strings.ToLower(query)
+	querySQL := buildSelect(
+		"WHERE " + colDeleted + " = 0 AND (" +
+			"instr(" + unicodeLowerFunc + "(" + colName + "), ?) > 0 OR " +
+			"instr(" + unicodeLowerFunc + "(" + colDescription + "), ?) > 0" +
+			") ORDER BY " + colID,
+	)
+
 	var out []model.Task
 	err := withConn(r.db, func(conn *sql.Conn) error {
-		rows, err := conn.QueryContext(context.Background(), buildSelect("WHERE "+colDeleted+" = 0 ORDER BY "+colID))
+		items, err := queryTasks(conn, querySQL, needle, needle)
 		if err != nil {
 			return fmt.Errorf("search tasks: %w", err)
-		}
-		defer rows.Close()
-
-		items := make([]model.Task, 0)
-		for rows.Next() {
-			t, err := scanTask(rows)
-			if err != nil {
-				return fmt.Errorf("search tasks: %w", err)
-			}
-			if strings.Contains(strings.ToLower(t.Name), needle) ||
-				strings.Contains(strings.ToLower(t.Description), needle) {
-				items = append(items, t)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterate tasks for search: %w", err)
 		}
 		out = items
 		return nil
@@ -405,30 +424,8 @@ func (r *TasksRepository) Delete(id int64) (bool, error) {
 	return deleted, nil
 }
 
-func (r *TasksRepository) AddItemCount(id int64, delta int64) (bool, error) {
-	var ok bool
-	err := withTx(r.db, func(conn *sql.Conn) error {
-		res, err := conn.ExecContext(context.Background(), "UPDATE tasks SET "+colItemCount+" = "+colItemCount+" + ? WHERE "+colID+" = ? AND "+colDeleted+" = 0", delta, id)
-		if err != nil {
-			return fmt.Errorf("tasks: add item count: %w", err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("tasks: add item count rows affected: %w", err)
-		}
-		ok = n > 0
-		return nil
-	})
-	if err != nil {
-		return false, err
-	}
-	return ok, nil
-}
-
-var ErrNoUpdateFields = errors.New("tasks: no fields to update")
-
-func updateSetsWithStockpile(in model.UpdateTaskInput, stockpileValue any) ([]string, []any) {
-	sets := make([]string, 0, 9)
+func buildUpdateSets(in model.UpdateTaskInput, finalStockpileID *int64, finalIcon string, writeIcon bool) ([]string, []any) {
+	sets := make([]string, 0, 10)
 	args := make([]any, 0, 10)
 
 	if in.Name != nil {
@@ -439,9 +436,9 @@ func updateSetsWithStockpile(in model.UpdateTaskInput, stockpileValue any) ([]st
 		sets = append(sets, colDescription+" = ?")
 		args = append(args, *in.Description)
 	}
-	if in.IconItemName != nil {
+	if writeIcon {
 		sets = append(sets, colIconItemName+" = ?")
-		args = append(args, *in.IconItemName)
+		args = append(args, finalIcon)
 	}
 	if in.IsCheckbox != nil {
 		sets = append(sets, colIsCheckbox+" = ?")
@@ -465,56 +462,28 @@ func updateSetsWithStockpile(in model.UpdateTaskInput, stockpileValue any) ([]st
 	}
 	if in.StockpileID != nil {
 		sets = append(sets, colStockpileID+" = ?")
+		var stockpileValue any
+		if finalStockpileID != nil {
+			stockpileValue = *finalStockpileID
+		}
 		args = append(args, stockpileValue)
 	}
 	return sets, args
 }
 
-func updateSets(in model.UpdateTaskInput) ([]string, []any) {
-	var stockpileValue any
-	if in.StockpileID != nil {
-		stockpileValue = *in.StockpileID
-	}
-	return updateSetsWithStockpile(in, stockpileValue)
-}
-
-func (r *TasksRepository) Update(id int64, in model.UpdateTaskInput) (bool, error) {
-	sets, args := updateSets(in)
-	if len(sets) == 0 {
-		return false, ErrNoUpdateFields
-	}
-
-	query := "UPDATE tasks SET " + strings.Join(sets, ", ") + " WHERE id = ? AND " + colDeleted + " = 0"
-	args = append(args, id)
-
-	var updated bool
-	err := withTx(r.db, func(conn *sql.Conn) error {
-		res, err := conn.ExecContext(context.Background(), query, args...)
-		if err != nil {
-			return fmt.Errorf("update task %d: %w", id, err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("update task %d rows affected: %w", id, err)
-		}
-		updated = n > 0
-		return nil
-	})
-	if err != nil {
-		return false, err
-	}
-	return updated, nil
-}
-
-func touchProject(conn *sql.Conn, id int64) error {
-	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := conn.ExecContext(context.Background(), "UPDATE projects SET updated_at = ? WHERE id = ?", now, id); err != nil {
-		return fmt.Errorf("touch project %d: %w", id, err)
-	}
-	return nil
-}
-
 func (r *TasksRepository) UpdateAtomic(id int64, in model.UpdateTaskInput) (model.Task, error) {
+	in = normalizeUpdateInput(in)
+	if in.ItemCount != nil {
+		if err := validateCount("item_count", *in.ItemCount); err != nil {
+			return model.Task{}, err
+		}
+	}
+	if in.TargetItemCount != nil {
+		if err := validateCount("target_item_count", *in.TargetItemCount); err != nil {
+			return model.Task{}, err
+		}
+	}
+
 	var out model.Task
 	err := withTx(r.db, func(conn *sql.Conn) error {
 		current, err := scanTask(conn.QueryRowContext(context.Background(), buildSelect("WHERE "+colDeleted+" = 0 AND "+colID+" = ?"), id))
@@ -523,6 +492,9 @@ func (r *TasksRepository) UpdateAtomic(id int64, in model.UpdateTaskInput) (mode
 				return fmt.Errorf("%w: task %d", ErrNotFound, id)
 			}
 			return fmt.Errorf("get task %d: %w", id, err)
+		}
+		if !hasUpdateFields(in) {
+			return fmt.Errorf("%w: no fields to update", ErrInvalidInput)
 		}
 
 		wasCheckbox := current.IsCheckbox
@@ -548,19 +520,29 @@ func (r *TasksRepository) UpdateAtomic(id int64, in model.UpdateTaskInput) (mode
 			}
 		}
 
+		transitionedToResource := wasCheckbox && !finalIsCheckbox
+		syncIcon := false
 		if finalIsCheckbox {
 			if strings.TrimSpace(finalIconItemName) == "" {
 				return fmt.Errorf("%w: icon_item_name is required for checkbox tasks", ErrInvalidInput)
 			}
 		} else {
+			syncTrigger := in.ItemID != nil || transitionedToResource
+			if syncTrigger && (in.IconItemName == nil || strings.TrimSpace(finalIconItemName) == "") {
+				finalIconItemName = strings.TrimSpace(finalItemID)
+				syncIcon = true
+			}
 			if strings.TrimSpace(finalItemID) == "" {
 				return fmt.Errorf("%w: item_id is required for resource tasks", ErrInvalidInput)
 			}
 			if finalStockpileID == nil || *finalStockpileID < 1 {
 				return fmt.Errorf("%w: stockpile_id is required for resource tasks", ErrInvalidInput)
 			}
+			if strings.TrimSpace(finalIconItemName) == "" {
+				return fmt.Errorf("%w: icon_item_name is required for resource tasks", ErrInvalidInput)
+			}
 		}
-		transitionedToResource := wasCheckbox && !finalIsCheckbox
+
 		needsStockpileCheck := finalStockpileID != nil && *finalStockpileID > 0 &&
 			(in.StockpileID != nil || transitionedToResource)
 		if needsStockpileCheck {
@@ -569,16 +551,8 @@ func (r *TasksRepository) UpdateAtomic(id int64, in model.UpdateTaskInput) (mode
 			}
 		}
 
-		var stockpileWriteValue any
-		if in.StockpileID != nil {
-			v := *in.StockpileID
-			if finalIsCheckbox && v <= 0 {
-				stockpileWriteValue = nil
-			} else {
-				stockpileWriteValue = v
-			}
-		}
-		sets, args := updateSetsWithStockpile(in, stockpileWriteValue)
+		writeIcon := in.IconItemName != nil || syncIcon
+		sets, args := buildUpdateSets(in, finalStockpileID, finalIconItemName, writeIcon)
 		if len(sets) == 0 && in.ProjectID == nil {
 			return fmt.Errorf("%w: no fields to update", ErrInvalidInput)
 		}
@@ -632,6 +606,10 @@ func (r *TasksRepository) UpdateAtomic(id int64, in model.UpdateTaskInput) (mode
 					return err
 				}
 			}
+		} else if current.ProjectID != nil {
+			if err := touchProject(conn, *current.ProjectID); err != nil {
+				return err
+			}
 		}
 		updated, err := scanTask(conn.QueryRowContext(context.Background(), buildSelect("WHERE "+colDeleted+" = 0 AND "+colID+" = ?"), id))
 		if err != nil {
@@ -650,18 +628,23 @@ func (r *TasksRepository) UpdateAtomic(id int64, in model.UpdateTaskInput) (mode
 }
 
 func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
-	if count < 1 {
-		return model.Task{}, fmt.Errorf("%w: count must be positive", ErrInvalidInput)
+	if err := validateDepositCount(count); err != nil {
+		return model.Task{}, err
 	}
 	var out model.Task
 	err := withTx(r.db, func(conn *sql.Conn) error {
 		var isCheckbox int
 		var itemID string
 		var stockpileID sql.NullInt64
+		var storedTaskCountRaw any
+		var storedTaskCountType string
+		var projectID sql.NullInt64
 		err := conn.QueryRowContext(context.Background(),
-			"SELECT is_checkbox, item_id, stockpile_id FROM tasks WHERE id = ? AND deleted = 0",
+			`SELECT t.is_checkbox, t.item_id, t.stockpile_id, t.item_count, typeof(t.item_count),
+				(SELECT pt.project_id FROM project_tasks pt WHERE pt.task_id = t.id ORDER BY pt.project_id LIMIT 1)
+			 FROM tasks t WHERE t.id = ? AND t.deleted = 0`,
 			id,
-		).Scan(&isCheckbox, &itemID, &stockpileID)
+		).Scan(&isCheckbox, &itemID, &stockpileID, &storedTaskCountRaw, &storedTaskCountType, &projectID)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("%w: deposit %d", ErrNotFound, id)
@@ -677,6 +660,15 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 		trimmed := strings.TrimSpace(itemID)
 		if trimmed == "" {
 			return fmt.Errorf("%w: deposit %d has empty item_id", ErrInvalidInput, id)
+		}
+
+		storedTaskCount, err := storedCountValue(storedTaskCountRaw, storedTaskCountType)
+		if err != nil {
+			return err
+		}
+		newTaskCount := storedTaskCount + count
+		if newTaskCount > model.MaxItemCount {
+			return fmt.Errorf("%w: task item_count overflow", ErrConflict)
 		}
 
 		var one int
@@ -696,12 +688,35 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 			return fmt.Errorf("%w: unknown item %q", ErrInvalidInput, trimmed)
 		}
 
+		var storedResourceCount int64
+		var storedResourceRaw any
+		var storedResourceType string
+		err = conn.QueryRowContext(context.Background(),
+			"SELECT item_count, typeof(item_count) FROM stockpile_resources WHERE stockpile_id = ? AND item_id = ?",
+			stockpileID.Int64, trimmed,
+		).Scan(&storedResourceRaw, &storedResourceType)
+		switch {
+		case err == nil:
+			storedResourceCount, err = storedCountValue(storedResourceRaw, storedResourceType)
+			if err != nil {
+				return err
+			}
+		case errors.Is(err, sql.ErrNoRows):
+			storedResourceCount = 0
+		default:
+			return fmt.Errorf("check stockpile resource %q: %w", trimmed, err)
+		}
+		newResourceCount := storedResourceCount + count
+		if newResourceCount > model.MaxItemCount {
+			return fmt.Errorf("%w: stockpile resource item_count overflow", ErrConflict)
+		}
+
 		if _, err := conn.ExecContext(context.Background(),
 			`INSERT INTO stockpile_resources (stockpile_id, item_id, item_count)
 			 VALUES (?, ?, ?)
 			 ON CONFLICT(stockpile_id, item_id) DO UPDATE
-			 SET item_count = stockpile_resources.item_count + excluded.item_count`,
-			stockpileID.Int64, trimmed, count,
+			 SET item_count = excluded.item_count`,
+			stockpileID.Int64, trimmed, newResourceCount,
 		); err != nil {
 			return fmt.Errorf("tasks: deposit resource %d: %w", id, err)
 		}
@@ -719,7 +734,7 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 			return fmt.Errorf("%w: stockpile %d", ErrNotFound, stockpileID.Int64)
 		}
 
-		res, err = conn.ExecContext(context.Background(), "UPDATE tasks SET "+colItemCount+" = "+colItemCount+" + ? WHERE "+colID+" = ? AND "+colDeleted+" = 0", count, id)
+		res, err = conn.ExecContext(context.Background(), "UPDATE tasks SET "+colItemCount+" = ? WHERE "+colID+" = ? AND "+colDeleted+" = 0", newTaskCount, id)
 		if err != nil {
 			return fmt.Errorf("tasks: deposit add count %d: %w", id, err)
 		}
@@ -729,6 +744,12 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 		}
 		if n == 0 {
 			return fmt.Errorf("%w: task %d", ErrNotFound, id)
+		}
+
+		if projectID.Valid {
+			if err := touchProject(conn, projectID.Int64); err != nil {
+				return err
+			}
 		}
 
 		updated, err := scanTask(conn.QueryRowContext(context.Background(), buildSelect("WHERE "+colDeleted+" = 0 AND "+colID+" = ?"), id))
@@ -743,37 +764,6 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 	})
 	if err != nil {
 		return model.Task{}, err
-	}
-	return out, nil
-}
-
-func (r *TasksRepository) ListPaged(limit, offset int) ([]model.Task, error) {
-	query := buildSelect("WHERE " + colDeleted + " = 0 ORDER BY " + colID + " LIMIT ? OFFSET ?")
-
-	var out []model.Task
-	err := withConn(r.db, func(conn *sql.Conn) error {
-		rows, err := conn.QueryContext(context.Background(), query, limit, offset)
-		if err != nil {
-			return fmt.Errorf("list tasks page: %w", err)
-		}
-		defer rows.Close()
-
-		items := make([]model.Task, 0)
-		for rows.Next() {
-			t, err := scanTask(rows)
-			if err != nil {
-				return err
-			}
-			items = append(items, t)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterate tasks: %w", err)
-		}
-		out = items
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 	return out, nil
 }
