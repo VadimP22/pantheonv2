@@ -22,6 +22,7 @@ var (
 	ErrProjectNotFound      = errors.New("projects: project not found")
 	ErrTaskNotFound         = errors.New("projects: task not found")
 	ErrTaskInAnotherProject = errors.New("projects: task belongs to another project")
+	ErrTaskAlreadyLinked    = errors.New("projects: task already linked")
 	ErrVersionConflict      = errors.New("projects: version conflict")
 	ErrConcurrentUpdate     = errors.New("projects: concurrent update")
 )
@@ -38,6 +39,9 @@ const (
 
 	unicodeLowerFunc  = "pantheonv2_lower"
 	nameContainsWhere = "WHERE instr(" + unicodeLowerFunc + "(" + colName + "), " +
+		unicodeLowerFunc + "(?)) > 0"
+	nameOrDescriptionContainsWhere = "WHERE instr(" + unicodeLowerFunc + "(" + colName + "), " +
+		unicodeLowerFunc + "(?)) > 0 OR instr(" + unicodeLowerFunc + "(" + colDescription + "), " +
 		unicodeLowerFunc + "(?)) > 0"
 )
 
@@ -96,6 +100,13 @@ func nowRFC3339() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
+func isSQLiteUniqueConstraint(se *sqlite.Error) bool {
+	code := se.Code()
+	base := code & 0xff
+	return code == sqlite3.SQLITE_CONSTRAINT_UNIQUE ||
+		(base == sqlite3.SQLITE_CONSTRAINT && strings.Contains(se.Error(), "UNIQUE constraint failed"))
+}
+
 func mapSQLiteError(err error, uniqueAsConflict bool) error {
 	var se *sqlite.Error
 	if !errors.As(err, &se) {
@@ -106,8 +117,7 @@ func mapSQLiteError(err error, uniqueAsConflict bool) error {
 	if base == sqlite3.SQLITE_BUSY || base == sqlite3.SQLITE_LOCKED {
 		return fmt.Errorf("%w: %v", ErrConcurrentUpdate, se)
 	}
-	if uniqueAsConflict && (code == sqlite3.SQLITE_CONSTRAINT_UNIQUE ||
-		(base == sqlite3.SQLITE_CONSTRAINT && strings.Contains(se.Error(), "UNIQUE constraint failed"))) {
+	if uniqueAsConflict && isSQLiteUniqueConstraint(se) {
 		return fmt.Errorf("%w: %v", ErrConcurrentUpdate, se)
 	}
 	return err
@@ -120,9 +130,6 @@ func withImmediateTx(db *sql.DB, fn func(ctx context.Context, conn *sql.Conn) er
 		return fmt.Errorf("acquire sqlite connection: %w", err)
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 1000"); err != nil {
-		return fmt.Errorf("set busy timeout: %w", mapSQLiteError(err, true))
-	}
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
 		return fmt.Errorf("begin immediate transaction: %w", mapSQLiteError(err, true))
@@ -150,9 +157,6 @@ func withReadSnapshot(db *sql.DB, fn func(ctx context.Context, conn *sql.Conn) e
 		return fmt.Errorf("acquire sqlite connection: %w", err)
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout = 1000"); err != nil {
-		return fmt.Errorf("set busy timeout: %w", mapSQLiteError(err, true))
-	}
 	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
 		return fmt.Errorf("begin read transaction: %w", mapSQLiteError(err, true))
 	}
@@ -283,6 +287,9 @@ func (r *ProjectsRepository) ListPaged(limit, offset int, query string) ([]*mode
 		}
 		out = append(out, p)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate projects: %w", err)
+	}
 	return out, nil
 }
 
@@ -302,23 +309,25 @@ func (r *ProjectsRepository) Count(query string) (int64, error) {
 }
 
 func (r *ProjectsRepository) Search(query string) ([]*model.Project, error) {
-	rows, err := r.db.Query(buildSelect("ORDER BY " + colID))
+	tail := "ORDER BY " + colID
+	args := make([]any, 0, 2)
+	if query != "" {
+		tail = nameOrDescriptionContainsWhere + " " + tail
+		args = append(args, query, query)
+	}
+	rows, err := r.db.Query(buildSelect(tail), args...)
 	if err != nil {
 		return nil, fmt.Errorf("search projects: %w", err)
 	}
 	defer rows.Close()
 
-	needle := strings.ToLower(query)
 	out := make([]*model.Project, 0)
 	for rows.Next() {
 		p, err := scanProject(rows)
 		if err != nil {
 			return nil, fmt.Errorf("search projects: %w", err)
 		}
-		if strings.Contains(strings.ToLower(p.Name), needle) ||
-			strings.Contains(strings.ToLower(p.Description), needle) {
-			out = append(out, p)
-		}
+		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate projects for search: %w", err)
@@ -336,11 +345,37 @@ func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
 		if err != nil {
 			return fmt.Errorf("check project %d: %w", projectID, mapSQLiteError(err, true))
 		}
+
+		var deleted int
+		err = conn.QueryRowContext(ctx, "SELECT deleted FROM tasks WHERE id = ?", taskID).Scan(&deleted)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && deleted != 0) {
+			return fmt.Errorf("%w: %d", ErrTaskNotFound, taskID)
+		}
+		if err != nil {
+			return fmt.Errorf("check task %d: %w", taskID, mapSQLiteError(err, true))
+		}
+
+		var owner int64
+		err = conn.QueryRowContext(ctx, "SELECT project_id FROM project_tasks WHERE task_id = ?", taskID).Scan(&owner)
+		if err == nil {
+			if owner == projectID {
+				return fmt.Errorf("%w: %d", ErrTaskAlreadyLinked, taskID)
+			}
+			return fmt.Errorf("%w: %d", ErrTaskInAnotherProject, taskID)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("check task %d owner: %w", taskID, mapSQLiteError(err, true))
+		}
+
 		if _, err := conn.ExecContext(
 			ctx,
 			"INSERT INTO project_tasks (project_id, task_id) VALUES (?, ?)",
 			projectID, taskID,
 		); err != nil {
+			var se *sqlite.Error
+			if errors.As(err, &se) && isSQLiteUniqueConstraint(se) {
+				return fmt.Errorf("%w: %d", ErrTaskAlreadyLinked, taskID)
+			}
 			return fmt.Errorf("link task: %w", mapSQLiteError(err, false))
 		}
 		if _, err := conn.ExecContext(

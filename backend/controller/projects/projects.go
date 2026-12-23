@@ -2,7 +2,6 @@ package projects
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -18,6 +17,14 @@ const (
 	projectsGetPattern          = "GET /api/projects/{id}"
 	projectsUpdatePattern       = "PUT /api/projects/{id}"
 	projectsReplaceTasksPattern = "PUT /api/projects/{id}/tasks"
+
+	projectsNotFoundMessage     = "проект не найден"
+	projectsInvalidInputMessage = "некорректные данные проекта"
+	projectsConflictMessage     = "конфликт версий проекта"
+	projectsInvalidQueryMessage = "некорректные параметры запроса"
+	projectsInvalidBodyMessage  = "некорректное тело запроса"
+	projectsInvalidIDMessage    = "некорректный идентификатор проекта"
+	internalErrorMessage        = "internal error"
 )
 
 type ProjectsController struct {
@@ -39,7 +46,7 @@ func (c *ProjectsController) Register(mux *http.ServeMux) {
 func (c *ProjectsController) handleList(w http.ResponseWriter, r *http.Request) {
 	page, pageSize, err := lib.ParseListQuery(r, lib.DefaultPage, lib.DefaultPageSize, lib.MaxPageSize)
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid list query: %w", err))
+		lib.WriteError(w, http.StatusBadRequest, errors.New(projectsInvalidQueryMessage))
 		return
 	}
 	query := r.URL.Query().Get("query")
@@ -68,7 +75,7 @@ func (c *ProjectsController) handleList(w http.ResponseWriter, r *http.Request) 
 func (c *ProjectsController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var in dto.CreateProjectInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid body: %w", err))
+		lib.WriteError(w, http.StatusBadRequest, errors.New(projectsInvalidBodyMessage))
 		return
 	}
 	p, version, err := c.svc.CreateWithVersion(toCreateModel(in))
@@ -82,7 +89,7 @@ func (c *ProjectsController) handleCreate(w http.ResponseWriter, r *http.Request
 func (c *ProjectsController) handleGetByID(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(projectsInvalidIDMessage))
 		return
 	}
 	p, version, err := c.svc.GetByIDWithVersion(id)
@@ -96,12 +103,12 @@ func (c *ProjectsController) handleGetByID(w http.ResponseWriter, r *http.Reques
 func (c *ProjectsController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(projectsInvalidIDMessage))
 		return
 	}
 	var in dto.UpdateProjectInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid body: %w", err))
+		lib.WriteError(w, http.StatusBadRequest, errors.New(projectsInvalidBodyMessage))
 		return
 	}
 	m, version, err := c.svc.Save(id, toUpdateModel(in), in.TaskIDs, in.ExpectedVersion)
@@ -115,12 +122,12 @@ func (c *ProjectsController) handleUpdate(w http.ResponseWriter, r *http.Request
 func (c *ProjectsController) handleReplaceTasks(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(projectsInvalidIDMessage))
 		return
 	}
 	var in dto.ReplaceProjectTasksInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid body: %w", err))
+		lib.WriteError(w, http.StatusBadRequest, errors.New(projectsInvalidBodyMessage))
 		return
 	}
 	m, version, err := c.svc.Save(id, model.UpdateProjectInput{}, in.TaskIDs, in.ExpectedVersion)
@@ -132,19 +139,16 @@ func (c *ProjectsController) handleReplaceTasks(w http.ResponseWriter, r *http.R
 }
 
 func writeServiceError(w http.ResponseWriter, err error) {
-	if errors.Is(err, svcprojects.ErrNotFound) {
-		lib.WriteError(w, http.StatusNotFound, fmt.Errorf("%w", svcprojects.ErrNotFound))
-		return
+	switch {
+	case errors.Is(err, svcprojects.ErrNotFound):
+		lib.WriteError(w, http.StatusNotFound, errors.New(projectsNotFoundMessage))
+	case errors.Is(err, svcprojects.ErrInvalidInput):
+		lib.WriteError(w, http.StatusBadRequest, errors.New(projectsInvalidInputMessage))
+	case errors.Is(err, svcprojects.ErrConflict):
+		lib.WriteError(w, http.StatusConflict, errors.New(projectsConflictMessage))
+	default:
+		lib.WriteError(w, http.StatusInternalServerError, errors.New(internalErrorMessage))
 	}
-	if errors.Is(err, svcprojects.ErrInvalidInput) {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("%w", svcprojects.ErrInvalidInput))
-		return
-	}
-	if errors.Is(err, svcprojects.ErrConflict) {
-		lib.WriteError(w, http.StatusConflict, fmt.Errorf("%w", svcprojects.ErrConflict))
-		return
-	}
-	lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("internal error"))
 }
 
 func toDTOWithVersion(m model.Project, version string) dto.ProjectDTO {

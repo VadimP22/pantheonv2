@@ -53,6 +53,18 @@ func decodeResponse(t *testing.T, rec *httptest.ResponseRecorder) dto.GlobalSear
 	return res
 }
 
+func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder, want string) {
+	t.Helper()
+
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("декодировать ошибку: %v (body=%q)", err, rec.Body.String())
+	}
+	if len(body) != 1 || body["error"] != want {
+		t.Fatalf("тело ошибки = %v, ожидается error=%q", body, want)
+	}
+}
+
 func insertProject(t *testing.T, db *sql.DB, name, description, icon string, priority int) int64 {
 	t.Helper()
 
@@ -248,9 +260,7 @@ func TestGlobalSearchBadRequest(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
 			}
-			if !strings.Contains(rec.Body.String(), `"error"`) {
-				t.Fatalf("тело = %q, ожидается error", rec.Body.String())
-			}
+			assertErrorBody(t, rec, globalSearchInvalidMessage)
 		})
 	}
 }
@@ -271,13 +281,15 @@ func TestGlobalSearchInternalError(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
 	}
+	assertErrorBody(t, rec, internalErrorMessage)
 }
 
-func TestGlobalSearchNoLimit(t *testing.T) {
+func TestGlobalSearchSectionLimit(t *testing.T) {
 	mux, db := newTestMux(t)
 
+	projectIDs := make([]int64, 0, 150)
 	for i := 0; i < 150; i++ {
-		insertProject(t, db, fmt.Sprintf("Массовый %03d", i), "", "i", 1)
+		projectIDs = append(projectIDs, insertProject(t, db, fmt.Sprintf("Массовый %03d", i), "", "i", 1))
 	}
 
 	rec := do(t, mux, `{"query":"массовый","categories":["projects"]}`)
@@ -285,7 +297,13 @@ func TestGlobalSearchNoLimit(t *testing.T) {
 		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
 	}
 	res := decodeResponse(t, rec)
-	if len(res.Sections) != 1 || len(res.Sections[0].Results) != 150 {
-		t.Fatalf("результаты = %d секций, ожидается 150 результатов в одной секции", len(res.Sections))
+	if len(res.Sections) != 1 || len(res.Sections[0].Results) != 50 {
+		t.Fatalf("результаты = %d секций, ожидается 50 результатов в одной секции", len(res.Sections))
+	}
+	for i, result := range res.Sections[0].Results {
+		want := strconv.FormatInt(projectIDs[i], 10)
+		if result.ID != want {
+			t.Fatalf("results[%d].ID = %q, ожидается %q", i, result.ID, want)
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -437,8 +438,92 @@ func TestLinkTask(t *testing.T) {
 		t.Fatalf("связей = %d, ожидается 1", count)
 	}
 
-	if err := r.LinkTask(projectID, taskID); err == nil {
-		t.Fatal("повторный LinkTask не вернул ошибку")
+	if err := r.LinkTask(projectID, taskID); !errors.Is(err, ErrTaskAlreadyLinked) {
+		t.Fatalf("повторный LinkTask: err = %v, ожидается ErrTaskAlreadyLinked", err)
+	}
+}
+
+func TestLinkTaskValidation(t *testing.T) {
+	t.Run("несуществующий проект", func(t *testing.T) {
+		r, db := newRepo(t)
+		taskID := seedTask(t, db, 0, 0, false)
+
+		if err := r.LinkTask(999, taskID); !errors.Is(err, ErrProjectNotFound) {
+			t.Fatalf("err = %v, ожидается ErrProjectNotFound", err)
+		}
+	})
+
+	t.Run("несуществующая задача", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+
+		if err := r.LinkTask(projectID, 999); !errors.Is(err, ErrTaskNotFound) {
+			t.Fatalf("err = %v, ожидается ErrTaskNotFound", err)
+		}
+		if countProjectTaskLinks(t, db, projectID) != 0 {
+			t.Fatal("связь создана для несуществующей задачи")
+		}
+	})
+
+	t.Run("удалённая задача", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		taskID := seedTask(t, db, 0, 0, true)
+
+		if err := r.LinkTask(projectID, taskID); !errors.Is(err, ErrTaskNotFound) {
+			t.Fatalf("err = %v, ожидается ErrTaskNotFound", err)
+		}
+		if countProjectTaskLinks(t, db, projectID) != 0 {
+			t.Fatal("связь создана для удалённой задачи")
+		}
+	})
+
+	t.Run("задача уже привязана к этому проекту", func(t *testing.T) {
+		r, db := newRepo(t)
+		projectID := createProject(t, r, "проект")
+		taskID := seedTask(t, db, 0, 0, false)
+		if err := r.LinkTask(projectID, taskID); err != nil {
+			t.Fatalf("первый LinkTask: %v", err)
+		}
+
+		if err := r.LinkTask(projectID, taskID); !errors.Is(err, ErrTaskAlreadyLinked) {
+			t.Fatalf("err = %v, ожидается ErrTaskAlreadyLinked", err)
+		}
+		if countProjectTaskLinks(t, db, projectID) != 1 {
+			t.Fatalf("связей = %d, ожидается 1", countProjectTaskLinks(t, db, projectID))
+		}
+	})
+
+	t.Run("задача привязана к другому проекту", func(t *testing.T) {
+		r, db := newRepo(t)
+		p1 := createProject(t, r, "p1")
+		p2 := createProject(t, r, "p2")
+		taskID := seedTask(t, db, 0, 0, false)
+		if err := r.LinkTask(p2, taskID); err != nil {
+			t.Fatalf("LinkTask p2: %v", err)
+		}
+
+		if err := r.LinkTask(p1, taskID); !errors.Is(err, ErrTaskInAnotherProject) {
+			t.Fatalf("err = %v, ожидается ErrTaskInAnotherProject", err)
+		}
+		if !isTaskLinkedToProject(t, db, p2, taskID) {
+			t.Fatal("связь задачи с другим проектом потеряна")
+		}
+		if countProjectTaskLinks(t, db, p1) != 0 {
+			t.Fatalf("связей p1 = %d, ожидается 0", countProjectTaskLinks(t, db, p1))
+		}
+	})
+}
+
+func TestLinkTaskClosedDBReturnsError(t *testing.T) {
+	db := testdb.New(t)
+	r := New(db)
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if err := r.LinkTask(1, 1); err == nil {
+		t.Fatal("LinkTask на закрытой БД не вернул ошибку")
 	}
 }
 
@@ -600,6 +685,30 @@ func TestProjectsSearchNoLimit(t *testing.T) {
 	if items[0].ID > items[len(items)-1].ID {
 		t.Fatal("результаты не отсортированы по ID")
 	}
+}
+
+func TestQueriesReturnErrorOnClosedDB(t *testing.T) {
+	t.Run("ListPaged", func(t *testing.T) {
+		db := testdb.New(t)
+		r := New(db)
+		if err := db.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if _, err := r.ListPaged(10, 0, "запрос"); err == nil {
+			t.Fatal("ListPaged на закрытой БД не вернул ошибку")
+		}
+	})
+
+	t.Run("Search", func(t *testing.T) {
+		db := testdb.New(t)
+		r := New(db)
+		if err := db.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if _, err := r.Search("запрос"); err == nil {
+			t.Fatal("Search на закрытой БД не вернул ошибку")
+		}
+	})
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -1058,6 +1167,89 @@ func TestConcurrentBusyMapsToConflict(t *testing.T) {
 	}
 	if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
 		t.Fatalf("ROLLBACK: %v", err)
+	}
+}
+
+func busyDSN(path string, timeoutMS int) string {
+	values := url.Values{}
+	values.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", timeoutMS))
+	return path + "?" + values.Encode()
+}
+
+func openFileDBWithBusy(t *testing.T, path string, timeoutMS int) *sql.DB {
+	t.Helper()
+
+	db, err := sql.Open("sqlite", busyDSN(path, timeoutMS))
+	if err != nil {
+		t.Fatalf("открыть файловую sqlite: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+	applyTestMigrations(t, db)
+	return db
+}
+
+func TestOperationsPreservePoolBusyTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "projects_busy.db")
+	db := openFileDBWithBusy(t, path, 5000)
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	r := New(db)
+
+	projectID := createProject(t, r, "проект")
+	taskID := seedTask(t, db, 0, 0, false)
+	if err := r.LinkTask(projectID, taskID); err != nil {
+		t.Fatalf("LinkTask: %v", err)
+	}
+	if _, err := r.GetByID(projectID); err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if _, _, err := r.Save(projectID, model.UpdateProjectInput{Name: ptr("новое")}, nil, ""); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	defer conn.Close()
+	var timeout int
+	if err := conn.QueryRowContext(context.Background(), "PRAGMA busy_timeout").Scan(&timeout); err != nil {
+		t.Fatalf("PRAGMA busy_timeout: %v", err)
+	}
+	if timeout != 5000 {
+		t.Fatalf("busy_timeout = %d, ожидается 5000", timeout)
+	}
+}
+
+func TestShortDSNBusyTimeoutMapsToConflict(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "projects_short_busy.db")
+	db := openFileDBWithBusy(t, path, 50)
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
+	r := New(db)
+
+	projectID := createProject(t, r, "проект")
+	taskID := seedTask(t, db, 0, 0, false)
+
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("BEGIN IMMEDIATE: %v", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+	}()
+
+	if err := r.LinkTask(projectID, taskID); !errors.Is(err, ErrConcurrentUpdate) {
+		t.Fatalf("LinkTask err = %v, ожидается ErrConcurrentUpdate", err)
+	}
+	if _, _, err := r.Save(projectID, model.UpdateProjectInput{Name: ptr("x")}, nil, ""); !errors.Is(err, ErrConcurrentUpdate) {
+		t.Fatalf("Save err = %v, ожидается ErrConcurrentUpdate", err)
 	}
 }
 

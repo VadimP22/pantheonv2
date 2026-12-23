@@ -71,6 +71,15 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
+func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder, want string) {
+	t.Helper()
+
+	body := decode[map[string]string](t, rec)
+	if len(body) != 1 || body["error"] != want {
+		t.Fatalf("тело ошибки = %v, ожидается error=%q", body, want)
+	}
+}
+
 func insertTask(t *testing.T, db *sql.DB, name string) int64 {
 	t.Helper()
 
@@ -142,6 +151,7 @@ func TestParticipantsCount(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		assertErrorBody(t, rec, taskNotFoundMessage)
 	})
 
 	t.Run("некорректный id", func(t *testing.T) {
@@ -149,6 +159,7 @@ func TestParticipantsCount(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		assertErrorBody(t, rec, taskInvalidIDMessage)
 	})
 
 	t.Run("осиротевшая строка", func(t *testing.T) {
@@ -195,6 +206,7 @@ func TestParticipantsMe(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusUnauthorized)
 		}
+		assertErrorBody(t, rec, unauthorizedMessage)
 	})
 
 	t.Run("не участник", func(t *testing.T) {
@@ -242,6 +254,7 @@ func TestParticipantsMe(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		assertErrorBody(t, rec, taskNotFoundMessage)
 	})
 
 	t.Run("удалённая задача", func(t *testing.T) {
@@ -251,6 +264,7 @@ func TestParticipantsMe(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		assertErrorBody(t, rec, taskNotFoundMessage)
 	})
 }
 
@@ -280,6 +294,7 @@ func TestParticipantsJoin(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		assertErrorBody(t, rec, taskNotFoundMessage)
 	})
 
 	t.Run("удалённая задача", func(t *testing.T) {
@@ -289,6 +304,7 @@ func TestParticipantsJoin(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		assertErrorBody(t, rec, taskNotFoundMessage)
 	})
 
 	t.Run("отсутствующий пользователь", func(t *testing.T) {
@@ -297,6 +313,7 @@ func TestParticipantsJoin(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		assertErrorBody(t, rec, participantInvalidMessage)
 	})
 
 	t.Run("удалённая задача и отсутствующий пользователь", func(t *testing.T) {
@@ -307,6 +324,7 @@ func TestParticipantsJoin(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		assertErrorBody(t, rec, taskNotFoundMessage)
 	})
 }
 
@@ -340,6 +358,7 @@ func TestParticipantsLeave(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		assertErrorBody(t, rec, taskNotFoundMessage)
 	})
 
 	t.Run("удалённая задача", func(t *testing.T) {
@@ -349,6 +368,7 @@ func TestParticipantsLeave(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		assertErrorBody(t, rec, taskNotFoundMessage)
 	})
 
 	t.Run("отсутствующий пользователь на живой задаче", func(t *testing.T) {
@@ -362,13 +382,14 @@ func TestParticipantsLeave(t *testing.T) {
 
 func TestWriteServiceError(t *testing.T) {
 	tests := []struct {
-		name string
-		err  error
-		want int
+		name        string
+		err         error
+		want        int
+		wantMessage string
 	}{
-		{"не найдено", partsvc.ErrNotFound, http.StatusNotFound},
-		{"невалидный ввод", partsvc.ErrInvalidInput, http.StatusBadRequest},
-		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
+		{"не найдено", partsvc.ErrNotFound, http.StatusNotFound, taskNotFoundMessage},
+		{"невалидный ввод", partsvc.ErrInvalidInput, http.StatusBadRequest, participantInvalidMessage},
+		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, internalErrorMessage},
 	}
 
 	for _, tc := range tests {
@@ -379,10 +400,24 @@ func TestWriteServiceError(t *testing.T) {
 			if rec.Code != tc.want {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
 			}
-			body := decode[map[string]string](t, rec)
-			if _, ok := body["error"]; !ok {
-				t.Fatalf("в теле нет ключа error: %v", body)
+			assertErrorBody(t, rec, tc.wantMessage)
+			if strings.Contains(rec.Body.String(), "boom") || strings.Contains(rec.Body.String(), "task_participants:") {
+				t.Fatalf("тело содержит внутреннюю ошибку: %s", rec.Body.String())
 			}
 		})
 	}
+}
+
+func TestParticipantsInternalErrorBody(t *testing.T) {
+	mux, db := newTestMux(t)
+	user := authmodel.User{ID: 1, Nickname: "neo"}
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	rec := doAs(t, mux, user, http.MethodPost, "/api/tasks/1/participants", "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+	}
+	assertErrorBody(t, rec, internalErrorMessage)
 }

@@ -26,7 +26,7 @@ func New(r *repo.ProjectsRepository) *ProjectsService {
 }
 
 func (s *ProjectsService) CreateWithVersion(in model.CreateProjectInput) (model.Project, string, error) {
-	if in.Name == "" {
+	if strings.TrimSpace(in.Name) == "" {
 		return model.Project{}, "", fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
 	if in.Priority < 1 || in.Priority > 3 {
@@ -85,7 +85,7 @@ func (s *ProjectsService) Count(query string) (int64, error) {
 }
 
 func (s *ProjectsService) Search(query string) ([]*model.Project, error) {
-	return s.repo.Search(query)
+	return s.repo.Search(normalizeQuery(query))
 }
 
 func normalizeQuery(query string) string {
@@ -115,7 +115,7 @@ func (s *ProjectsService) Update(id int64, in model.UpdateProjectInput) (model.P
 }
 
 func validateProjectFields(in model.UpdateProjectInput) error {
-	if in.Name != nil && *in.Name == "" {
+	if in.Name != nil && strings.TrimSpace(*in.Name) == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
 	if in.Priority != nil && (*in.Priority < 1 || *in.Priority > 3) {
@@ -214,41 +214,20 @@ func dedupeTaskIDs(taskIDs []int64) []int64 {
 
 func (s *ProjectsService) LinkTask(projectID, taskID int64) error {
 	err := s.repo.LinkTask(projectID, taskID)
-	if err != nil {
-		if errors.Is(err, repo.ErrProjectNotFound) {
-			return ErrNotFound
-		}
-		if errors.Is(err, repo.ErrVersionConflict) || errors.Is(err, repo.ErrConcurrentUpdate) {
-			return fmt.Errorf("%w: %v", ErrConflict, err)
-		}
-		text := err.Error()
-		for {
-			if text == "" {
-				break
-			}
-			if contains(text, "UNIQUE constraint failed") {
-				return ErrInvalidInput
-			}
-			u := errors.Unwrap(err)
-			if u == nil {
-				break
-			}
-			text = u.Error()
-		}
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, repo.ErrProjectNotFound):
+		return ErrNotFound
+	case errors.Is(err, repo.ErrTaskNotFound),
+		errors.Is(err, repo.ErrTaskInAnotherProject),
+		errors.Is(err, repo.ErrTaskAlreadyLinked):
+		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	case errors.Is(err, repo.ErrVersionConflict),
+		errors.Is(err, repo.ErrConcurrentUpdate):
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	default:
 		return fmt.Errorf("link task: %w", err)
 	}
-	return nil
-}
-
-func contains(s, sub string) bool {
-	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexOf(s, sub) >= 0)
-}
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
 }

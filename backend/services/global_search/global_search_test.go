@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"backend/internal/testdb"
+	model "backend/model/global_search"
 	repoprojects "backend/repository/projects"
 	repostockpiles "backend/repository/stockpiles"
 	repotasks "backend/repository/tasks"
@@ -75,6 +76,142 @@ func seedStockpile(t *testing.T, db *sql.DB, name, dimension, icon string) int64
 		t.Fatalf("id склада %q: %v", name, err)
 	}
 	return id
+}
+
+func assertResultIDs(t *testing.T, results []model.SearchResult, want []int64) {
+	t.Helper()
+
+	if len(results) != len(want) {
+		t.Fatalf("результатов = %d, ожидается %d", len(results), len(want))
+	}
+	for i, id := range want {
+		if results[i].ID != id {
+			t.Fatalf("results[%d].ID = %d, ожидается %d (все ID: %v)", i, results[i].ID, id, resultIDs(results))
+		}
+	}
+}
+
+func resultIDs(results []model.SearchResult) []int64 {
+	out := make([]int64, 0, len(results))
+	for _, r := range results {
+		out = append(out, r.ID)
+	}
+	return out
+}
+
+func TestSearchSectionLimit(t *testing.T) {
+	svc, db := newService(t)
+
+	projectIDs := make([]int64, 0, 150)
+	taskIDs := make([]int64, 0, 150)
+	stockpileIDs := make([]int64, 0, 150)
+	for i := 0; i < 150; i++ {
+		name := fmt.Sprintf("Массовый %03d", i)
+		projectIDs = append(projectIDs, seedProject(t, db, name, "", "i", 1))
+		taskIDs = append(taskIDs, seedTask(t, db, name, "", "i", 0))
+		stockpileIDs = append(stockpileIDs, seedStockpile(t, db, name, "overworld", "i"))
+	}
+
+	res, err := svc.Search("массовый", nil)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(res.Sections) != 3 {
+		t.Fatalf("секций = %d, ожидается 3", len(res.Sections))
+	}
+	want := [][]int64{
+		projectIDs[:50],
+		taskIDs[:50],
+		stockpileIDs[:50],
+	}
+	for i, section := range res.Sections {
+		if len(section.Results) != 50 {
+			t.Fatalf("секция %q: результатов = %d, ожидается 50", section.ID, len(section.Results))
+		}
+		assertResultIDs(t, section.Results, want[i])
+	}
+}
+
+func TestSearchLimitRanksBeforeTruncate(t *testing.T) {
+	svc, db := newService(t)
+
+	for i := 0; i < 60; i++ {
+		seedProject(t, db, fmt.Sprintf("Массовый %03d", i), "", "i", 1)
+	}
+	exactID := seedProject(t, db, "Массовый", "", "i", 1)
+
+	res, err := svc.Search("массовый", []string{"projects"})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(res.Sections) != 1 {
+		t.Fatalf("секций = %d, ожидается 1", len(res.Sections))
+	}
+	results := res.Sections[0].Results
+	if len(results) != 50 {
+		t.Fatalf("результатов = %d, ожидается 50", len(results))
+	}
+	if results[0].ID != exactID {
+		t.Fatalf("первый ID = %d, ожидается точное совпадение %d", results[0].ID, exactID)
+	}
+}
+
+func TestSearchRanking(t *testing.T) {
+	t.Run("проекты", func(t *testing.T) {
+		svc, db := newService(t)
+		id1 := seedProject(t, db, "Проект с Альфа", "", "i", 1)
+		id2 := seedProject(t, db, "Альфа-префикс B", "", "i", 1)
+		id3 := seedProject(t, db, "Другое", "текст альфа", "i", 1)
+		id4 := seedProject(t, db, "Альфа-префикс A", "", "i", 1)
+		id5 := seedProject(t, db, "Альфа", "", "i", 1)
+		id6 := seedProject(t, db, "Другое 2", "описание АЛЬФА", "i", 1)
+		id7 := seedProject(t, db, "Ещё Альфа внутри", "", "i", 1)
+
+		res, err := svc.Search("альфа", []string{"projects"})
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if len(res.Sections) != 1 {
+			t.Fatalf("секций = %d, ожидается 1", len(res.Sections))
+		}
+		assertResultIDs(t, res.Sections[0].Results, []int64{id5, id2, id4, id1, id7, id3, id6})
+	})
+
+	t.Run("задачи", func(t *testing.T) {
+		svc, db := newService(t)
+		id1 := seedTask(t, db, "Проект с Альфа", "", "i", 0)
+		id2 := seedTask(t, db, "Альфа-задача B", "", "i", 0)
+		id3 := seedTask(t, db, "Другое", "текст альфа", "i", 0)
+		id4 := seedTask(t, db, "Альфа-задача A", "", "i", 0)
+		id5 := seedTask(t, db, "Альфа", "", "i", 0)
+		id6 := seedTask(t, db, "Другое 2", "описание АЛЬФА", "i", 0)
+		id7 := seedTask(t, db, "Ещё Альфа внутри", "", "i", 0)
+
+		res, err := svc.Search("альфа", []string{"tasks"})
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if len(res.Sections) != 1 {
+			t.Fatalf("секций = %d, ожидается 1", len(res.Sections))
+		}
+		assertResultIDs(t, res.Sections[0].Results, []int64{id5, id2, id4, id1, id7, id3, id6})
+	})
+
+	t.Run("склады", func(t *testing.T) {
+		svc, db := newService(t)
+		metaOnly := seedStockpile(t, db, "Другой склад", "альфа", "i")
+		prefix := seedStockpile(t, db, "Альфа-склад", "overworld", "i")
+		exact := seedStockpile(t, db, "Альфа", "overworld", "i")
+
+		res, err := svc.Search("альфа", []string{"stockpiles"})
+		if err != nil {
+			t.Fatalf("Search: %v", err)
+		}
+		if len(res.Sections) != 1 {
+			t.Fatalf("секций = %d, ожидается 1", len(res.Sections))
+		}
+		assertResultIDs(t, res.Sections[0].Results, []int64{exact, prefix, metaOnly})
+	})
 }
 
 func seedAll(t *testing.T, db *sql.DB, suffix string) (int64, int64, int64) {
@@ -279,34 +416,6 @@ func TestSearchSortedByIDAndLiteral(t *testing.T) {
 	}
 	if len(res.Sections) != 0 {
 		t.Fatalf("результаты = %+v, ожидается пустой (пробелы не нормализуются)", res.Sections)
-	}
-}
-
-func TestSearchNoLimit(t *testing.T) {
-	svc, db := newService(t)
-
-	for i := 0; i < 150; i++ {
-		seedProject(t, db, fmt.Sprintf("Массовый %03d", i), "", "i", 1)
-		seedTask(t, db, fmt.Sprintf("Массовый %03d", i), "", "i", 0)
-		seedStockpile(t, db, fmt.Sprintf("Массовый %03d", i), "overworld", "i")
-	}
-
-	res, err := svc.Search("массовый", nil)
-	if err != nil {
-		t.Fatalf("Search: %v", err)
-	}
-	if len(res.Sections) != 3 {
-		t.Fatalf("секций = %d, ожидается 3", len(res.Sections))
-	}
-	for _, section := range res.Sections {
-		if len(section.Results) != 150 {
-			t.Fatalf("секция %q: результатов = %d, ожидается 150", section.ID, len(section.Results))
-		}
-		for i := 1; i < len(section.Results); i++ {
-			if section.Results[i-1].ID >= section.Results[i].ID {
-				t.Fatalf("секция %q не отсортирована по ID", section.ID)
-			}
-		}
 	}
 }
 
