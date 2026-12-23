@@ -12,6 +12,7 @@
     "build": "npm run build:ui && npm run copy-dist && go -C backend build -tags ui -o backend.exe .",
     "build:api": "go -C backend build ./...",
     "test": "go -C backend test ./...",
+    "bench": "go -C backend test -run '^$' -bench=. -benchmem ./...",
     "test:ui": "npm run copy-dist && go -C backend test -tags ui ./...",
     "lint": "go -C backend vet ./... && gofmt -l backend && npm run lint --prefix frontend",
     "clean": "node scripts/clean.mjs",
