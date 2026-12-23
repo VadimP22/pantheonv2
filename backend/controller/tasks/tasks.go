@@ -19,6 +19,15 @@ const (
 	tasksUpdatePattern  = "PUT /api/tasks/{id}"
 	tasksDepositPattern = "POST /api/tasks/{id}/deposit"
 	tasksDeletePattern  = "DELETE /api/tasks/{id}"
+
+	messageInvalidBody       = "Некорректное тело запроса"
+	messageInvalidID         = "Некорректный идентификатор задачи"
+	messageInvalidListParams = "Некорректные параметры запроса"
+	messageNotFound          = "Задача не найдена"
+	messageInvalidInput      = "Некорректные данные задачи"
+	messageConflict          = "Конфликт при изменении задачи"
+	messageListConflict      = "Не удалось получить список задач из-за конфликта"
+	messageInternal          = "internal error"
 )
 
 type TasksController struct {
@@ -41,17 +50,11 @@ func (c *TasksController) Register(mux *http.ServeMux) {
 func (c *TasksController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var in dto.CreateTaskInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidBody))
 		return
 	}
 
-	id, err := c.svc.Create(toCreateModel(in))
-	if err != nil {
-		writeServiceError(w, err)
-		return
-	}
-
-	m, err := c.svc.GetByID(id)
+	m, err := c.svc.Create(toCreateModel(in))
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -91,19 +94,19 @@ func parseProjectFilter(r *http.Request) (*int64, error) {
 func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 	page, pageSize, err := lib.ParseListQuery(r, lib.DefaultPage, lib.DefaultPageSize, lib.MaxPageSize)
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("list tasks: %w", err))
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidListParams))
 		return
 	}
 
 	mine, err := parseMineFlag(r)
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("list tasks: %w", err))
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidListParams))
 		return
 	}
 
 	projectID, err := parseProjectFilter(r)
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("list tasks: %w", err))
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidListParams))
 		return
 	}
 
@@ -114,95 +117,32 @@ func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	offset := (page - 1) * pageSize
-	var (
-		items       []model.Task
-		activeTotal int64
-	)
-	switch {
-	case projectID != nil && mine:
-		items, err = c.svc.ListPagedByProjectAndUser(*projectID, user.ID, pageSize, offset)
-		if err != nil {
-			writeTaskListError(w, "list project tasks", err)
-			return
-		}
-		activeTotal, err = c.svc.CountByProjectAndUser(*projectID, user.ID)
-		if err != nil {
-			writeTaskListError(w, "count project tasks by user", err)
-			return
-		}
-	case projectID != nil:
-		items, err = c.svc.ListPagedByProject(*projectID, pageSize, offset)
-		if err != nil {
-			writeTaskListError(w, "list project tasks", err)
-			return
-		}
-		activeTotal, err = c.svc.CountByProject(*projectID)
-		if err != nil {
-			writeTaskListError(w, "count project tasks", err)
-			return
-		}
-	case mine:
-		items, err = c.svc.ListPagedByUser(pageSize, offset, user.ID)
-		if err != nil {
-			writeTaskListError(w, "list my tasks", err)
-			return
-		}
-		activeTotal, err = c.svc.CountByUser(user.ID)
-		if err != nil {
-			writeTaskListError(w, "count my tasks", err)
-			return
-		}
-	default:
-		items, err = c.svc.ListPaged(pageSize, offset)
-		if err != nil {
-			writeTaskListError(w, "list tasks", err)
-			return
-		}
-		activeTotal, err = c.svc.Count()
-		if err != nil {
-			writeTaskListError(w, "count tasks", err)
-			return
-		}
-	}
-
-	totalAll := activeTotal
-	if mine || projectID != nil {
-		totalAll, err = c.svc.Count()
-		if err != nil {
-			writeTaskListError(w, "count tasks", err)
-			return
-		}
-	}
-	totalMine := activeTotal
-	if !mine || projectID != nil {
-		totalMine, err = c.svc.CountByUser(user.ID)
-		if err != nil {
-			writeTaskListError(w, "count my tasks", err)
-			return
-		}
-	}
-	writeTaskPage(w, items, activeTotal, totalAll, totalMine, page, pageSize)
-}
-
-func writeTaskListError(w http.ResponseWriter, context string, err error) {
-	wrapped := fmt.Errorf("%s: %w", context, err)
-	if errors.Is(err, svc.ErrConflict) {
-		lib.WriteError(w, http.StatusConflict, wrapped)
+	pageData, err := c.svc.ListPage(pageSize, offset, user.ID, mine, projectID)
+	if err != nil {
+		writeTaskListError(w, err)
 		return
 	}
-	lib.WriteError(w, http.StatusInternalServerError, wrapped)
+	writeTaskPage(w, pageData, page, pageSize)
 }
 
-func writeTaskPage(w http.ResponseWriter, items []model.Task, total, totalAll, totalMine int64, page, pageSize int) {
+func writeTaskListError(w http.ResponseWriter, err error) {
+	if errors.Is(err, svc.ErrConflict) {
+		lib.WriteError(w, http.StatusConflict, errors.New(messageListConflict))
+		return
+	}
+	lib.WriteError(w, http.StatusInternalServerError, errors.New(messageInternal))
+}
+
+func writeTaskPage(w http.ResponseWriter, pageData model.TaskPage, page, pageSize int) {
 	totalPages := 0
-	if total > 0 {
-		totalPages = int((total + int64(pageSize) - 1) / int64(pageSize))
+	if pageData.Total > 0 {
+		totalPages = int((pageData.Total + int64(pageSize) - 1) / int64(pageSize))
 	}
 	lib.WriteJSON(w, http.StatusOK, dto.TaskPageDTO{
-		Items:      toDTOList(items),
-		Total:      total,
-		TotalAll:   totalAll,
-		TotalMine:  totalMine,
+		Items:      toDTOList(pageData.Items),
+		Total:      pageData.Total,
+		TotalAll:   pageData.TotalAll,
+		TotalMine:  pageData.TotalMine,
 		Page:       page,
 		PageSize:   pageSize,
 		TotalPages: totalPages,
@@ -212,7 +152,7 @@ func writeTaskPage(w http.ResponseWriter, items []model.Task, total, totalAll, t
 func (c *TasksController) handleGetByID(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidID))
 		return
 	}
 
@@ -225,7 +165,11 @@ func (c *TasksController) handleGetByID(w http.ResponseWriter, r *http.Request) 
 }
 
 func toDTO(m model.Task) dto.TaskDTO {
-	stockpileName := m.StockpileName
+	var stockpileName *string
+	if m.StockpileID != nil {
+		name := m.StockpileName
+		stockpileName = &name
+	}
 	return dto.TaskDTO{
 		ID:              m.ID,
 		Name:            m.Name,
@@ -238,7 +182,7 @@ func toDTO(m model.Task) dto.TaskDTO {
 		ItemCount:       m.ItemCount,
 		TargetItemCount: m.TargetItemCount,
 		StockpileID:     m.StockpileID,
-		StockpileName:   &stockpileName,
+		StockpileName:   stockpileName,
 		ProjectID:       m.ProjectID,
 	}
 }
@@ -282,13 +226,13 @@ func toUpdateModel(in dto.UpdateTaskInputDTO) model.UpdateTaskInput {
 func (c *TasksController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidID))
 		return
 	}
 
 	var in dto.UpdateTaskInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidBody))
 		return
 	}
 
@@ -303,13 +247,13 @@ func (c *TasksController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 func (c *TasksController) handleDeposit(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidID))
 		return
 	}
 
 	var in dto.DepositTaskInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidBody))
 		return
 	}
 
@@ -324,7 +268,7 @@ func (c *TasksController) handleDeposit(w http.ResponseWriter, r *http.Request) 
 func (c *TasksController) handleDelete(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidID))
 		return
 	}
 
@@ -338,12 +282,12 @@ func (c *TasksController) handleDelete(w http.ResponseWriter, r *http.Request) {
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):
-		lib.WriteError(w, http.StatusNotFound, err)
+		lib.WriteError(w, http.StatusNotFound, errors.New(messageNotFound))
 	case errors.Is(err, svc.ErrInvalidInput):
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidInput))
 	case errors.Is(err, svc.ErrConflict):
-		lib.WriteError(w, http.StatusConflict, err)
+		lib.WriteError(w, http.StatusConflict, errors.New(messageConflict))
 	default:
-		lib.WriteError(w, http.StatusInternalServerError, err)
+		lib.WriteError(w, http.StatusInternalServerError, errors.New(messageInternal))
 	}
 }

@@ -1,5 +1,7 @@
 package tasks
 
+const MaxItemCount int64 = 1_000_000_000
+
 type CreateTaskInput struct {
 	Name            string
 	Description     string
@@ -38,4 +40,11 @@ type Task struct {
 	StockpileName   string
 	Deleted         bool
 	ProjectID       *int64
+}
+
+type TaskPage struct {
+	Items     []Task
+	Total     int64
+	TotalAll  int64
+	TotalMine int64
 }

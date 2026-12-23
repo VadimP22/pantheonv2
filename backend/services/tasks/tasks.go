@@ -89,37 +89,55 @@ func hasStockpile(id *int64) bool {
 	return id != nil && *id > 0
 }
 
-func (s *TasksService) Create(in model.CreateTaskInput) (int64, error) {
+func validateCount(name string, value int64) error {
+	if value < 0 || value > model.MaxItemCount {
+		return fmt.Errorf("%w: %s out of range", ErrInvalidInput, name)
+	}
+	return nil
+}
+
+func (s *TasksService) Create(in model.CreateTaskInput) (model.Task, error) {
 	if strings.TrimSpace(in.Name) == "" {
-		return 0, fmt.Errorf("%w: name is required", ErrInvalidInput)
+		return model.Task{}, fmt.Errorf("%w: name is required", ErrInvalidInput)
+	}
+	if err := validateCount("item_count", in.ItemCount); err != nil {
+		return model.Task{}, err
+	}
+	if err := validateCount("target_item_count", in.TargetItemCount); err != nil {
+		return model.Task{}, err
+	}
+	if in.ProjectID != nil && *in.ProjectID < 1 {
+		return model.Task{}, fmt.Errorf("%w: project_id must be positive", ErrInvalidInput)
 	}
 
-	iconItemName := in.IconItemName
+	trimmedItemID := strings.TrimSpace(in.ItemID)
+	trimmedIcon := strings.TrimSpace(in.IconItemName)
+	finalIcon := trimmedIcon
 	if !in.IsCheckbox {
-		if strings.TrimSpace(in.ItemID) == "" {
-			return 0, fmt.Errorf("%w: item_id is required for resource tasks", ErrInvalidInput)
+		if trimmedItemID == "" {
+			return model.Task{}, fmt.Errorf("%w: item_id is required for resource tasks", ErrInvalidInput)
 		}
-		if err := s.ensureItemExists(strings.TrimSpace(in.ItemID)); err != nil {
-			return 0, err
+		if err := s.ensureItemExists(trimmedItemID); err != nil {
+			return model.Task{}, err
 		}
-		iconItemName = in.ItemID
 		if !hasStockpile(in.StockpileID) {
-			return 0, fmt.Errorf("%w: stockpile_id is required for resource tasks", ErrInvalidInput)
+			return model.Task{}, fmt.Errorf("%w: stockpile_id is required for resource tasks", ErrInvalidInput)
 		}
+		finalIcon = trimmedItemID
 	} else {
-		if strings.TrimSpace(in.IconItemName) == "" {
-			return 0, fmt.Errorf("%w: icon_item_name is required for checkbox tasks", ErrInvalidInput)
+		if trimmedIcon == "" {
+			return model.Task{}, fmt.Errorf("%w: icon_item_name is required for checkbox tasks", ErrInvalidInput)
 		}
-		if err := s.ensureItemExists(strings.TrimSpace(in.IconItemName)); err != nil {
-			return 0, err
+		if err := s.ensureItemExists(trimmedIcon); err != nil {
+			return model.Task{}, err
 		}
 	}
 
-	id, err := s.repo.CreateAtomic(in.Name, in.Description, iconItemName, in.IsCheckbox, false, in.ItemID, in.ItemCount, in.TargetItemCount, in.StockpileID, in.ProjectID)
+	created, err := s.repo.CreateAtomic(in.Name, in.Description, finalIcon, in.IsCheckbox, false, trimmedItemID, in.ItemCount, in.TargetItemCount, in.StockpileID, in.ProjectID)
 	if err != nil {
-		return 0, fmt.Errorf("create task: %w", mapRepoError(err))
+		return model.Task{}, fmt.Errorf("create task: %w", mapRepoError(err))
 	}
-	return id, nil
+	return created, nil
 }
 
 func (s *TasksService) GetByID(id int64) (model.Task, error) {
@@ -136,20 +154,12 @@ func (s *TasksService) GetByID(id int64) (model.Task, error) {
 	}
 }
 
-func (s *TasksService) ListPaged(limit, offset int) ([]model.Task, error) {
-	items, err := s.repo.ListPaged(limit, offset)
+func (s *TasksService) ListPage(limit, offset int, userID int64, mine bool, projectID *int64) (model.TaskPage, error) {
+	page, err := s.repo.ListPage(limit, offset, userID, mine, projectID)
 	if err != nil {
-		return nil, mapReadError(err)
+		return model.TaskPage{}, mapReadError(err)
 	}
-	return items, nil
-}
-
-func (s *TasksService) Count() (int64, error) {
-	n, err := s.repo.Count()
-	if err != nil {
-		return 0, mapReadError(err)
-	}
-	return n, nil
+	return page, nil
 }
 
 func (s *TasksService) Search(query string) ([]model.Task, error) {
@@ -158,54 +168,6 @@ func (s *TasksService) Search(query string) ([]model.Task, error) {
 		return nil, mapReadError(err)
 	}
 	return items, nil
-}
-
-func (s *TasksService) ListPagedByUser(limit, offset int, userID int64) ([]model.Task, error) {
-	items, err := s.repo.ListPagedByUser(limit, offset, userID)
-	if err != nil {
-		return nil, mapReadError(err)
-	}
-	return items, nil
-}
-
-func (s *TasksService) CountByUser(userID int64) (int64, error) {
-	n, err := s.repo.CountByUser(userID)
-	if err != nil {
-		return 0, mapReadError(err)
-	}
-	return n, nil
-}
-
-func (s *TasksService) ListPagedByProject(projectID int64, limit, offset int) ([]model.Task, error) {
-	items, err := s.repo.ListPagedByProject(projectID, limit, offset)
-	if err != nil {
-		return nil, mapReadError(err)
-	}
-	return items, nil
-}
-
-func (s *TasksService) ListPagedByProjectAndUser(projectID, userID int64, limit, offset int) ([]model.Task, error) {
-	items, err := s.repo.ListPagedByProjectAndUser(projectID, userID, limit, offset)
-	if err != nil {
-		return nil, mapReadError(err)
-	}
-	return items, nil
-}
-
-func (s *TasksService) CountByProject(projectID int64) (int64, error) {
-	n, err := s.repo.CountByProject(projectID)
-	if err != nil {
-		return 0, mapReadError(err)
-	}
-	return n, nil
-}
-
-func (s *TasksService) CountByProjectAndUser(projectID, userID int64) (int64, error) {
-	n, err := s.repo.CountByProjectAndUser(projectID, userID)
-	if err != nil {
-		return 0, mapReadError(err)
-	}
-	return n, nil
 }
 
 func (s *TasksService) Delete(id int64) error {
@@ -220,7 +182,7 @@ func (s *TasksService) Delete(id int64) error {
 }
 
 func (s *TasksService) Deposit(id int64, count int64) (model.Task, error) {
-	if count < 1 {
+	if count < 1 || count > model.MaxItemCount {
 		return model.Task{}, fmt.Errorf("tasks: deposit count %d: %w", count, ErrInvalidInput)
 	}
 	res, err := s.repo.Deposit(id, count)
@@ -234,32 +196,41 @@ func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, e
 	if !hasUpdateFields(in) {
 		return model.Task{}, ErrInvalidInput
 	}
-
-	if in.IsCheckbox != nil && !*in.IsCheckbox {
-		if in.ItemID == nil || strings.TrimSpace(*in.ItemID) == "" {
-			return model.Task{}, fmt.Errorf("%w: item_id is required for resource tasks", ErrInvalidInput)
-		}
-	}
-	if in.IsCheckbox != nil && *in.IsCheckbox {
-		if in.IconItemName == nil || strings.TrimSpace(*in.IconItemName) == "" {
-			return model.Task{}, fmt.Errorf("%w: icon_item_name is required for checkbox tasks", ErrInvalidInput)
-		}
-	}
-	if in.ItemID != nil && strings.TrimSpace(*in.ItemID) != "" {
-		if err := s.ensureItemExists(strings.TrimSpace(*in.ItemID)); err != nil {
-			return model.Task{}, err
-		}
-	}
-	if in.IconItemName != nil && strings.TrimSpace(*in.IconItemName) != "" {
-		if err := s.ensureItemExists(strings.TrimSpace(*in.IconItemName)); err != nil {
-			return model.Task{}, err
-		}
-	}
 	if in.Name != nil && strings.TrimSpace(*in.Name) == "" {
 		return model.Task{}, fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
+	if in.ItemCount != nil {
+		if err := validateCount("item_count", *in.ItemCount); err != nil {
+			return model.Task{}, err
+		}
+	}
+	if in.TargetItemCount != nil {
+		if err := validateCount("target_item_count", *in.TargetItemCount); err != nil {
+			return model.Task{}, err
+		}
+	}
 
-	updated, err := s.repo.UpdateAtomic(id, in)
+	normalized := in
+	if in.ItemID != nil {
+		v := strings.TrimSpace(*in.ItemID)
+		normalized.ItemID = &v
+		if v != "" {
+			if err := s.ensureItemExists(v); err != nil {
+				return model.Task{}, err
+			}
+		}
+	}
+	if in.IconItemName != nil {
+		v := strings.TrimSpace(*in.IconItemName)
+		normalized.IconItemName = &v
+		if v != "" {
+			if err := s.ensureItemExists(v); err != nil {
+				return model.Task{}, err
+			}
+		}
+	}
+
+	updated, err := s.repo.UpdateAtomic(id, normalized)
 	if err != nil {
 		return model.Task{}, mapRepoError(err)
 	}
@@ -280,7 +251,7 @@ func mapRepoError(err error) error {
 	switch {
 	case errors.Is(err, sql.ErrNoRows), errors.Is(err, repo.ErrNotFound):
 		return fmt.Errorf("%w: %v", ErrNotFound, err)
-	case errors.Is(err, repo.ErrInvalidInput), errors.Is(err, repo.ErrNoUpdateFields):
+	case errors.Is(err, repo.ErrInvalidInput):
 		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	case errors.Is(err, repo.ErrConflict):
 		return fmt.Errorf("%w: %v", ErrConflict, err)

@@ -3,6 +3,8 @@ package tasks
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -51,10 +53,21 @@ func applyConcurrentTasksMigrations(t *testing.T, db *sql.DB) {
 	}
 }
 
-func openConcurrentTasksDB(t *testing.T) (string, *sql.DB) {
+func sqliteTestDSN(path string, busyTimeoutMS int, wal bool) string {
+	values := url.Values{}
+	values.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeoutMS))
+	values.Add("_pragma", "foreign_keys(ON)")
+	if wal {
+		values.Add("_pragma", "journal_mode(WAL)")
+	}
+	values.Set("_txlock", "immediate")
+	return path + "?" + values.Encode()
+}
+
+func openConcurrentTasksDB(t *testing.T, busyTimeoutMS int, wal bool) (string, *sql.DB) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "concurrent.db")
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteTestDSN(path, busyTimeoutMS, wal))
 	if err != nil {
 		t.Fatalf("открыть БД: %v", err)
 	}
@@ -65,9 +78,9 @@ func openConcurrentTasksDB(t *testing.T) (string, *sql.DB) {
 	return path, db
 }
 
-func openConcurrentTasksHandle(t *testing.T, path string) *sql.DB {
+func openConcurrentTasksHandle(t *testing.T, path string, busyTimeoutMS int, wal bool) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteTestDSN(path, busyTimeoutMS, wal))
 	if err != nil {
 		t.Fatalf("открыть дополнительную БД: %v", err)
 	}
@@ -84,7 +97,7 @@ func newConcurrentTasksService(db *sql.DB) *TasksService {
 }
 
 func TestConcurrentTaskDepositAndUpdateFileDB(t *testing.T) {
-	path, admin := openConcurrentTasksDB(t)
+	path, admin := openConcurrentTasksDB(t, 5000, true)
 	seedItem(t, admin, "minecraft:stick")
 	sp := seedStockpile(t, admin)
 	taskID := insertTaskRaw(t, admin, 0, "minecraft:stick", &sp, 0)
@@ -96,7 +109,7 @@ func TestConcurrentTaskDepositAndUpdateFileDB(t *testing.T) {
 	const handles = 4
 	svcs := make([]*TasksService, handles)
 	for i := 0; i < handles; i++ {
-		svcs[i] = newConcurrentTasksService(openConcurrentTasksHandle(t, path))
+		svcs[i] = newConcurrentTasksService(openConcurrentTasksHandle(t, path, 5000, true))
 	}
 
 	const goroutines = 20
@@ -167,7 +180,7 @@ func TestConcurrentTaskDepositAndUpdateFileDB(t *testing.T) {
 }
 
 func TestConcurrentTaskUpdateAndStockpileDeleteFileDB(t *testing.T) {
-	path, admin := openConcurrentTasksDB(t)
+	path, admin := openConcurrentTasksDB(t, 5000, true)
 	seedItem(t, admin, "minecraft:stick")
 	sp := seedStockpile(t, admin)
 	resourceTaskID := insertTaskRaw(t, admin, 0, "minecraft:stick", &sp, 0)
@@ -177,7 +190,7 @@ func TestConcurrentTaskUpdateAndStockpileDeleteFileDB(t *testing.T) {
 	taskSvcs := make([]*TasksService, handles)
 	spSvcs := make([]*svcstockpiles.StockpilesService, handles)
 	for i := 0; i < handles; i++ {
-		db := openConcurrentTasksHandle(t, path)
+		db := openConcurrentTasksHandle(t, path, 5000, true)
 		taskSvcs[i] = newConcurrentTasksService(db)
 		spSvcs[i] = svcstockpiles.New(sprepo.New(db))
 	}
@@ -245,7 +258,7 @@ func TestConcurrentTaskUpdateAndStockpileDeleteFileDB(t *testing.T) {
 }
 
 func TestConcurrentTaskCreateWithProjectAndDeleteFileDB(t *testing.T) {
-	path, admin := openConcurrentTasksDB(t)
+	path, admin := openConcurrentTasksDB(t, 5000, true)
 	seedItem(t, admin, "minecraft:stick")
 	const old = "2000-01-01T00:00:00Z"
 	res, err := admin.Exec(
@@ -259,11 +272,21 @@ func TestConcurrentTaskCreateWithProjectAndDeleteFileDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("id проекта: %v", err)
 	}
+	userRes, err := admin.Exec(
+		"INSERT INTO users (nickname, password_hash, created_at) VALUES ('neo', 'x', '2026-01-01T00:00:00Z')",
+	)
+	if err != nil {
+		t.Fatalf("засеять пользователя: %v", err)
+	}
+	userID, err := userRes.LastInsertId()
+	if err != nil {
+		t.Fatalf("id пользователя: %v", err)
+	}
 
 	const handles = 4
 	svcs := make([]*TasksService, handles)
 	for i := 0; i < handles; i++ {
-		svcs[i] = newConcurrentTasksService(openConcurrentTasksHandle(t, path))
+		svcs[i] = newConcurrentTasksService(openConcurrentTasksHandle(t, path, 5000, true))
 	}
 
 	const count = 12
@@ -276,7 +299,7 @@ func TestConcurrentTaskCreateWithProjectAndDeleteFileDB(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			id, err := svcs[i%handles].Create(model.CreateTaskInput{
+			createdTask, err := svcs[i%handles].Create(model.CreateTaskInput{
 				Name:         "задача",
 				IsCheckbox:   true,
 				IconItemName: "minecraft:stick",
@@ -286,7 +309,7 @@ func TestConcurrentTaskCreateWithProjectAndDeleteFileDB(t *testing.T) {
 				errs <- err
 				return
 			}
-			ids <- id
+			ids <- createdTask.ID
 		}(i)
 	}
 	close(start)
@@ -320,7 +343,7 @@ func TestConcurrentTaskCreateWithProjectAndDeleteFileDB(t *testing.T) {
 	}
 
 	for _, id := range created {
-		if _, err := admin.Exec("INSERT INTO task_participants (task_id, user_id) VALUES (?, ?)", id, int64(7)); err != nil {
+		if _, err := admin.Exec("INSERT INTO task_participants (task_id, user_id) VALUES (?, ?)", id, userID); err != nil {
 			t.Fatalf("добавить участника: %v", err)
 		}
 	}

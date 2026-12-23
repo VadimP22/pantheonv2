@@ -213,3 +213,39 @@ func TestTasksStockpileNameResponse(t *testing.T) {
 	emptyName := decode[dto.TaskDTO](t, rec)
 	requireStockpileName(t, emptyName.StockpileName, "")
 }
+
+func TestTasksStockpileNameNilWithoutStockpile(t *testing.T) {
+	mux, db := newTestMux(t)
+	insertItem(t, db, "minecraft:stick", "Палка")
+
+	rec := do(t, mux, http.MethodPost, "/api/tasks",
+		`{"name":"Чек","is_checkbox":true,"icon_item_name":"minecraft:stick"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("статус = %d, ожидается 201", rec.Code)
+	}
+	created := decode[dto.TaskDTO](t, rec)
+	if created.StockpileID != nil || created.StockpileName != nil {
+		t.Fatalf("created = %+v, ожидаются nil stockpile_id и stockpile_name", created)
+	}
+
+	rec = do(t, mux, http.MethodGet, "/api/tasks/"+itoa(created.ID), "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус GET = %d", rec.Code)
+	}
+	got := decode[dto.TaskDTO](t, rec)
+	if got.StockpileID != nil || got.StockpileName != nil {
+		t.Fatalf("got = %+v, ожидаются nil stockpile_id и stockpile_name", got)
+	}
+
+	rec = doAs(t, mux, authmodel.User{ID: 1, Nickname: "neo"}, http.MethodGet, "/api/tasks", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("статус списка = %d", rec.Code)
+	}
+	page := decode[dto.TaskPageDTO](t, rec)
+	if len(page.Items) != 1 {
+		t.Fatalf("len(items) = %d, ожидается 1", len(page.Items))
+	}
+	if page.Items[0].StockpileID != nil || page.Items[0].StockpileName != nil {
+		t.Fatalf("item = %+v, ожидаются nil stockpile_id и stockpile_name", page.Items[0])
+	}
+}

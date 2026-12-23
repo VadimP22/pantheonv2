@@ -16,11 +16,10 @@ var ErrConflict = errors.New("tasks: conflict")
 var errTxState = errors.New("tasks: transaction state uncertain")
 
 const (
-	busyTimeoutMillis = 1000
-	maxAttempts       = 5
-	baseBackoff       = 10 * time.Millisecond
-	maxBackoff        = 100 * time.Millisecond
-	sqliteBaseMask    = 0xff
+	maxAttempts    = 5
+	baseBackoff    = 10 * time.Millisecond
+	maxBackoff     = 100 * time.Millisecond
+	sqliteBaseMask = 0xff
 )
 
 func withConn(db *sql.DB, fn func(*sql.Conn) error) error {
@@ -42,16 +41,70 @@ func withConn(db *sql.DB, fn func(*sql.Conn) error) error {
 	return fmt.Errorf("%w: %v", ErrConflict, lastErr)
 }
 
-func runConnOnce(db *sql.DB, fn func(*sql.Conn) error) (err error) {
+func runConnOnce(db *sql.DB, fn func(*sql.Conn) error) error {
 	conn, err := db.Conn(context.Background())
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeoutMillis)); err != nil {
+	return fn(conn)
+}
+
+func withReadTx(db *sql.DB, fn func(*sql.Conn) error) error {
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(backoff(attempt))
+		}
+		err := runReadTx(db, fn)
+		if err == nil {
+			return nil
+		}
+		if isBusyError(err) {
+			lastErr = err
+			continue
+		}
 		return err
 	}
-	return fn(conn)
+	return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+}
+
+func runReadTx(db *sql.DB, fn func(*sql.Conn) error) (err error) {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
+		return err
+	}
+
+	txActive := true
+	defer func() {
+		if r := recover(); r != nil {
+			if txActive {
+				if rbErr := rollback(ctx, conn); rbErr != nil {
+					discardConn(conn)
+				}
+				txActive = false
+			}
+			panic(r)
+		}
+		if !txActive {
+			return
+		}
+		if rbErr := rollback(ctx, conn); rbErr != nil {
+			discardConn(conn)
+			if err == nil {
+				err = fmt.Errorf("rollback read transaction: %w", rbErr)
+			}
+		}
+		txActive = false
+	}()
+
+	err = fn(conn)
+	return err
 }
 
 func withTx(db *sql.DB, fn func(*sql.Conn) error) error {
@@ -86,9 +139,6 @@ func runTx(db *sql.DB, fn func(*sql.Conn) error) (err error) {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeoutMillis)); err != nil {
-		return err
-	}
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
