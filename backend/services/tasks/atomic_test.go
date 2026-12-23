@@ -3,6 +3,7 @@ package tasks
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -302,8 +303,18 @@ func TestDepositTrimmedLegacyAndAtomic(t *testing.T) {
 			t.Fatalf("создать триггер: %v", err)
 		}
 
-		if _, err := e.svc.Deposit(taskID, 4); err == nil {
+		_, err := e.svc.Deposit(taskID, 4)
+		if err == nil {
 			t.Fatal("ожидалась ошибка транзакции")
+		}
+		if !strings.Contains(err.Error(), "tasks: deposit") {
+			t.Fatalf("err = %v, ожидается контекст tasks: deposit", err)
+		}
+		if !strings.Contains(err.Error(), "boom") {
+			t.Fatalf("err = %v, ожидается причина boom", err)
+		}
+		if errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) {
+			t.Fatalf("err = %v не должен маппиться в sentinel", err)
 		}
 		var resources int
 		var count int64
