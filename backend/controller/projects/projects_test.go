@@ -57,6 +57,29 @@ func jsonBody(t *testing.T, value any) string {
 	return string(data)
 }
 
+func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder, want string) {
+	t.Helper()
+
+	body := decode[map[string]string](t, rec)
+	if len(body) != 1 || body["error"] != want {
+		t.Fatalf("тело ошибки = %v, ожидается error=%q", body, want)
+	}
+}
+
+func decodeErrorMessage(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+
+	body := decode[map[string]string](t, rec)
+	if len(body) != 1 {
+		t.Fatalf("тело ошибки = %v, ожидается одно поле error", body)
+	}
+	msg, ok := body["error"]
+	if !ok {
+		t.Fatalf("в теле нет ключа error: %v", body)
+	}
+	return msg
+}
+
 func getProjectVersion(t *testing.T, h http.Handler, id int64) string {
 	t.Helper()
 
@@ -133,6 +156,7 @@ func TestProjectsListBadQuery(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 	}
+	assertErrorBody(t, rec, "некорректные параметры запроса")
 }
 
 func TestProjectsCreate(t *testing.T) {
@@ -162,6 +186,7 @@ func TestProjectsCreate(t *testing.T) {
 		body string
 	}{
 		{"пустое имя", `{"name":"","priority":1}`},
+		{"пробельное имя", `{"name":"   ","priority":1}`},
 		{"priority=0", `{"name":"x","priority":0}`},
 		{"priority=4", `{"name":"x","priority":4}`},
 	}
@@ -173,6 +198,7 @@ func TestProjectsCreate(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 			}
+			assertErrorBody(t, rec, "некорректные данные проекта")
 		})
 	}
 
@@ -182,6 +208,7 @@ func TestProjectsCreate(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		assertErrorBody(t, rec, "некорректное тело запроса")
 	})
 }
 
@@ -204,6 +231,10 @@ func TestProjectsGetByID(t *testing.T) {
 		rec := do(t, mux, http.MethodGet, "/api/projects/999", "")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+		msg := decodeErrorMessage(t, rec)
+		if msg != "проект не найден" || !strings.Contains(msg, "не найден") {
+			t.Fatalf("error = %q, ожидается %q с подстрокой %q", msg, "проект не найден", "не найден")
 		}
 	})
 
@@ -312,18 +343,18 @@ func TestProjectsDatabaseErrors(t *testing.T) {
 
 func TestWriteServiceError(t *testing.T) {
 	tests := []struct {
-		name      string
-		err       error
-		want      int
-		wantError string
-		forbidden []string
+		name        string
+		err         error
+		want        int
+		wantMessage string
+		forbidden   []string
 	}{
-		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "projects: not found", nil},
-		{"обёрнутое не найдено", fmt.Errorf("%w: detail", svc.ErrNotFound), http.StatusNotFound, "projects: not found", nil},
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "projects: invalid input", nil},
-		{"обёрнутый невалидный ввод", fmt.Errorf("%w: detail", svc.ErrInvalidInput), http.StatusBadRequest, "projects: invalid input", nil},
-		{"конфликт", svc.ErrConflict, http.StatusConflict, "projects: conflict", nil},
-		{"обёрнутый конфликт", fmt.Errorf("%w: detail", svc.ErrConflict), http.StatusConflict, "projects: conflict", nil},
+		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "проект не найден", nil},
+		{"обёрнутое не найдено", fmt.Errorf("%w: detail", svc.ErrNotFound), http.StatusNotFound, "проект не найден", []string{"detail", "projects:"}},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "некорректные данные проекта", nil},
+		{"обёрнутый невалидный ввод", fmt.Errorf("%w: detail", svc.ErrInvalidInput), http.StatusBadRequest, "некорректные данные проекта", []string{"detail", "projects:"}},
+		{"конфликт", svc.ErrConflict, http.StatusConflict, "конфликт версий проекта", nil},
+		{"обёрнутый конфликт", fmt.Errorf("%w: detail", svc.ErrConflict), http.StatusConflict, "конфликт версий проекта", []string{"detail", "projects:"}},
 		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, "internal error", []string{"boom"}},
 		{"sql-подобная", errors.New("SQLITE_ERROR: no such table: projects"), http.StatusInternalServerError, "internal error", []string{"SQLITE", "SQL", "no such table"}},
 	}
@@ -336,10 +367,7 @@ func TestWriteServiceError(t *testing.T) {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
 			}
 			raw := rec.Body.String()
-			body := decode[map[string]string](t, rec)
-			if len(body) != 1 || body["error"] != tc.wantError {
-				t.Fatalf("тело = %v, ожидается error=%q", body, tc.wantError)
-			}
+			assertErrorBody(t, rec, tc.wantMessage)
 			for _, forbidden := range tc.forbidden {
 				if strings.Contains(raw, forbidden) {
 					t.Fatalf("в теле найдено %q: %q", forbidden, raw)
@@ -416,14 +444,16 @@ func TestProjectsUpdate(t *testing.T) {
 	})
 
 	tests := []struct {
-		name string
-		body string
+		name        string
+		body        string
+		wantMessage string
 	}{
-		{"пустое тело", `{}`},
-		{"пустое имя", `{"name":""}`},
-		{"priority=0", `{"priority":0}`},
-		{"priority=4", `{"priority":4}`},
-		{"битый json", `{`},
+		{"пустое тело", `{}`, projectsInvalidInputMessage},
+		{"пустое имя", `{"name":""}`, projectsInvalidInputMessage},
+		{"пробельное имя", `{"name":"   "}`, projectsInvalidInputMessage},
+		{"priority=0", `{"priority":0}`, projectsInvalidInputMessage},
+		{"priority=4", `{"priority":4}`, projectsInvalidInputMessage},
+		{"битый json", `{`, projectsInvalidBodyMessage},
 	}
 
 	for _, tc := range tests {
@@ -434,6 +464,7 @@ func TestProjectsUpdate(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 			}
+			assertErrorBody(t, rec, tc.wantMessage)
 		})
 	}
 
@@ -443,6 +474,7 @@ func TestProjectsUpdate(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		assertErrorBody(t, rec, "некорректный идентификатор проекта")
 	})
 
 	t.Run("не найден", func(t *testing.T) {
@@ -451,7 +483,25 @@ func TestProjectsUpdate(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		msg := decodeErrorMessage(t, rec)
+		if msg != "проект не найден" || !strings.Contains(msg, "не найден") {
+			t.Fatalf("error = %q, ожидается %q с подстрокой %q", msg, "проект не найден", "не найден")
+		}
 	})
+}
+
+func TestProjectsInternalErrorBody(t *testing.T) {
+	mux, db := newTestMux(t)
+	id := insertProject(t, db, "Проект")
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	rec := do(t, mux, http.MethodGet, "/api/projects/"+itoa(id), "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+	}
+	assertErrorBody(t, rec, "internal error")
 }
 
 func TestProjectsReplaceTasks(t *testing.T) {
@@ -545,12 +595,13 @@ func TestProjectsReplaceTasks(t *testing.T) {
 	})
 
 	tests := []struct {
-		name string
-		body string
+		name        string
+		body        string
+		wantMessage string
 	}{
-		{"без task_ids", `{}`},
-		{"task_ids null", `{"task_ids":null}`},
-		{"битый json", `{`},
+		{"без task_ids", `{}`, projectsInvalidInputMessage},
+		{"task_ids null", `{"task_ids":null}`, projectsInvalidInputMessage},
+		{"битый json", `{`, projectsInvalidBodyMessage},
 	}
 
 	for _, tc := range tests {
@@ -561,6 +612,7 @@ func TestProjectsReplaceTasks(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 			}
+			assertErrorBody(t, rec, tc.wantMessage)
 		})
 	}
 
@@ -570,6 +622,7 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		assertErrorBody(t, rec, projectsInvalidIDMessage)
 	})
 
 	t.Run("несуществующий проект", func(t *testing.T) {
@@ -578,6 +631,7 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
+		assertErrorBody(t, rec, projectsNotFoundMessage)
 	})
 
 	t.Run("задача другого проекта", func(t *testing.T) {
@@ -593,6 +647,7 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		assertErrorBody(t, rec, projectsInvalidInputMessage)
 	})
 
 	t.Run("неизвестная задача", func(t *testing.T) {
@@ -604,6 +659,7 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		assertErrorBody(t, rec, projectsInvalidInputMessage)
 	})
 
 	t.Run("удалённая задача", func(t *testing.T) {
@@ -616,6 +672,7 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		assertErrorBody(t, rec, projectsInvalidInputMessage)
 	})
 
 	t.Run("без expected_version", func(t *testing.T) {
@@ -627,6 +684,7 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
+		assertErrorBody(t, rec, projectsInvalidInputMessage)
 	})
 
 	t.Run("устаревшая версия", func(t *testing.T) {
@@ -647,9 +705,10 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
-		if body := rec.Body.String(); strings.Contains(body, "SQLITE") || strings.Contains(body, "UNIQUE") || !strings.Contains(body, "projects: conflict") {
+		if body := rec.Body.String(); strings.Contains(body, "SQLITE") || strings.Contains(body, "UNIQUE") || strings.Contains(body, "projects: conflict") {
 			t.Fatalf("неожиданное тело конфликта: %s", body)
 		}
+		assertErrorBody(t, rec, "конфликт версий проекта")
 		if countProjectTaskLinks(t, db, id) != 2 {
 			t.Fatalf("связей = %d, ожидается 2", countProjectTaskLinks(t, db, id))
 		}
@@ -751,9 +810,10 @@ func TestProjectsCombinedUpdate(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
-		if body := rec.Body.String(); strings.Contains(body, "SQLITE") || !strings.Contains(body, "projects: conflict") {
+		if body := rec.Body.String(); strings.Contains(body, "SQLITE") || strings.Contains(body, "UNIQUE") || strings.Contains(body, "projects: conflict") {
 			t.Fatalf("неожиданное тело конфликта: %s", body)
 		}
+		assertErrorBody(t, rec, "конфликт версий проекта")
 		var name, description string
 		if err := db.QueryRow("SELECT name, description FROM projects WHERE id = ?", id).Scan(&name, &description); err != nil {
 			t.Fatalf("прочитать проект: %v", err)
@@ -792,6 +852,7 @@ func TestProjectsCombinedUpdate(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
+		assertErrorBody(t, rec, "конфликт версий проекта")
 		var name string
 		if err := db.QueryRow("SELECT name FROM projects WHERE id = ?", id).Scan(&name); err != nil {
 			t.Fatalf("прочитать имя: %v", err)

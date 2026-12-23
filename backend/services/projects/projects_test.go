@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	sqlitemigrate "github.com/golang-migrate/migrate/v4/database/sqlite"
@@ -24,15 +27,22 @@ func newService(t *testing.T) *ProjectsService {
 	return New(repo.New(testdb.New(t)))
 }
 
-func newFileService(t *testing.T) (*ProjectsService, *sql.DB) {
+func testBusyDSN(path string, timeoutMS int) string {
+	values := url.Values{}
+	values.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", timeoutMS))
+	return path + "?" + values.Encode()
+}
+
+func newFileServiceWithBusyTimeout(t *testing.T, timeoutMS int) (*ProjectsService, *sql.DB) {
 	t.Helper()
 
 	dbPath := filepath.Join(t.TempDir(), "projects.db")
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := sql.Open("sqlite", testBusyDSN(dbPath, timeoutMS))
 	if err != nil {
 		t.Fatalf("открыть файловую sqlite: %v", err)
 	}
 	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
 	t.Cleanup(func() {
 		_ = db.Close()
 	})
@@ -92,12 +102,35 @@ func TestCreateValidation(t *testing.T) {
 	}
 }
 
-func TestCreateWhitespaceNameAccepted(t *testing.T) {
+func TestCreateWhitespaceNameRejected(t *testing.T) {
 	svc := newService(t)
 
-	if _, err := svc.Create(model.CreateProjectInput{Name: "   ", Priority: 1}); err != nil {
-		t.Fatalf("Create с пробельным именем вернул ошибку: %v", err)
+	cases := []struct {
+		name  string
+		value string
+	}{
+		{"пробелы", "   "},
+		{"табуляция", "\t"},
+		{"перевод строки", "\n"},
 	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := svc.Create(model.CreateProjectInput{Name: tc.value, Priority: 1}); !errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("Create с пробельным именем: err = %v, ожидается ErrInvalidInput", err)
+			}
+		})
+	}
+
+	t.Run("имя с пробелами вокруг сохраняется без изменений", func(t *testing.T) {
+		created, err := svc.Create(model.CreateProjectInput{Name: "  Проект  ", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if created.Name != "  Проект  " {
+			t.Fatalf("Name = %q, ожидается %q", created.Name, "  Проект  ")
+		}
+	})
 }
 
 func TestCreateWithVersionService(t *testing.T) {
@@ -222,11 +255,86 @@ func TestLinkTaskDuplicate(t *testing.T) {
 	if err := svc.LinkTask(p1.ID, taskID); err != nil {
 		t.Fatalf("первый LinkTask: %v", err)
 	}
-	if err := svc.LinkTask(p1.ID, taskID); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("повторный LinkTask: ожидалась ErrInvalidInput, получено %v", err)
+	if err := svc.LinkTask(p1.ID, taskID); !errors.Is(err, ErrInvalidInput) || !errors.Is(err, repo.ErrTaskAlreadyLinked) {
+		t.Fatalf("повторный LinkTask: err = %v, ожидаются ErrInvalidInput и ErrTaskAlreadyLinked", err)
 	}
-	if err := svc.LinkTask(p2.ID, taskID); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("LinkTask в другой проект: ожидалась ErrInvalidInput, получено %v", err)
+	if err := svc.LinkTask(p2.ID, taskID); !errors.Is(err, ErrInvalidInput) || !errors.Is(err, repo.ErrTaskInAnotherProject) {
+		t.Fatalf("LinkTask в другой проект: err = %v, ожидаются ErrInvalidInput и ErrTaskInAnotherProject", err)
+	}
+}
+
+func TestLinkTaskValidation(t *testing.T) {
+	t.Run("несуществующая задача", func(t *testing.T) {
+		svc, _ := newServiceWithDB(t)
+		created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+
+		if err := svc.LinkTask(created.ID, 999); !errors.Is(err, ErrInvalidInput) || !errors.Is(err, repo.ErrTaskNotFound) {
+			t.Fatalf("err = %v, ожидаются ErrInvalidInput и ErrTaskNotFound", err)
+		}
+		got, err := svc.GetByID(created.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.TaskCount != 0 {
+			t.Fatalf("TaskCount = %d, ожидается 0", got.TaskCount)
+		}
+	})
+
+	t.Run("удалённая задача", func(t *testing.T) {
+		svc, db := newServiceWithDB(t)
+		created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		deleted := seedTaskWithCounts(t, db, 0, 0, true)
+
+		if err := svc.LinkTask(created.ID, deleted); !errors.Is(err, ErrInvalidInput) || !errors.Is(err, repo.ErrTaskNotFound) {
+			t.Fatalf("err = %v, ожидаются ErrInvalidInput и ErrTaskNotFound", err)
+		}
+		got, err := svc.GetByID(created.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.TaskCount != 0 {
+			t.Fatalf("TaskCount = %d, ожидается 0", got.TaskCount)
+		}
+	})
+
+	t.Run("несуществующий проект", func(t *testing.T) {
+		svc, db := newServiceWithDB(t)
+		taskID := seedTaskWithCounts(t, db, 0, 0, false)
+
+		if err := svc.LinkTask(999, taskID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("err = %v, ожидается ErrNotFound", err)
+		}
+	})
+}
+
+func TestLinkTaskClosedDBReturnsPromptly(t *testing.T) {
+	db := testdb.New(t)
+	svc := New(repo.New(db))
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- svc.LinkTask(1, 1)
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("LinkTask на закрытой БД не вернул ошибку")
+		}
+		if errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) {
+			t.Fatalf("err = %v, ожидается непредвиденная ошибка", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("LinkTask завис на закрытой БД")
 	}
 }
 
@@ -250,6 +358,14 @@ func TestSearchPropagatesResults(t *testing.T) {
 	if len(items) != 1 || items[0].ID != created.ID || items[0].Name != "Альфа" ||
 		items[0].Description != "описание" || items[0].IconID != "minecraft:chest" || items[0].Priority != 2 {
 		t.Fatalf("Search = %+v, ожидается проект %+v", items, created)
+	}
+
+	trimmed, err := svc.Search("  альфа  ")
+	if err != nil {
+		t.Fatalf("Search с пробелами: %v", err)
+	}
+	if len(trimmed) != 1 || trimmed[0].ID != created.ID {
+		t.Fatalf("Search(\"  альфа  \") = %+v, ожидается проект %d", trimmed, created.ID)
 	}
 
 	empty, err := svc.Search("нет-такого")
@@ -321,22 +437,22 @@ func TestUpdateValidation(t *testing.T) {
 	}
 }
 
-func TestUpdateWhitespaceNameAllowed(t *testing.T) {
+func TestUpdateWhitespaceNameRejected(t *testing.T) {
 	svc := newService(t)
 	created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
-	if _, err := svc.Update(created.ID, model.UpdateProjectInput{Name: ptr("   ")}); err != nil {
-		t.Fatalf("Update с пробельным именем вернул ошибку: %v", err)
+	if _, err := svc.Update(created.ID, model.UpdateProjectInput{Name: ptr("   ")}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("Update с пробельным именем: err = %v, ожидается ErrInvalidInput", err)
 	}
 	got, err := svc.GetByID(created.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
-	if got.Name != "   " {
-		t.Fatalf("Name = %q, ожидается пробельное имя", got.Name)
+	if got.Name != "проект" {
+		t.Fatalf("Name = %q, ожидается исходное имя", got.Name)
 	}
 }
 
@@ -469,8 +585,8 @@ func TestReplaceTasks(t *testing.T) {
 			t.Fatalf("LinkTask: %v", err)
 		}
 
-		if _, err := svc.ReplaceTasks(created.ID, []int64{999}); !errors.Is(err, ErrInvalidInput) {
-			t.Fatalf("err = %v, ожидается ErrInvalidInput", err)
+		if _, err := svc.ReplaceTasks(created.ID, []int64{999}); !errors.Is(err, ErrInvalidInput) || !errors.Is(err, repo.ErrTaskNotFound) {
+			t.Fatalf("err = %v, ожидаются ErrInvalidInput и ErrTaskNotFound", err)
 		}
 		got, err := svc.GetByID(created.ID)
 		if err != nil {
@@ -489,8 +605,8 @@ func TestReplaceTasks(t *testing.T) {
 		}
 		deleted := seedTaskWithCounts(t, db, 0, 0, true)
 
-		if _, err := svc.ReplaceTasks(created.ID, []int64{deleted}); !errors.Is(err, ErrInvalidInput) {
-			t.Fatalf("err = %v, ожидается ErrInvalidInput", err)
+		if _, err := svc.ReplaceTasks(created.ID, []int64{deleted}); !errors.Is(err, ErrInvalidInput) || !errors.Is(err, repo.ErrTaskNotFound) {
+			t.Fatalf("err = %v, ожидаются ErrInvalidInput и ErrTaskNotFound", err)
 		}
 	})
 
@@ -513,8 +629,8 @@ func TestReplaceTasks(t *testing.T) {
 			t.Fatalf("LinkTask p2: %v", err)
 		}
 
-		if _, err := svc.ReplaceTasks(p1.ID, []int64{a, foreign}); !errors.Is(err, ErrInvalidInput) {
-			t.Fatalf("err = %v, ожидается ErrInvalidInput", err)
+		if _, err := svc.ReplaceTasks(p1.ID, []int64{a, foreign}); !errors.Is(err, ErrInvalidInput) || !errors.Is(err, repo.ErrTaskInAnotherProject) {
+			t.Fatalf("err = %v, ожидаются ErrInvalidInput и ErrTaskInAnotherProject", err)
 		}
 		got1, err := svc.GetByID(p1.ID)
 		if err != nil {
@@ -626,15 +742,15 @@ func TestSaveServiceValidationAndConflict(t *testing.T) {
 		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{Description: ptr("новое")}, &[]int64{a}, &version); err != nil {
 			t.Fatalf("первый Save: %v", err)
 		}
-		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{Description: ptr("второе")}, &[]int64{}, &version); !errors.Is(err, ErrConflict) {
-			t.Fatalf("устаревшая версия err = %v, ожидается ErrConflict", err)
+		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{Description: ptr("второе")}, &[]int64{}, &version); !errors.Is(err, ErrConflict) || !errors.Is(err, repo.ErrVersionConflict) {
+			t.Fatalf("устаревшая версия err = %v, ожидаются ErrConflict и ErrVersionConflict", err)
 		}
 		_, currentVersion, err := svc.GetByIDWithVersion(created.ID)
 		if err != nil {
 			t.Fatalf("GetByIDWithVersion: %v", err)
 		}
-		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{Description: ptr("третье")}, &[]int64{999}, &currentVersion); !errors.Is(err, ErrInvalidInput) {
-			t.Fatalf("неизвестная задача err = %v, ожидается ErrInvalidInput", err)
+		if _, _, err := svc.Save(created.ID, model.UpdateProjectInput{Description: ptr("третье")}, &[]int64{999}, &currentVersion); !errors.Is(err, ErrInvalidInput) || !errors.Is(err, repo.ErrTaskNotFound) {
+			t.Fatalf("неизвестная задача err = %v, ожидаются ErrInvalidInput и ErrTaskNotFound", err)
 		}
 		got, err := svc.GetByID(created.ID)
 		if err != nil {
@@ -658,7 +774,7 @@ func TestSaveServiceValidationAndConflict(t *testing.T) {
 }
 
 func TestLegacyConflictMapping(t *testing.T) {
-	svc, db := newFileService(t)
+	svc, db := newFileServiceWithBusyTimeout(t, 50)
 	created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -673,14 +789,14 @@ func TestLegacyConflictMapping(t *testing.T) {
 	if _, err := conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
 		t.Fatalf("BEGIN IMMEDIATE: %v", err)
 	}
-	if _, err := svc.Update(created.ID, model.UpdateProjectInput{Name: ptr("новое")}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("Update err = %v, ожидается ErrConflict", err)
+	if _, err := svc.Update(created.ID, model.UpdateProjectInput{Name: ptr("новое")}); !errors.Is(err, ErrConflict) || !errors.Is(err, repo.ErrConcurrentUpdate) {
+		t.Fatalf("Update err = %v, ожидаются ErrConflict и ErrConcurrentUpdate", err)
 	}
-	if _, err := svc.ReplaceTasks(created.ID, []int64{}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("ReplaceTasks err = %v, ожидается ErrConflict", err)
+	if _, err := svc.ReplaceTasks(created.ID, []int64{}); !errors.Is(err, ErrConflict) || !errors.Is(err, repo.ErrConcurrentUpdate) {
+		t.Fatalf("ReplaceTasks err = %v, ожидаются ErrConflict и ErrConcurrentUpdate", err)
 	}
-	if err := svc.LinkTask(created.ID, taskID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("LinkTask err = %v, ожидается ErrConflict", err)
+	if err := svc.LinkTask(created.ID, taskID); !errors.Is(err, ErrConflict) || !errors.Is(err, repo.ErrConcurrentUpdate) {
+		t.Fatalf("LinkTask err = %v, ожидаются ErrConflict и ErrConcurrentUpdate", err)
 	}
 	if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
 		t.Fatalf("ROLLBACK: %v", err)

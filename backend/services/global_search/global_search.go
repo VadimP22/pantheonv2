@@ -3,6 +3,7 @@ package global_search
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	model "backend/model/global_search"
@@ -25,6 +26,8 @@ const (
 	kindProject   = "project"
 	kindTask      = "task"
 	kindStockpile = "stockpile"
+
+	maxSectionResults = 50
 )
 
 type GlobalSearchService struct {
@@ -46,6 +49,7 @@ func (s *GlobalSearchService) Search(query string, categories []string) (model.S
 	if err != nil {
 		return model.SearchResponse{}, err
 	}
+	needle := strings.ToLower(query)
 
 	sections := make([]model.SearchSection, 0, 3)
 
@@ -66,6 +70,7 @@ func (s *GlobalSearchService) Search(query string, categories []string) (model.S
 					Badge:       priorityLabel(p.Priority),
 				})
 			}
+			results = finalizeSection(needle, results)
 			sections = append(sections, model.SearchSection{
 				ID: categoryProjects, Title: titleProjects, Results: results,
 			})
@@ -88,6 +93,7 @@ func (s *GlobalSearchService) Search(query string, categories []string) (model.S
 					Description: t.Description,
 				})
 			}
+			results = finalizeSection(needle, results)
 			sections = append(sections, model.SearchSection{
 				ID: categoryTasks, Title: titleTasks, Results: results,
 			})
@@ -110,6 +116,7 @@ func (s *GlobalSearchService) Search(query string, categories []string) (model.S
 					Meta:  s.Dimension,
 				})
 			}
+			results = finalizeSection(needle, results)
 			sections = append(sections, model.SearchSection{
 				ID: categoryStockpiles, Title: titleStockpiles, Results: results,
 			})
@@ -117,6 +124,52 @@ func (s *GlobalSearchService) Search(query string, categories []string) (model.S
 	}
 
 	return model.SearchResponse{Sections: sections}, nil
+}
+
+type rankedResult struct {
+	result model.SearchResult
+	rank   int
+}
+
+func rankResult(needle string, r model.SearchResult) int {
+	title := strings.ToLower(r.Title)
+	switch {
+	case title == needle:
+		return 0
+	case strings.HasPrefix(title, needle):
+		return 1
+	case strings.Contains(title, needle):
+		return 2
+	case strings.Contains(strings.ToLower(r.Description), needle):
+		return 3
+	default:
+		return 4
+	}
+}
+
+func finalizeSection(needle string, results []model.SearchResult) []model.SearchResult {
+	ranked := make([]rankedResult, 0, len(results))
+	for _, r := range results {
+		ranked = append(ranked, rankedResult{
+			result: r,
+			rank:   rankResult(needle, r),
+		})
+	}
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].rank != ranked[j].rank {
+			return ranked[i].rank < ranked[j].rank
+		}
+		return ranked[i].result.ID < ranked[j].result.ID
+	})
+	limit := len(ranked)
+	if limit > maxSectionResults {
+		limit = maxSectionResults
+	}
+	out := make([]model.SearchResult, 0, limit)
+	for i := 0; i < limit; i++ {
+		out = append(out, ranked[i].result)
+	}
+	return out
 }
 
 func normalizeCategories(categories []string) (map[string]bool, error) {

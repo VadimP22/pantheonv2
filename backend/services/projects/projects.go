@@ -38,7 +38,7 @@ func New(r *repo.ProjectsRepository) *ProjectsService {
 }
 
 func (s *ProjectsService) CreateWithVersion(in model.CreateProjectInput) (model.Project, string, error) {
-	if in.Name == "" {
+	if strings.TrimSpace(in.Name) == "" {
 		return model.Project{}, "", fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
 	if in.Priority < 1 || in.Priority > 3 {
@@ -76,7 +76,7 @@ func (s *ProjectsService) GetByIDWithVersion(id int64) (model.Project, string, e
 			return model.Project{}, "", ErrNotFound
 		}
 		if errors.Is(err, repo.ErrVersionConflict) || errors.Is(err, repo.ErrConcurrentUpdate) {
-			return model.Project{}, "", fmt.Errorf("%w: %v", ErrConflict, err)
+			return model.Project{}, "", fmt.Errorf("%w: %w", ErrConflict, err)
 		}
 		return model.Project{}, "", fmt.Errorf("get project by id %d with version: %w", id, err)
 	}
@@ -97,7 +97,7 @@ func (s *ProjectsService) Count(query string) (int64, error) {
 }
 
 func (s *ProjectsService) Search(query string) ([]*model.Project, error) {
-	return s.repo.Search(query)
+	return s.repo.Search(normalizeQuery(query))
 }
 
 func normalizeQuery(query string) string {
@@ -117,7 +117,7 @@ func (s *ProjectsService) Update(id int64, in model.UpdateProjectInput) (model.P
 	case errors.Is(err, repo.ErrNoUpdateFields):
 		return model.Project{}, fmt.Errorf("%w: no fields to update", ErrInvalidInput)
 	case errors.Is(err, repo.ErrVersionConflict), errors.Is(err, repo.ErrConcurrentUpdate):
-		return model.Project{}, fmt.Errorf("%w: %v", ErrConflict, err)
+		return model.Project{}, fmt.Errorf("%w: %w", ErrConflict, err)
 	case err != nil:
 		return model.Project{}, err
 	case !updated:
@@ -127,7 +127,7 @@ func (s *ProjectsService) Update(id int64, in model.UpdateProjectInput) (model.P
 }
 
 func validateProjectFields(in model.UpdateProjectInput) error {
-	if in.Name != nil && *in.Name == "" {
+	if in.Name != nil && strings.TrimSpace(*in.Name) == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalidInput)
 	}
 	if in.Priority != nil && (*in.Priority < 1 || *in.Priority > 3) {
@@ -178,10 +178,10 @@ func (s *ProjectsService) Save(id int64, fields model.UpdateProjectInput, taskID
 		case errors.Is(err, repo.ErrTaskNotFound),
 			errors.Is(err, repo.ErrTaskInAnotherProject),
 			errors.Is(err, repo.ErrNoUpdateFields):
-			return model.Project{}, "", fmt.Errorf("%w: %v", ErrInvalidInput, err)
+			return model.Project{}, "", fmt.Errorf("%w: %w", ErrInvalidInput, err)
 		case errors.Is(err, repo.ErrVersionConflict),
 			errors.Is(err, repo.ErrConcurrentUpdate):
-			return model.Project{}, "", fmt.Errorf("%w: %v", ErrConflict, err)
+			return model.Project{}, "", fmt.Errorf("%w: %w", ErrConflict, err)
 		default:
 			return model.Project{}, "", err
 		}
@@ -200,9 +200,9 @@ func (s *ProjectsService) ReplaceTasks(projectID int64, taskIDs []int64) (model.
 		case errors.Is(err, repo.ErrProjectNotFound):
 			return model.Project{}, ErrNotFound
 		case errors.Is(err, repo.ErrTaskNotFound), errors.Is(err, repo.ErrTaskInAnotherProject):
-			return model.Project{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+			return model.Project{}, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 		case errors.Is(err, repo.ErrVersionConflict), errors.Is(err, repo.ErrConcurrentUpdate):
-			return model.Project{}, fmt.Errorf("%w: %v", ErrConflict, err)
+			return model.Project{}, fmt.Errorf("%w: %w", ErrConflict, err)
 		default:
 			return model.Project{}, err
 		}
@@ -230,34 +230,15 @@ func (s *ProjectsService) LinkTask(projectID, taskID int64) error {
 		if errors.Is(err, repo.ErrProjectNotFound) {
 			return ErrNotFound
 		}
-		if errors.Is(err, repo.ErrVersionConflict) || errors.Is(err, repo.ErrConcurrentUpdate) {
-			return fmt.Errorf("%w: %v", ErrConflict, err)
+		if errors.Is(err, repo.ErrTaskNotFound) ||
+			errors.Is(err, repo.ErrTaskInAnotherProject) ||
+			errors.Is(err, repo.ErrTaskAlreadyLinked) {
+			return fmt.Errorf("%w: %w", ErrInvalidInput, err)
 		}
-		current := err
-		for current != nil {
-			text := current.Error()
-			if text == "" {
-				break
-			}
-			if contains(text, "UNIQUE constraint failed") {
-				return ErrInvalidInput
-			}
-			current = errors.Unwrap(current)
+		if errors.Is(err, repo.ErrVersionConflict) || errors.Is(err, repo.ErrConcurrentUpdate) {
+			return fmt.Errorf("%w: %w", ErrConflict, err)
 		}
 		return fmt.Errorf("link task: %w", err)
 	}
 	return nil
-}
-
-func contains(s, sub string) bool {
-	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexOf(s, sub) >= 0)
-}
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
 }

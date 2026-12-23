@@ -2,7 +2,6 @@ package global_search
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 
@@ -12,7 +11,12 @@ import (
 	svcglobalsearch "backend/services/global_search"
 )
 
-const globalSearchPattern = "POST /api/globalsearch"
+const (
+	globalSearchPattern = "POST /api/globalsearch"
+
+	globalSearchInvalidMessage = "некорректный запрос поиска"
+	internalErrorMessage       = "internal error"
+)
 
 type GlobalSearchController struct {
 	svc *svcglobalsearch.GlobalSearchService
@@ -29,7 +33,7 @@ func (c *GlobalSearchController) Register(mux *http.ServeMux) {
 func (c *GlobalSearchController) handleSearch(w http.ResponseWriter, r *http.Request) {
 	var in dto.GlobalSearchRequestDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("invalid body: %w", err))
+		lib.WriteError(w, http.StatusBadRequest, errors.New(globalSearchInvalidMessage))
 		return
 	}
 	res, err := c.svc.Search(in.Query, in.Categories)
@@ -42,10 +46,10 @@ func (c *GlobalSearchController) handleSearch(w http.ResponseWriter, r *http.Req
 
 func (c *GlobalSearchController) writeServiceError(w http.ResponseWriter, err error) {
 	if errors.Is(err, svcglobalsearch.ErrInvalidInput) {
-		lib.WriteError(w, http.StatusBadRequest, fmt.Errorf("%w", svcglobalsearch.ErrInvalidInput))
+		lib.WriteError(w, http.StatusBadRequest, errors.New(globalSearchInvalidMessage))
 		return
 	}
-	lib.WriteError(w, http.StatusInternalServerError, fmt.Errorf("internal error"))
+	lib.WriteError(w, http.StatusInternalServerError, errors.New(internalErrorMessage))
 }
 
 func toDTO(res model.SearchResponse) dto.GlobalSearchResponseDTO {

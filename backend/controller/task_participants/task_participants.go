@@ -14,6 +14,12 @@ const (
 	taskParticipantsMePattern    = "GET /api/tasks/{id}/participants/me"
 	taskParticipantsJoinPattern  = "POST /api/tasks/{id}/participants"
 	taskParticipantsLeavePattern = "DELETE /api/tasks/{id}/participants"
+
+	taskNotFoundMessage       = "задача не найдена"
+	participantInvalidMessage = "некорректные данные участника"
+	taskInvalidIDMessage      = "некорректный идентификатор"
+	unauthorizedMessage       = "не авторизован"
+	internalErrorMessage      = "internal error"
 )
 
 type TaskParticipantsController struct {
@@ -34,7 +40,7 @@ func (c *TaskParticipantsController) Register(mux *http.ServeMux) {
 func (c *TaskParticipantsController) handleCount(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(taskInvalidIDMessage))
 		return
 	}
 
@@ -49,13 +55,13 @@ func (c *TaskParticipantsController) handleCount(w http.ResponseWriter, r *http.
 func (c *TaskParticipantsController) handleMe(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(taskInvalidIDMessage))
 		return
 	}
 
 	user, ok := lib.UserFromContext(r.Context())
 	if !ok {
-		lib.WriteError(w, http.StatusUnauthorized, errors.New("не авторизован"))
+		lib.WriteError(w, http.StatusUnauthorized, errors.New(unauthorizedMessage))
 		return
 	}
 
@@ -70,13 +76,13 @@ func (c *TaskParticipantsController) handleMe(w http.ResponseWriter, r *http.Req
 func (c *TaskParticipantsController) handleJoin(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(taskInvalidIDMessage))
 		return
 	}
 
 	user, ok := lib.UserFromContext(r.Context())
 	if !ok {
-		lib.WriteError(w, http.StatusUnauthorized, errors.New("не авторизован"))
+		lib.WriteError(w, http.StatusUnauthorized, errors.New(unauthorizedMessage))
 		return
 	}
 
@@ -90,13 +96,13 @@ func (c *TaskParticipantsController) handleJoin(w http.ResponseWriter, r *http.R
 func (c *TaskParticipantsController) handleLeave(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(taskInvalidIDMessage))
 		return
 	}
 
 	user, ok := lib.UserFromContext(r.Context())
 	if !ok {
-		lib.WriteError(w, http.StatusUnauthorized, errors.New("не авторизован"))
+		lib.WriteError(w, http.StatusUnauthorized, errors.New(unauthorizedMessage))
 		return
 	}
 
@@ -110,10 +116,10 @@ func (c *TaskParticipantsController) handleLeave(w http.ResponseWriter, r *http.
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):
-		lib.WriteError(w, http.StatusNotFound, err)
+		lib.WriteError(w, http.StatusNotFound, errors.New(taskNotFoundMessage))
 	case errors.Is(err, svc.ErrInvalidInput):
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(participantInvalidMessage))
 	default:
-		lib.WriteError(w, http.StatusInternalServerError, err)
+		lib.WriteError(w, http.StatusInternalServerError, errors.New(internalErrorMessage))
 	}
 }
