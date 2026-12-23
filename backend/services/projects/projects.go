@@ -17,8 +17,20 @@ var (
 	ErrConflict     = errors.New("projects: conflict")
 )
 
+type projectsRepository interface {
+	CreateWithVersion(*model.CreateProjectInput) (string, error)
+	GetByIDWithVersion(int64) (*model.Project, string, error)
+	ListPaged(int, int, string) ([]*model.Project, error)
+	Count(string) (int64, error)
+	Search(string) ([]*model.Project, error)
+	Update(int64, model.UpdateProjectInput) (bool, error)
+	Save(int64, model.UpdateProjectInput, *[]int64, string) (*model.Project, string, error)
+	ReplaceTasks(int64, []int64) error
+	LinkTask(int64, int64) error
+}
+
 type ProjectsService struct {
-	repo *repo.ProjectsRepository
+	repo projectsRepository
 }
 
 func New(r *repo.ProjectsRepository) *ProjectsService {
@@ -221,19 +233,16 @@ func (s *ProjectsService) LinkTask(projectID, taskID int64) error {
 		if errors.Is(err, repo.ErrVersionConflict) || errors.Is(err, repo.ErrConcurrentUpdate) {
 			return fmt.Errorf("%w: %v", ErrConflict, err)
 		}
-		text := err.Error()
-		for {
+		current := err
+		for current != nil {
+			text := current.Error()
 			if text == "" {
 				break
 			}
 			if contains(text, "UNIQUE constraint failed") {
 				return ErrInvalidInput
 			}
-			u := errors.Unwrap(err)
-			if u == nil {
-				break
-			}
-			text = u.Error()
+			current = errors.Unwrap(current)
 		}
 		return fmt.Errorf("link task: %w", err)
 	}
