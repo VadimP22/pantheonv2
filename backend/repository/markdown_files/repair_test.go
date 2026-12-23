@@ -470,6 +470,100 @@ func TestGetByIDRepairFailurePaths(t *testing.T) {
 			t.Fatalf("остались временные файлы: %v", names)
 		}
 	})
+
+	t.Run("ошибка ensureFile при repair", func(t *testing.T) {
+		dir := t.TempDir()
+		r, db := newRepo(t, dir)
+		originalContent := "исходное для ensureFile"
+		actualContent := "новое для ensureFile"
+		id, originalPath, actualPath := prepareLegacyMismatch(t, r, originalContent, actualContent)
+		originalHash := hashHex(originalContent)
+		actualHash := hashHex(actualContent)
+		if err := os.Mkdir(actualPath, 0o755); err != nil {
+			t.Fatalf("создать каталог на месте нового файла: %v", err)
+		}
+		keepPath := filepath.Join(actualPath, "keep")
+		if err := os.WriteFile(keepPath, []byte("keep"), 0o644); err != nil {
+			t.Fatalf("создать файл внутри каталога: %v", err)
+		}
+
+		_, err := r.GetByID(id)
+		if err == nil {
+			t.Fatal("GetByID не вернул ошибку ensureFile")
+		}
+		if !strings.Contains(err.Error(), fmt.Sprintf("repair markdown file %d:", id)) {
+			t.Fatalf("неожиданная ошибка GetByID: %v", err)
+		}
+		if !strings.Contains(err.Error(), fmt.Sprintf(`read markdown file "%s"`, actualHash)) {
+			t.Fatalf("неожиданная ошибка GetByID: %v", err)
+		}
+		var storedHash string
+		if err := db.QueryRow("SELECT file_hash FROM markdown_files WHERE id = ?", id).Scan(&storedHash); err != nil {
+			t.Fatalf("прочитать file_hash: %v", err)
+		}
+		if storedHash != originalHash {
+			t.Fatalf("file_hash = %q, ожидается %q", storedHash, originalHash)
+		}
+		data, err := os.ReadFile(originalPath)
+		if err != nil {
+			t.Fatalf("прочитать старый файл: %v", err)
+		}
+		if string(data) != actualContent {
+			t.Fatalf("старый файл = %q, ожидается %q", string(data), actualContent)
+		}
+		if info, statErr := os.Stat(actualPath); statErr != nil || !info.IsDir() {
+			t.Fatalf("каталог на месте нового файла изменён: info=%v err=%v", info, statErr)
+		}
+		if _, statErr := os.Stat(keepPath); statErr != nil {
+			t.Fatalf("содержимое каталога не должно удаляться: %v", statErr)
+		}
+		if names := tempFileNames(t, dir); len(names) != 0 {
+			t.Fatalf("остались временные файлы: %v", names)
+		}
+	})
+
+	t.Run("ошибка readState в цикле repair", func(t *testing.T) {
+		dir := t.TempDir()
+		r, db := newRepo(t, dir)
+		originalContent := "исходное для readState"
+		actualContent := "новое для readState"
+		id, originalPath, actualPath := prepareLegacyMismatch(t, r, originalContent, actualContent)
+		originalHash := hashHex(originalContent)
+		resetRepairDirProbe()
+		body := fmt.Sprintf(
+			"SELECT test_markdown_repair_replace_with_dir('%s'); SELECT RAISE(IGNORE);",
+			quoteSQL(originalPath),
+		)
+		createTrigger(t, db, "repair_loop_read_error", "BEFORE UPDATE ON markdown_files", body)
+
+		_, err := r.GetByID(id)
+		if err == nil {
+			t.Fatal("GetByID не вернул ошибку readState")
+		}
+		if !strings.Contains(err.Error(), fmt.Sprintf(`read markdown file "%s"`, originalHash)) {
+			t.Fatalf("неожиданная ошибка GetByID: %v", err)
+		}
+		calls := snapshotRepairDirProbe()
+		if len(calls) == 0 || calls[0].path != originalPath || !calls[0].exists {
+			t.Fatalf("UDF-проба не подтвердила существование старого файла: %+v", calls)
+		}
+		var storedHash string
+		if err := db.QueryRow("SELECT file_hash FROM markdown_files WHERE id = ?", id).Scan(&storedHash); err != nil {
+			t.Fatalf("прочитать file_hash: %v", err)
+		}
+		if storedHash != originalHash {
+			t.Fatalf("file_hash = %q, ожидается %q", storedHash, originalHash)
+		}
+		if _, statErr := os.Stat(actualPath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("новый файл не удалён после ignored-попытки: %v", statErr)
+		}
+		if info, statErr := os.Stat(originalPath); statErr != nil || !info.IsDir() {
+			t.Fatalf("ожидался каталог-остаток на месте старого файла: info=%v err=%v", info, statErr)
+		}
+		if names := tempFileNames(t, dir); len(names) != 0 {
+			t.Fatalf("остались временные файлы: %v", names)
+		}
+	})
 }
 
 func TestRepairLegacyLockedAlreadyConsistent(t *testing.T) {

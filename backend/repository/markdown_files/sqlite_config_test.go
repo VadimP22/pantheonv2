@@ -18,6 +18,18 @@ func TestConfigureSQLiteConcurrency(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = db.Close() })
 		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+
+		if _, err := db.Exec("PRAGMA busy_timeout = 1234"); err != nil {
+			t.Fatalf("выставить busy_timeout=1234: %v", err)
+		}
+		var initialBusyTimeout int
+		if err := db.QueryRow("PRAGMA busy_timeout").Scan(&initialBusyTimeout); err != nil {
+			t.Fatalf("прочитать busy_timeout до ConfigureSQLiteConcurrency: %v", err)
+		}
+		if initialBusyTimeout != 1234 {
+			t.Fatalf("busy_timeout до ConfigureSQLiteConcurrency = %d, ожидается 1234", initialBusyTimeout)
+		}
 
 		if err := ConfigureSQLiteConcurrency(db); err != nil {
 			t.Fatalf("ConfigureSQLiteConcurrency: %v", err)

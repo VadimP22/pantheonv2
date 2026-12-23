@@ -106,6 +106,39 @@ func TestCleanupNewFile(t *testing.T) {
 		}
 	})
 
+	t.Run("ссылка в БД сохраняет файл", func(t *testing.T) {
+		dir := t.TempDir()
+		r, db := newRepo(t, dir)
+		l := &LockedMarkdownFileRepository{repo: r}
+		content := "общий файл"
+		hash := hashHex(content)
+		if _, err := db.Exec("INSERT INTO markdown_files (file_hash) VALUES (?)", hash); err != nil {
+			t.Fatalf("вставить строку markdown_files: %v", err)
+		}
+		path := r.filePath(hash)
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("создать файл: %v", err)
+		}
+
+		if err := l.CleanupNewFile(hash); err != nil {
+			t.Fatalf("CleanupNewFile: %v", err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("файл должен сохраниться: %v", err)
+		}
+		if string(data) != content {
+			t.Fatalf("содержимое файла = %q, ожидается %q", string(data), content)
+		}
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE file_hash = ?", hash).Scan(&count); err != nil {
+			t.Fatalf("посчитать строки markdown_files: %v", err)
+		}
+		if count != 1 {
+			t.Fatalf("строк с hash = %d, ожидается 1", count)
+		}
+	})
+
 	t.Run("ошибка проверки ссылок", func(t *testing.T) {
 		dir := t.TempDir()
 		r, db := newRepo(t, dir)
