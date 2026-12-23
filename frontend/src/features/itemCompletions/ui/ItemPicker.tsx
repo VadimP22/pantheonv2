@@ -52,10 +52,11 @@ export const ItemPicker = memo(function ItemPicker({
   className,
   disabled,
 }: ItemPickerProps) {
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useState(value ?? '')
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
   const rootRef = useRef<HTMLSpanElement>(null)
+  const previousValueRef = useRef(value)
 
   const displayValue = draft
 
@@ -65,6 +66,12 @@ export const ItemPicker = memo(function ItemPicker({
   const { data, isPending, isError, isSuccess } = useItemCompletions(activeQuery, 10)
   const items = useMemo(() => data?.items ?? [], [data])
   const itemNames = data?.item_names
+
+  useEffect(() => {
+    if (previousValueRef.current === value) return
+    previousValueRef.current = value
+    setDraft(value ?? '')
+  }, [value])
 
   const handleInputChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value;

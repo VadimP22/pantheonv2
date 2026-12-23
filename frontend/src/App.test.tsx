@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import '@testing-library/jest-dom/vitest'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.hoisted(() => {
   const values = new Map<string, string>()
@@ -78,43 +83,19 @@ function stubAuthenticatedFetch() {
   })
 }
 
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
 function renderApp(initialPath: string) {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
 
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[initialPath]}>
-          <App />
-          <LocationProbe />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-  })
-
-  mountedRoot = root
-  mountedContainer = container
-  return { container, root }
-}
-
-function getButtonByText(container: HTMLElement, text: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.trim() === text,
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <App />
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
-}
-
-async function waitForText(container: HTMLElement, text: string) {
-  await vi.waitFor(() => {
-    expect(container.textContent).toContain(text)
-  })
 }
 
 beforeEach(() => {
@@ -122,57 +103,58 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
 })
 
+afterEach(cleanup)
+
 afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
   vi.unstubAllGlobals()
 })
 
 describe('App routing', () => {
   it('показывает 404 на неизвестном пути и возвращает на главную', async () => {
-    const { container } = renderApp('/missing/deep/path')
+    const user = userEvent.setup()
+    renderApp('/missing/deep/path')
 
-    await waitForText(container, 'Страница не найдена')
-    expect(container.textContent).toContain('404')
-    expect(container.textContent).toContain('/missing/deep/path')
-    expect(container.querySelector('[data-testid="pathname"]')?.textContent).toBe(
-      '/missing/deep/path',
+    const notFound = await screen.findByRole(
+      'region',
+      { name: 'Страница не найдена' },
+      { timeout: 5000 },
     )
+    expect(within(notFound).getByText('404')).toBeInTheDocument()
+    expect(within(notFound).getByText('/missing/deep/path')).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/missing/deep/path')
 
-    const homeButton = getButtonByText(container, 'На главную')
-    expect(homeButton).toBeDefined()
+    const homeButton = within(notFound).getByRole('button', { name: 'На главную' })
+    await user.click(homeButton)
 
-    act(() => {
-      homeButton?.click()
+    expect(
+      await screen.findByText(
+        'Сводка по наличию и движению запасов на складах.',
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/')
     })
-
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="pathname"]')?.textContent).toBe('/')
-    })
-    await waitForText(container, 'Сводка по наличию и движению запасов на складах.')
-    expect(container.textContent).not.toContain('Страница не найдена')
+    expect(document.body).not.toHaveTextContent('Страница не найдена')
   })
 
   it('оставляет /login публичным и не запрашивает текущего пользователя', async () => {
-    const { container } = renderApp('/login')
+    renderApp('/login')
 
-    await waitForText(container, 'Войти в штаб')
-    expect(container.textContent).not.toContain('Страница не найдена')
+    expect(await screen.findByText('Войти в штаб', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('Страница не найдена')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('сохраняет существующий защищённый маршрут', async () => {
-    const { container } = renderApp('/projects')
+    renderApp('/projects')
 
-    await waitForText(container, 'Большие планы. Общий мир.')
-    expect(container.querySelector('[data-testid="pathname"]')?.textContent).toBe('/projects')
-    expect(container.textContent).not.toContain('Страница не найдена')
+    expect(
+      await screen.findByText('Большие планы. Общий мир.', {}, { timeout: 5000 }),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/projects')
+    expect(document.body).not.toHaveTextContent('Страница не найдена')
   })
 
   it('перенаправляет неавторизованного пользователя с неизвестного пути на /login', async () => {
@@ -184,10 +166,10 @@ describe('App routing', () => {
       return jsonResponse({ error: 'access denied' }, 403)
     })
 
-    const { container } = renderApp('/unknown')
+    renderApp('/unknown')
 
-    await waitForText(container, 'Войти в штаб')
-    expect(container.querySelector('[data-testid="pathname"]')?.textContent).toBe('/login')
-    expect(container.textContent).not.toContain('Страница не найдена')
+    expect(await screen.findByText('Войти в штаб', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/login')
+    expect(document.body).not.toHaveTextContent('Страница не найдена')
   })
 })

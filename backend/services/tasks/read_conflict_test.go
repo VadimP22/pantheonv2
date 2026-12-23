@@ -54,6 +54,10 @@ func TestTaskReadMethodsMapBusyExhaustionToConflict(t *testing.T) {
 		{"Search", func() error { _, err := svc.Search("x"); return err }},
 		{"ListPagedByUser", func() error { _, err := svc.ListPagedByUser(10, 0, 1); return err }},
 		{"CountByUser", func() error { _, err := svc.CountByUser(1); return err }},
+		{"ListPagedByProject", func() error { _, err := svc.ListPagedByProject(1, 10, 0); return err }},
+		{"ListPagedByProjectAndUser", func() error { _, err := svc.ListPagedByProjectAndUser(1, 1, 10, 0); return err }},
+		{"CountByProject", func() error { _, err := svc.CountByProject(1); return err }},
+		{"CountByProjectAndUser", func() error { _, err := svc.CountByProjectAndUser(1, 1); return err }},
 	}
 
 	type result struct {

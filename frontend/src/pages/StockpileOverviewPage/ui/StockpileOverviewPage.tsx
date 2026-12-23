@@ -4,7 +4,9 @@ import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import { formatCoordinates } from '../../../shared/lib/formatCoordinates.ts'
 import Inventory from '../../../widgets/Inventory/ui/Inventory.tsx'
+import StockpileInfoSidebar from '../../../widgets/StockpileInfoSidebar/ui/StockpileInfoSidebar.tsx'
 import { useStockpile } from '../../../features/Stockpile/hooks/useStockpile.ts'
+import styles from './StockpileOverviewPage.module.css'
 
 export function StockpileOverviewPage() {
   const navigate = useNavigate()
@@ -32,7 +34,7 @@ export function StockpileOverviewPage() {
         : 'Загрузка данных склада…'
 
   return (
-    <section>
+    <section className={styles.root}>
       <PageHeader
         breadcrumbs="Главная / Склады / Обзор"
         title={title}
@@ -46,7 +48,16 @@ export function StockpileOverviewPage() {
           </>
         }
       />
-      <Inventory stockpileId={id} onDeposit={handleDeposit} />
+      <div className={styles.layout}>
+        <div className={styles.main}>
+          <Inventory stockpileId={id} onDeposit={handleDeposit} />
+        </div>
+        {data && (
+          <aside className={styles.aside} aria-label="Сведения о складе">
+            <StockpileInfoSidebar stockpile={data} />
+          </aside>
+        )}
+      </div>
     </section>
   )
 }

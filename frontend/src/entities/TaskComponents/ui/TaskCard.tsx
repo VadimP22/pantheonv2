@@ -66,8 +66,8 @@ export function TaskCard({
         {onDepositClick || onCompleteClick ? (
           <div className={styles.deposit}>
             {onCompleteClick && (
-              <AppTextButton variant="danger" onClick={onCompleteClick}>
-                {'Завершить'}
+              <AppTextButton onClick={onCompleteClick}>
+                {done ? 'Снять выполнение' : 'Завершить'}
               </AppTextButton>
             )}
             {onDepositClick && (

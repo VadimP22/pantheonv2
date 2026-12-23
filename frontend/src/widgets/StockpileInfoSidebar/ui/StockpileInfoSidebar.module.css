@@ -1,0 +1,98 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.card {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.header svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.dimension {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text);
+  font-size: 12pt;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.coordinates {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text);
+  font-size: 12pt;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+}
+
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.countBlock,
+.countBlockRight {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.countBlockRight {
+  align-items: flex-end;
+}
+
+.countValue {
+  max-width: 100%;
+  color: var(--text);
+  font-size: 23px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.countCaption {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12pt;
+  overflow-wrap: anywhere;
+}
+
+.updated {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text-secondary);
+  font-size: 11pt;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .card > div {
+    padding: 8px;
+  }
+}

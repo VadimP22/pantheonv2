@@ -195,6 +195,8 @@ type fakeAuthRepository struct {
 	getSessionUser             *model.User
 	getSessionExpires          time.Time
 	getSessionErr              error
+	deleteSessionErr           error
+	deleteSessionCalls         int
 	deleteExpiredErr           error
 	deleteOrphanErr            error
 	deleteExpiredCalls         int
@@ -227,7 +229,8 @@ func (f *fakeAuthRepository) GetUserBySessionHash(string) (*model.User, time.Tim
 }
 
 func (f *fakeAuthRepository) DeleteSession(string) error {
-	return nil
+	f.deleteSessionCalls++
+	return f.deleteSessionErr
 }
 
 func (f *fakeAuthRepository) DeleteExpiredSession(string, time.Time) error {
@@ -650,4 +653,58 @@ func TestLoginSkipsCleanupOnInvalidCredentials(t *testing.T) {
 			t.Fatalf("DeleteExpiredSessions вызван %d раз, ожидается 0", fake.deleteExpiredSessionsCalls)
 		}
 	})
+}
+
+func TestLoginRepositoryError(t *testing.T) {
+	repoErr := errors.New("boom")
+	fake := &fakeAuthRepository{getUserErr: repoErr}
+	svc := &AuthService{repo: fake}
+
+	user, token, expires, err := svc.Login(model.LoginInput{Nickname: "neo", Password: "secret"})
+	if !errors.Is(err, repoErr) {
+		t.Fatalf("Login: err = %v, ожидается ошибка репозитория", err)
+	}
+	if errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("Login: err = %v, не ожидалась sentinel-ошибка сервиса", err)
+	}
+	if user != (model.User{}) || token != "" || !expires.IsZero() {
+		t.Fatalf("Login вернул user=%+v token=%q expires=%v", user, token, expires)
+	}
+	if fake.createSessionCalls != 0 {
+		t.Fatalf("CreateSession вызван %d раз, ожидается 0", fake.createSessionCalls)
+	}
+}
+
+func TestMeRepositoryError(t *testing.T) {
+	repoErr := errors.New("boom")
+	fake := &fakeAuthRepository{getSessionErr: repoErr}
+	svc := &AuthService{repo: fake}
+
+	user, err := svc.Me("token")
+	if !errors.Is(err, repoErr) {
+		t.Fatalf("Me: err = %v, ожидается ошибка репозитория", err)
+	}
+	if errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("Me: err = %v, не ожидалась ErrUnauthorized", err)
+	}
+	if user != (model.User{}) {
+		t.Fatalf("Me вернул user=%+v, ожидается нулевой пользователь", user)
+	}
+	if fake.deleteOrphanCalls != 0 || fake.deleteExpiredCalls != 0 {
+		t.Fatalf("очистка вызвана при ошибке репозитория: orphan=%d expired=%d", fake.deleteOrphanCalls, fake.deleteExpiredCalls)
+	}
+}
+
+func TestLogoutRepositoryError(t *testing.T) {
+	repoErr := errors.New("boom")
+	fake := &fakeAuthRepository{deleteSessionErr: repoErr}
+	svc := &AuthService{repo: fake}
+
+	err := svc.Logout("token")
+	if !errors.Is(err, repoErr) {
+		t.Fatalf("Logout: err = %v, ожидается ошибка репозитория", err)
+	}
+	if fake.deleteSessionCalls != 1 {
+		t.Fatalf("DeleteSession вызван %d раз, ожидается 1", fake.deleteSessionCalls)
+	}
 }

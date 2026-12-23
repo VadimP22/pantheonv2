@@ -3,6 +3,7 @@ package adminseed
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"log"
 	"strings"
 	"testing"
@@ -253,4 +254,21 @@ func TestRunWarnsOnDefaultPassword(t *testing.T) {
 			t.Fatalf("пользователей = %d, ожидается 1", got)
 		}
 	})
+}
+
+func TestRunRejectsPasswordLongerThanBcryptLimit(t *testing.T) {
+	t.Setenv("ADMIN_NICKNAME", "root")
+	t.Setenv("ADMIN_PASSWORD", strings.Repeat("a", 73))
+
+	db := testdb.New(t)
+	err := Run(db)
+	if err == nil {
+		t.Fatal("Run: ожидалась ошибка bcrypt")
+	}
+	if !errors.Is(err, bcrypt.ErrPasswordTooLong) {
+		t.Fatalf("ошибка = %v, ожидается bcrypt.ErrPasswordTooLong", err)
+	}
+	if got := countUsers(t, db); got != 0 {
+		t.Fatalf("пользователей = %d, ожидается 0", got)
+	}
 }
