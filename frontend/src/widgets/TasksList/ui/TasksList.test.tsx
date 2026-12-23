@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TaskDTO, TaskPageDTO } from '../../../shared/generated/dto.ts'
-import { listTasks } from '../../../shared/api/tasks.ts'
+import { listTasks, updateTask } from '../../../shared/api/tasks.ts'
 import { useTasksViewStore } from '../../../features/Task/store/tasksViewStore.ts'
 import TasksList from './TasksList.tsx'
 
@@ -22,9 +22,11 @@ vi.stubGlobal('ResizeObserver', ResizeObserverStub)
 vi.mock('../../../shared/api/tasks.ts', () => ({
   listTasks: vi.fn(),
   deleteTask: vi.fn(),
+  updateTask: vi.fn(),
 }))
 
 const listTasksMock = vi.mocked(listTasks)
+const updateTaskMock = vi.mocked(updateTask)
 
 function makeTask(overrides: Partial<TaskDTO> & { id: number; name: string }): TaskDTO {
   return {
@@ -70,6 +72,7 @@ let mountedRoot: Root | undefined
 let mountedContainer: HTMLDivElement | undefined
 
 beforeEach(() => {
+  vi.clearAllMocks()
   useTasksViewStore.setState({ tab: 'all', page: 1 })
 })
 
@@ -83,6 +86,27 @@ afterEach(() => {
   mountedRoot = undefined
   mountedContainer = undefined
 })
+
+function renderList() {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  act(() => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <TasksList />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  })
+  mountedRoot = root
+  mountedContainer = container
+  return container
+}
 
 describe('TasksList', () => {
   it('сохраняет предыдущие задачи при загрузке следующей страницы', async () => {
@@ -135,5 +159,87 @@ describe('TasksList', () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Вторая задача')
     })
+  })
+
+  it('завершает ресурсную задачу через updateTask и не удаляет её', async () => {
+    const task = makeTask({
+      id: 7,
+      name: 'Собрать ресурсы',
+      is_checkbox: false,
+      stockpile_id: 3,
+      stockpile_name: 'Склад',
+      item_count: 10,
+      target_item_count: 10,
+    })
+    listTasksMock.mockResolvedValue(makePage([task], 1, 1))
+    updateTaskMock.mockResolvedValueOnce({ ...task, done: true })
+    const container = renderList()
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Собрать ресурсы')
+    })
+    act(() => {
+      getButtonByText(container, 'Завершить')?.click()
+    })
+    await vi.waitFor(() => {
+      expect(updateTaskMock).toHaveBeenCalledWith(7, { done: true })
+    })
+  })
+
+  it('снимает выполнение у завершённой ресурсной задачи', async () => {
+    const task = makeTask({
+      id: 8,
+      name: 'Готовая задача',
+      is_checkbox: false,
+      stockpile_id: 3,
+      stockpile_name: 'Склад',
+      item_count: 10,
+      target_item_count: 10,
+      done: true,
+    })
+    listTasksMock.mockResolvedValue(makePage([task], 1, 1))
+    updateTaskMock.mockResolvedValueOnce({ ...task, done: false })
+    const container = renderList()
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Готовая задача')
+    })
+    act(() => {
+      getButtonByText(container, 'Снять выполнение')?.click()
+    })
+    await vi.waitFor(() => {
+      expect(updateTaskMock).toHaveBeenCalledWith(8, { done: false })
+    })
+  })
+
+  it('переключает завершение checkbox-задачи', async () => {
+    const task = makeTask({ id: 9, name: 'Чекбокс задача' })
+    listTasksMock.mockResolvedValue(makePage([task], 1, 1))
+    updateTaskMock.mockResolvedValueOnce({ ...task, done: true })
+    const container = renderList()
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Чекбокс задача')
+    })
+    act(() => {
+      getButtonByText(container, 'Завершить')?.click()
+    })
+    await vi.waitFor(() => {
+      expect(updateTaskMock).toHaveBeenCalledWith(9, { done: true })
+    })
+  })
+
+  it('не показывает завершение для ресурсной задачи с недобранным количеством', async () => {
+    const task = makeTask({
+      id: 10,
+      name: 'Недобрана',
+      is_checkbox: false,
+      stockpile_id: 3,
+      item_count: 2,
+      target_item_count: 10,
+    })
+    listTasksMock.mockResolvedValue(makePage([task], 1, 1))
+    const container = renderList()
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Недобрана')
+    })
+    expect(getButtonByText(container, 'Завершить')).toBeUndefined()
   })
 })

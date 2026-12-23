@@ -36,6 +36,7 @@ type UpdateTaskInputDTO struct {
 	ItemCount       *int64  `json:"item_count"`
 	TargetItemCount *int64  `json:"target_item_count"`
 	StockpileID     *int64  `json:"stockpile_id"`
+	ProjectID       *int64  `json:"project_id"`
 }
 
 type CreateTaskInputDTO struct {

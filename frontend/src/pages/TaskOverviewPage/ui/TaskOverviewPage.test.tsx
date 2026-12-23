@@ -13,7 +13,7 @@ import type {
   TaskDTO,
   TaskPageDTO,
 } from '../../../shared/generated/dto.ts'
-import { getTask, listTasks } from '../../../shared/api/tasks.ts'
+import { getTask, listTasks, updateTask } from '../../../shared/api/tasks.ts'
 import { getProject, replaceProjectTasks } from '../../../shared/api/projects.ts'
 import {
   getMyParticipation,
@@ -31,6 +31,7 @@ vi.mock('../../../shared/api/tasks.ts', () => ({
   getTask: vi.fn(),
   listTasks: vi.fn(),
   depositTask: vi.fn(),
+  updateTask: vi.fn(),
 }))
 
 vi.mock('../../../shared/api/projects.ts', () => ({
@@ -59,6 +60,7 @@ vi.mock('../../../shared/api/globalSearch.ts', () => ({
 
 const getTaskMock = vi.mocked(getTask)
 const listTasksMock = vi.mocked(listTasks)
+const updateTaskMock = vi.mocked(updateTask)
 const getProjectMock = vi.mocked(getProject)
 const replaceProjectTasksMock = vi.mocked(replaceProjectTasks)
 const getMyParticipationMock = vi.mocked(getMyParticipation)
@@ -155,6 +157,7 @@ function renderPage(path = '/tasks/3') {
         <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="tasks/:id" element={<TaskOverviewPage />} />
+            <Route path="tasks/:id/edit" element={<span data-testid="edit-route">{'edit'}</span>} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
@@ -1403,5 +1406,90 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       { timeout: 3000 },
     )
     expect(replaceProjectTasksMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('TaskOverviewPage завершение и редактирование', () => {
+  it('переходит на страницу редактирования по кнопке Редактировать', async () => {
+    const rendered = renderPage()
+    const editButton = await waitForButton(rendered.container, 'Редактировать')
+    act(() => {
+      editButton.click()
+    })
+    await vi.waitFor(() => {
+      expect(rendered.container.querySelector('[data-testid="edit-route"]')).not.toBeNull()
+    })
+  })
+
+  it('переключает done у checkbox-задачи', async () => {
+    pageTask = makeTask({ id: 3, name: 'Чекбокс', done: false })
+    updateTaskMock.mockImplementationOnce(async (_id, input) => {
+      pageTask = makeTask({ id: 3, name: 'Чекбокс', done: input.done === true })
+      return pageTask
+    })
+    const rendered = renderPage()
+    const finishButton = await waitForButton(rendered.container, 'Завершить')
+    act(() => {
+      finishButton.click()
+    })
+    await vi.waitFor(() => {
+      expect(updateTaskMock).toHaveBeenCalledWith(3, { done: true })
+    })
+    await waitForButton(rendered.container, 'Снять выполнение')
+  })
+
+  it('переключает done у ресурсной задачи', async () => {
+    pageTask = makeTask({
+      id: 3,
+      name: 'Ресурсная',
+      is_checkbox: false,
+      done: true,
+      item_id: 'minecraft:stick',
+      item_count: 10,
+      target_item_count: 10,
+    })
+    updateTaskMock.mockImplementationOnce(async (_id, input) => {
+      pageTask = makeTask({
+        id: 3,
+        name: 'Ресурсная',
+        is_checkbox: false,
+        done: input.done === true,
+        item_id: 'minecraft:stick',
+        item_count: 10,
+        target_item_count: 10,
+      })
+      return pageTask
+    })
+    const rendered = renderPage()
+    const reopenButton = await waitForButton(rendered.container, 'Снять выполнение')
+    act(() => {
+      reopenButton.click()
+    })
+    await vi.waitFor(() => {
+      expect(updateTaskMock).toHaveBeenCalledWith(3, { done: false })
+    })
+    await waitForButton(rendered.container, 'Завершить')
+  })
+
+  it('блокирует переключатель на время мутации и показывает ошибку', async () => {
+    const deferred = createDeferred<TaskDTO>()
+    updateTaskMock.mockReturnValueOnce(deferred.promise)
+    const rendered = renderPage()
+    const finishButton = await waitForButton(rendered.container, 'Завершить')
+    act(() => {
+      finishButton.click()
+    })
+    await vi.waitFor(() => {
+      expect(finishButton.disabled).toBe(true)
+    })
+    await act(async () => {
+      deferred.reject(new Error('boom'))
+      await deferred.promise.catch(() => {})
+    })
+    await vi.waitFor(() => {
+      expect(rendered.container.querySelector('[role="alert"]')?.textContent).toBe(
+        'Ошибка: boom',
+      )
+    })
   })
 })
