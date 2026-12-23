@@ -33,7 +33,7 @@ func (c *StockpileResourcesController) Register(mux *http.ServeMux) {
 func (c *StockpileResourcesController) handleList(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор склада"))
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор"))
 		return
 	}
 
@@ -49,13 +49,13 @@ func (c *StockpileResourcesController) handleList(w http.ResponseWriter, r *http
 func (c *StockpileResourcesController) handleDeposit(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор склада"))
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор"))
 		return
 	}
 
 	var in dto.ChangeStockpileResourceInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный JSON"))
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректное тело запроса"))
 		return
 	}
 
@@ -70,13 +70,13 @@ func (c *StockpileResourcesController) handleDeposit(w http.ResponseWriter, r *h
 func (c *StockpileResourcesController) handleWithdraw(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор склада"))
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный идентификатор"))
 		return
 	}
 
 	var in dto.ChangeStockpileResourceInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректный JSON"))
+		lib.WriteError(w, http.StatusBadRequest, errors.New("некорректное тело запроса"))
 		return
 	}
 

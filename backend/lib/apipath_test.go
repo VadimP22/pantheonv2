@@ -8,15 +8,17 @@ func TestIsAPIPath(t *testing.T) {
 		path string
 		want bool
 	}{
-		{"корень API", "/api", true},
-		{"префикс API со слешем", "/api/", true},
-		{"вложенный путь API", "/api/x", true},
-		{"двойной слеш после API", "/api//x", true},
-		{"корневой путь", "/", false},
-		{"похожий префикс apix", "/apix", false},
-		{"похожий префикс api2", "/api2", false},
-		{"другой регистр", "/API/x", false},
-		{"пустая строка", "", false},
+		{name: "корень API", path: "/api", want: true},
+		{name: "префикс API со слешем", path: "/api/", want: true},
+		{name: "вложенный путь API", path: "/api/x", want: true},
+		{name: "двойной слеш после API", path: "/api//x", want: true},
+		{name: "похожий префикс без слеша", path: "/apiary", want: false},
+		{name: "корневой путь", path: "/", want: false},
+		{name: "похожий префикс apix", path: "/apix", want: false},
+		{name: "похожий префикс api2", path: "/api2", want: false},
+		{name: "другой регистр", path: "/API/x", want: false},
+		{name: "верхний регистр корня", path: "/API", want: false},
+		{name: "пустая строка", path: "", want: false},
 	}
 
 	for _, tc := range tests {

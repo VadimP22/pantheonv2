@@ -12,10 +12,15 @@ const unauthorizedMessage = "Не авторизован"
 
 var errUnauthorized = errors.New(unauthorizedMessage)
 
-var publicPaths = map[string]struct{}{
-	"/api/auth/login":  {},
-	"/api/auth/logout": {},
-	"/api/auth/me":     {},
+type publicRoute struct {
+	method string
+	path   string
+}
+
+var publicRoutes = map[publicRoute]struct{}{
+	{method: http.MethodPost, path: "/api/auth/login"}:  {},
+	{method: http.MethodPost, path: "/api/auth/logout"}: {},
+	{method: http.MethodGet, path: "/api/auth/me"}:      {},
 }
 
 type SessionChecker interface {
@@ -35,7 +40,7 @@ func New(checker SessionChecker) func(http.Handler) http.Handler {
 				return
 			}
 
-			if _, ok := publicPaths[r.URL.Path]; ok {
+			if _, ok := publicRoutes[publicRoute{method: r.Method, path: r.URL.Path}]; ok {
 				next.ServeHTTP(w, r)
 				return
 			}

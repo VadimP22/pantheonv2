@@ -203,8 +203,8 @@ func TestParticipantsMe(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
 		body := decode[map[string]string](t, rec)
-		if body["error"] != `invalid id: "abc"` {
-			t.Fatalf("error = %q, ожидается %q", body["error"], `invalid id: "abc"`)
+		if body["error"] != "некорректный идентификатор" {
+			t.Fatalf("error = %q, ожидается %q", body["error"], "некорректный идентификатор")
 		}
 	})
 
@@ -326,8 +326,8 @@ func TestParticipantsJoin(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
 		body := decode[map[string]string](t, rec)
-		if body["error"] != `invalid id: "abc"` {
-			t.Fatalf("error = %q, ожидается %q", body["error"], `invalid id: "abc"`)
+		if body["error"] != "некорректный идентификатор" {
+			t.Fatalf("error = %q, ожидается %q", body["error"], "некорректный идентификатор")
 		}
 	})
 
@@ -398,8 +398,8 @@ func TestParticipantsLeave(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
 		body := decode[map[string]string](t, rec)
-		if body["error"] != `invalid id: "abc"` {
-			t.Fatalf("error = %q, ожидается %q", body["error"], `invalid id: "abc"`)
+		if body["error"] != "некорректный идентификатор" {
+			t.Fatalf("error = %q, ожидается %q", body["error"], "некорректный идентификатор")
 		}
 	})
 

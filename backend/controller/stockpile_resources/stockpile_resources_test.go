@@ -119,8 +119,8 @@ func TestResourcesList(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
 		body := decode[map[string]string](t, rec)
-		if body["error"] != "некорректный идентификатор склада" {
-			t.Fatalf("error = %q, ожидается некорректный идентификатор склада", body["error"])
+		if body["error"] != "некорректный идентификатор" {
+			t.Fatalf("error = %q, ожидается некорректный идентификатор", body["error"])
 		}
 	})
 
@@ -184,8 +184,8 @@ func TestResourcesDeposit(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
 		body := decode[map[string]string](t, rec)
-		if body["error"] != "некорректный JSON" {
-			t.Fatalf("error = %q, ожидается некорректный JSON", body["error"])
+		if body["error"] != "некорректное тело запроса" {
+			t.Fatalf("error = %q, ожидается некорректное тело запроса", body["error"])
 		}
 	})
 
@@ -354,9 +354,9 @@ func TestResourcesDepositErrors(t *testing.T) {
 		wantCode  int
 		wantError string
 	}{
-		{"нулевой id", "/api/stockpiles/0/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор склада"},
-		{"отрицательный id", "/api/stockpiles/-1/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор склада"},
-		{"нечисловой id", "/api/stockpiles/abc/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор склада"},
+		{"нулевой id", "/api/stockpiles/0/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор"},
+		{"отрицательный id", "/api/stockpiles/-1/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор"},
+		{"нечисловой id", "/api/stockpiles/abc/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор"},
 		{"неизвестный склад", "/api/stockpiles/999/resources/deposit", `{"item_id":"minecraft:stick","count":1}`, http.StatusNotFound, "склад или ресурс не найден"},
 	}
 
@@ -384,11 +384,11 @@ func TestResourcesWithdrawErrors(t *testing.T) {
 		wantError  string
 		wantPrefix string
 	}{
-		{"нулевой id", "/api/stockpiles/0/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор склада", ""},
-		{"отрицательный id", "/api/stockpiles/-1/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор склада", ""},
-		{"нечисловой id", "/api/stockpiles/abc/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор склада", ""},
+		{"нулевой id", "/api/stockpiles/0/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор", ""},
+		{"отрицательный id", "/api/stockpiles/-1/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор", ""},
+		{"нечисловой id", "/api/stockpiles/abc/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusBadRequest, "некорректный идентификатор", ""},
 		{"неизвестный склад", "/api/stockpiles/999/resources/withdraw", `{"item_id":"minecraft:stick","count":1}`, http.StatusNotFound, "склад или ресурс не найден", ""},
-		{"битый json", "/api/stockpiles/1/resources/withdraw", `{`, http.StatusBadRequest, "некорректный JSON", ""},
+		{"битый json", "/api/stockpiles/1/resources/withdraw", `{`, http.StatusBadRequest, "некорректное тело запроса", ""},
 	}
 
 	for _, tc := range tests {
