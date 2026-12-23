@@ -15,3 +15,6 @@ frontend/dist/
 backend/*.db
 backend/.data/
 *.db
+*.prof
+backend/*.test
+backend/*.test.exe
