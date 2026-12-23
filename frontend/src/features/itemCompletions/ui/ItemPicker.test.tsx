@@ -28,16 +28,23 @@ vi.mock('../../../shared/api/itemLocalizations.ts', () => ({
 const getItemCompletionsMock = vi.mocked(getItemCompletions)
 const getItemLocalizationMock = vi.mocked(getItemLocalization)
 
-function renderItemPicker(onChange = vi.fn()) {
+function renderItemPicker(
+  onChange: (itemId: string | null) => void = vi.fn(),
+  initialValue: string | null = null,
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  render(
+  const buildTree = (value: string | null) => (
     <QueryClientProvider client={queryClient}>
-      <ItemPicker value={null} onChange={onChange} />
-    </QueryClientProvider>,
+      <ItemPicker value={value} onChange={onChange} />
+    </QueryClientProvider>
   )
-  return { onChange }
+  const result = render(buildTree(initialValue))
+  const rerenderWithValue = (value: string | null) => {
+    result.rerender(buildTree(value))
+  }
+  return { onChange, rerender: rerenderWithValue }
 }
 
 async function advanceItemPickerDebounce() {
@@ -58,6 +65,28 @@ afterEach(() => {
 })
 
 describe('ItemPicker', () => {
+  it('отображает переданное снаружи значение при монтировании', () => {
+    renderItemPicker(vi.fn(), 'minecraft:chest')
+    expect(screen.getByRole('combobox')).toHaveValue('minecraft:chest')
+  })
+
+  it('обновляет отображаемое значение при внешнем изменении value', () => {
+    const { rerender } = renderItemPicker(vi.fn(), 'minecraft:chest')
+    expect(screen.getByRole('combobox')).toHaveValue('minecraft:chest')
+    rerender('minecraft:diamond')
+    expect(screen.getByRole('combobox')).toHaveValue('minecraft:diamond')
+  })
+
+  it('не вызывает onChange при вводе текста без выбора варианта', async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderItemPicker(onChange)
+    const input = screen.getByRole('combobox')
+    await user.type(input, 'iron')
+    await advanceItemPickerDebounce()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('показывает имена из item_names и не запрашивает локализацию по строкам', async () => {
     getItemCompletionsMock.mockResolvedValueOnce({
       items: ['minecraft:oak_log', 'minecraft:oak_planks'],
