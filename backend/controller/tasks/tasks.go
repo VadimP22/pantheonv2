@@ -30,8 +30,17 @@ const (
 	messageInternal          = "internal error"
 )
 
+type tasksService interface {
+	Create(in model.CreateTaskInput) (model.Task, error)
+	GetByID(id int64) (model.Task, error)
+	ListPage(limit, offset int, userID int64, mine bool, projectID *int64) (model.TaskPage, error)
+	Update(id int64, in model.UpdateTaskInput) (model.Task, error)
+	Deposit(id int64, count int64) (model.Task, error)
+	Delete(id int64) error
+}
+
 type TasksController struct {
-	svc *svc.TasksService
+	svc tasksService
 }
 
 func New(s *svc.TasksService) *TasksController {
@@ -220,6 +229,7 @@ func toUpdateModel(in dto.UpdateTaskInputDTO) model.UpdateTaskInput {
 		ItemCount:       in.ItemCount,
 		TargetItemCount: in.TargetItemCount,
 		StockpileID:     in.StockpileID,
+		ProjectID:       in.ProjectID,
 	}
 }
 

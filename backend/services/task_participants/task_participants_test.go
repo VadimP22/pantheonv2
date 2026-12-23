@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -303,4 +304,89 @@ func TestConcurrentJoinWithSoftDelete(t *testing.T) {
 			t.Fatalf("итерация %d: Leave: ожидалась ErrNotFound, получено %v", i, err)
 		}
 	}
+}
+
+func TestRepositoryErrorsPassThrough(t *testing.T) {
+	svc, db := newEnv(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		call func(t *testing.T) error
+	}{
+		{
+			name: "количество участников",
+			call: func(t *testing.T) error {
+				n, err := svc.Count(1)
+				if n != 0 {
+					t.Fatalf("Count = %d, ожидается 0", n)
+				}
+				return err
+			},
+		},
+		{
+			name: "проверка участия",
+			call: func(t *testing.T) error {
+				ok, err := svc.IsParticipant(1, 1)
+				if ok {
+					t.Fatal("IsParticipant = true, ожидается false")
+				}
+				return err
+			},
+		},
+		{
+			name: "добавление участника",
+			call: func(t *testing.T) error {
+				return svc.Join(1, 1)
+			},
+		},
+		{
+			name: "удаление участника",
+			call: func(t *testing.T) error {
+				return svc.Leave(1, 1)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.call(t)
+			if err == nil {
+				t.Fatal("ожидалась ошибка репозитория")
+			}
+			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("err = %v, не ожидалась sentinel-ошибка сервиса", err)
+			}
+		})
+	}
+}
+
+func TestMapUserError(t *testing.T) {
+	const userID int64 = 42
+
+	t.Run("пользователь не найден", func(t *testing.T) {
+		err := mapUserError(userID, fmt.Errorf("add participant: %w", participantsrepo.ErrUserNotFound))
+		if !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("mapUserError: err = %v, ожидается ErrInvalidInput", err)
+		}
+		if errors.Is(err, ErrNotFound) {
+			t.Fatalf("mapUserError: err = %v, не ожидалась ErrNotFound", err)
+		}
+		if !strings.Contains(err.Error(), "unknown user 42") {
+			t.Fatalf("mapUserError: err = %q, ожидается unknown user 42", err)
+		}
+	})
+
+	t.Run("прочая ошибка", func(t *testing.T) {
+		original := errors.New("boom")
+		err := mapUserError(userID, original)
+		if err != original {
+			t.Fatalf("mapUserError: err = %v, ожидается исходная ошибка", err)
+		}
+		if errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrNotFound) {
+			t.Fatalf("mapUserError: err = %v, не ожидалась sentinel-ошибка сервиса", err)
+		}
+	})
 }

@@ -211,14 +211,112 @@ func TestSearchPropagatesResults(t *testing.T) {
 	}
 }
 
-func TestSearchPropagatesRepositoryError(t *testing.T) {
+func TestRepositoryErrorsPropagate(t *testing.T) {
 	db := testdb.New(t)
 	if err := db.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 	svc := New(repo.New(db))
 
-	if items, err := svc.Search("база"); err == nil || items != nil {
-		t.Fatalf("Search = %+v (err=%v), ожидается ошибка репозитория", items, err)
+	cases := []struct {
+		name string
+		call func(t *testing.T) error
+	}{
+		{
+			name: "создание",
+			call: func(t *testing.T) error {
+				t.Helper()
+				got, err := svc.Create(validStockpile())
+				if got != (model.Stockpile{}) {
+					t.Fatalf("Create = %+v, ожидается нулевая структура", got)
+				}
+				return err
+			},
+		},
+		{
+			name: "получение по id",
+			call: func(t *testing.T) error {
+				t.Helper()
+				got, err := svc.GetByID(1)
+				if got != (model.Stockpile{}) {
+					t.Fatalf("GetByID = %+v, ожидается нулевая структура", got)
+				}
+				return err
+			},
+		},
+		{
+			name: "список",
+			call: func(t *testing.T) error {
+				t.Helper()
+				items, err := svc.List()
+				if items != nil {
+					t.Fatalf("List = %+v, ожидается nil", items)
+				}
+				return err
+			},
+		},
+		{
+			name: "постраничный список",
+			call: func(t *testing.T) error {
+				t.Helper()
+				items, err := svc.ListPaged(10, 0)
+				if items != nil {
+					t.Fatalf("ListPaged = %+v, ожидается nil", items)
+				}
+				return err
+			},
+		},
+		{
+			name: "количество",
+			call: func(t *testing.T) error {
+				t.Helper()
+				n, err := svc.Count()
+				if n != 0 {
+					t.Fatalf("Count = %d, ожидается 0", n)
+				}
+				return err
+			},
+		},
+		{
+			name: "поиск",
+			call: func(t *testing.T) error {
+				t.Helper()
+				items, err := svc.Search("база")
+				if items != nil {
+					t.Fatalf("Search = %+v, ожидается nil", items)
+				}
+				return err
+			},
+		},
+		{
+			name: "обновление",
+			call: func(t *testing.T) error {
+				t.Helper()
+				got, err := svc.Update(1, model.UpdateStockpileInput{Name: ptr("новое")})
+				if got != (model.Stockpile{}) {
+					t.Fatalf("Update = %+v, ожидается нулевая структура", got)
+				}
+				return err
+			},
+		},
+		{
+			name: "удаление",
+			call: func(t *testing.T) error {
+				t.Helper()
+				return svc.Delete(1)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.call(t)
+			if err == nil {
+				t.Fatal("ожидалась ошибка БД")
+			}
+			if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("ошибка не должна классифицироваться как sentinel: %v", err)
+			}
+		})
 	}
 }

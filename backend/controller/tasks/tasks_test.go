@@ -494,6 +494,65 @@ func TestTasksUpdate(t *testing.T) {
 	})
 }
 
+func TestTasksUpdateProjectID(t *testing.T) {
+	mux, db := newTestMux(t)
+	id := createCheckbox(t, mux, db)
+
+	res, err := db.Exec(
+		`INSERT INTO projects (name, description, icon_id, priority, updated_at) VALUES ('проект', '', '', 1, '')`,
+	)
+	if err != nil {
+		t.Fatalf("вставить проект: %v", err)
+	}
+	projectID, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("id проекта: %v", err)
+	}
+
+	t.Run("привязка", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/tasks/"+itoa(id), `{"project_id":`+itoa(projectID)+`}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if got.ProjectID == nil || *got.ProjectID != projectID {
+			t.Fatalf("project_id = %v, ожидается %d", got.ProjectID, projectID)
+		}
+	})
+
+	t.Run("отвязка", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/tasks/"+itoa(id), `{"project_id":0}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if got.ProjectID != nil {
+			t.Fatalf("project_id = %v, ожидается nil", got.ProjectID)
+		}
+	})
+
+	t.Run("неизвестный проект", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/tasks/"+itoa(id), `{"project_id":999}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("отрицательный проект", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/tasks/"+itoa(id), `{"project_id":-1}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("не найдена", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPut, "/api/tasks/999", `{"project_id":`+itoa(projectID)+`}`)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
+		}
+	})
+}
+
 func TestTasksDeposit(t *testing.T) {
 	mux, db := newTestMux(t)
 	stockID := insertStockpile(t, db)

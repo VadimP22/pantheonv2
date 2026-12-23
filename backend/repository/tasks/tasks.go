@@ -138,12 +138,14 @@ func hasUpdateFields(in model.UpdateTaskInput) bool {
 		in.ItemID != nil ||
 		in.ItemCount != nil ||
 		in.TargetItemCount != nil ||
-		in.StockpileID != nil
+		in.StockpileID != nil ||
+		in.ProjectID != nil
 }
 
-func touchProject(conn *sql.Conn, projectID int64, now string) error {
-	if _, err := conn.ExecContext(context.Background(), "UPDATE projects SET updated_at = ? WHERE id = ?", now, projectID); err != nil {
-		return fmt.Errorf("touch project %d: %w", projectID, err)
+func touchProject(conn *sql.Conn, id int64) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := conn.ExecContext(context.Background(), "UPDATE projects SET updated_at = ? WHERE id = ?", now, id); err != nil {
+		return fmt.Errorf("touch project %d: %w", id, err)
 	}
 	return nil
 }
@@ -551,30 +553,64 @@ func (r *TasksRepository) UpdateAtomic(id int64, in model.UpdateTaskInput) (mode
 
 		writeIcon := in.IconItemName != nil || syncIcon
 		sets, args := buildUpdateSets(in, finalStockpileID, finalIconItemName, writeIcon)
-		if len(sets) == 0 {
+		if len(sets) == 0 && in.ProjectID == nil {
 			return fmt.Errorf("%w: no fields to update", ErrInvalidInput)
 		}
-		query := "UPDATE tasks SET " + strings.Join(sets, ", ") + " WHERE id = ? AND " + colDeleted + " = 0"
-		args = append(args, id)
-		res, err := conn.ExecContext(context.Background(), query, args...)
-		if err != nil {
-			return fmt.Errorf("update task %d: %w", id, err)
+		if len(sets) > 0 {
+			query := "UPDATE tasks SET " + strings.Join(sets, ", ") + " WHERE id = ? AND " + colDeleted + " = 0"
+			args = append(args, id)
+			res, err := conn.ExecContext(context.Background(), query, args...)
+			if err != nil {
+				return fmt.Errorf("update task %d: %w", id, err)
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("update task %d rows affected: %w", id, err)
+			}
+			if n == 0 {
+				return fmt.Errorf("%w: task %d", ErrNotFound, id)
+			}
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("update task %d rows affected: %w", id, err)
-		}
-		if n == 0 {
-			return fmt.Errorf("%w: task %d", ErrNotFound, id)
-		}
-
-		if current.ProjectID != nil {
-			now := time.Now().UTC().Format(time.RFC3339)
-			if err := touchProject(conn, *current.ProjectID, now); err != nil {
+		if in.ProjectID != nil {
+			target := *in.ProjectID
+			if target < 0 {
+				return fmt.Errorf("%w: project_id must be non-negative", ErrInvalidInput)
+			}
+			if target == 0 {
+				if current.ProjectID != nil {
+					if _, err := conn.ExecContext(context.Background(), "DELETE FROM project_tasks WHERE task_id = ?", id); err != nil {
+						return fmt.Errorf("detach task %d from project: %w", id, err)
+					}
+					if err := touchProject(conn, *current.ProjectID); err != nil {
+						return err
+					}
+				}
+			} else {
+				if err := ensureRowExists(conn, "projects", target, "project"); err != nil {
+					return err
+				}
+				if current.ProjectID == nil || *current.ProjectID != target {
+					if _, err := conn.ExecContext(context.Background(), "DELETE FROM project_tasks WHERE task_id = ?", id); err != nil {
+						return fmt.Errorf("unlink task %d from project: %w", id, err)
+					}
+					if _, err := conn.ExecContext(context.Background(), "INSERT INTO project_tasks (project_id, task_id) VALUES (?, ?)", target, id); err != nil {
+						return fmt.Errorf("link task %d to project %d: %w", id, target, err)
+					}
+					if current.ProjectID != nil {
+						if err := touchProject(conn, *current.ProjectID); err != nil {
+							return err
+						}
+					}
+				}
+				if err := touchProject(conn, target); err != nil {
+					return err
+				}
+			}
+		} else if current.ProjectID != nil {
+			if err := touchProject(conn, *current.ProjectID); err != nil {
 				return err
 			}
 		}
-
 		updated, err := scanTask(conn.QueryRowContext(context.Background(), buildSelect("WHERE "+colDeleted+" = 0 AND "+colID+" = ?"), id))
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -711,7 +747,7 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 		}
 
 		if projectID.Valid {
-			if err := touchProject(conn, projectID.Int64, now); err != nil {
+			if err := touchProject(conn, projectID.Int64); err != nil {
 				return err
 			}
 		}

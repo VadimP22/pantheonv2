@@ -247,11 +247,26 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
 - Имена тест-функций — английские (`TestTasksCreate`), имена подтестов —
   русские.
 - Frontend-тесты — Vitest, файлы `*.test.ts(x)` рядом с кодом. Окружение по
-  умолчанию `node` (см. `vite.config.ts`); для DOM-тестов в начале файла
-  ставится директива `// @vitest-environment jsdom` (единственное разрешённое
-  исключение из запрета комментариев — функциональная директива). React 19
-  тестируется через `createRoot` + `act`; для изоляции используется
-  `IS_REACT_ACT_ENVIRONMENT`.
+  умолчанию — `node` (см. `vite.config.ts`); DOM-тесты явно включают `jsdom`
+  директивой `// @vitest-environment jsdom` в начале файла (независимо от
+  расширения; единственное разрешённое исключение из запрета комментариев —
+  функциональная директива).
+- Общий setup фронтенд-тестов — `frontend/src/test/setup.ts`, подключён через
+  `test.setupFiles` в `frontend/vite.config.ts`. Setup выставляет
+  `IS_REACT_ACT_ENVIRONMENT`, подключает matcher'ы `@testing-library/jest-dom`
+  (доступны без отдельного импорта в тестах), в jsdom устанавливает заглушку
+  `ResizeObserver` по умолчанию (только если глобальная ещё не задана) и
+  регистрирует очистку RTL в `afterEach`.
+- Компонентные тесты пишутся через React Testing Library: `render`, поиск
+  элементов через `screen` (для ограниченной области — `within`),
+  взаимодействия — через `userEvent.setup()`. Очистка JSX/DOM для jsdom-тестов
+  выполняется автоматически в `afterEach`; ручной `unmount` нужен только в
+  нестандартных случаях. Тестам, проверяющим работу `ResizeObserver`, следует
+  локально подменять его через `vi.stubGlobal` и восстанавливать окружение.
+- Fake timers не включаются глобально: `vi.useFakeTimers()` применяется
+  локально в нужном тесте/группе, `vi.useRealTimers()` — в `afterEach`; при
+  совместном использовании с `userEvent` при необходимости передаётся
+  `advanceTimers` в `userEvent.setup(...)`.
 - Проверка встроенного UI выполняется тестами пакета `internal/webui` под
   тегом `ui`: `npm run build:ui`, затем `npm run test:ui` (скрипт копирует
   `frontend/dist` в `backend/internal/webui/dist` и запускает

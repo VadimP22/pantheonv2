@@ -269,5 +269,6 @@ func hasUpdateFields(in model.UpdateTaskInput) bool {
 		in.ItemID != nil ||
 		in.ItemCount != nil ||
 		in.TargetItemCount != nil ||
-		in.StockpileID != nil
+		in.StockpileID != nil ||
+		in.ProjectID != nil
 }

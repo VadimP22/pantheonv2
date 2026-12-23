@@ -250,7 +250,7 @@ const CreateTaskForm = memo(function CreateTaskForm({
     onSubmit({
       name: fields.name,
       description: fields.description,
-      icon_item_name: fields.iconItemName,
+      icon_item_name: isCheckbox ? fields.iconItemName.trim() : fields.iconItemName,
       is_checkbox: isCheckbox,
       item_id: isCheckbox ? '' : fields.itemId,
       item_count: isCheckbox ? 0 : Number(fields.itemCount),
@@ -283,13 +283,14 @@ const CreateTaskForm = memo(function CreateTaskForm({
       />
 
       {fields.isCheckbox === 'true' && (
-        <TaskTextField
-          label="Иконка (item name)"
-          field="iconItemName"
-          value={fields.iconItemName}
-          placeholder="minecraft:barrier"
-          onChangeField={setField}
-        />
+        <div className={styles.field}>
+          <AppText className={styles.label}>{'Иконка (item name)'}</AppText>
+          <ItemPicker
+            value={fields.iconItemName || null}
+            onChange={(next) => setField('iconItemName', next ?? '')}
+            placeholder="minecraft:barrier"
+          />
+        </div>
       )}
 
       {fields.isCheckbox !== 'true' && (

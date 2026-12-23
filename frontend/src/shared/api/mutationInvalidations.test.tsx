@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
-import { act, useEffect, useRef } from 'react'
-import { createRoot } from 'react-dom/client'
+import '@testing-library/jest-dom/vitest'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { QueryKey } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   AnnouncementDTO,
   ProjectDTO,
@@ -25,7 +25,7 @@ import {
   depositStockpileResource,
   withdrawStockpileResource,
 } from './stockpileResources.ts'
-import { createTask, deleteTask, depositTask } from './tasks.ts'
+import { createTask, deleteTask, depositTask, updateTask } from './tasks.ts'
 import { projectKeys, stockpileKeys, stockpileResourceKeys, taskKeys } from './keys.ts'
 import { useCreateAnnouncement } from '../../pages/CreateAnnouncementPage/hooks/useCreateAnnouncement.ts'
 import { useCreateProject } from '../../pages/CreateProjectPage/hooks/useCreateProject.ts'
@@ -35,11 +35,10 @@ import { useUpdateProject } from '../../pages/EditProjectPage/hooks/useUpdatePro
 import { useDepositStockpileResource } from '../../features/Stockpile/hooks/useDepositStockpileResource.ts'
 import { useWithdrawStockpileResource } from '../../features/Stockpile/hooks/useWithdrawStockpileResource.ts'
 import { useDepositTask } from '../../features/Task/hooks/useDepositTask.ts'
+import { useUpdateTask } from '../../features/Task/hooks/useUpdateTask.ts'
 import { useToggleParticipation } from '../../features/Task/hooks/useToggleParticipation.ts'
 import { useReplaceProjectTasks } from '../../features/TaskProjectLink/hooks/useReplaceProjectTasks.ts'
 import { useDeleteTask } from '../../widgets/TasksList/hooks/useDeleteTask.ts'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.mock('./announcements.ts', () => ({ createAnnouncement: vi.fn() }))
 vi.mock('./participants.ts', () => ({
@@ -60,6 +59,7 @@ vi.mock('./tasks.ts', () => ({
   createTask: vi.fn(),
   deleteTask: vi.fn(),
   depositTask: vi.fn(),
+  updateTask: vi.fn(),
 }))
 
 const createAnnouncementMock = vi.mocked(createAnnouncement)
@@ -74,6 +74,7 @@ const withdrawStockpileResourceMock = vi.mocked(withdrawStockpileResource)
 const createTaskMock = vi.mocked(createTask)
 const deleteTaskMock = vi.mocked(deleteTask)
 const depositTaskMock = vi.mocked(depositTask)
+const updateTaskMock = vi.mocked(updateTask)
 
 function makeTask(overrides: Partial<TaskDTO> = {}): TaskDTO {
   return {
@@ -142,25 +143,6 @@ type MutationHook<V> = () => {
   mutate: (variables: V, options?: { onSuccess?: () => void }) => void
 }
 
-function Probe<V>({
-  useMutationHook,
-  variables,
-  onDone,
-}: {
-  useMutationHook: MutationHook<V>
-  variables: V
-  onDone: () => void
-}) {
-  const { mutate } = useMutationHook()
-  const started = useRef(false)
-  useEffect(() => {
-    if (started.current) return
-    started.current = true
-    mutate(variables, { onSuccess: onDone })
-  }, [mutate, variables, onDone])
-  return null
-}
-
 async function expectInvalidations<V>(
   useMutationHook: MutationHook<V>,
   variables: V,
@@ -171,31 +153,30 @@ async function expectInvalidations<V>(
   })
   const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
   const done = vi.fn()
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
-  try {
-    act(() => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter>
-            <Probe useMutationHook={useMutationHook} variables={variables} onDone={done} />
-          </MemoryRouter>
-        </QueryClientProvider>,
-      )
-    })
-    await vi.waitFor(() => {
+
+  const { result } = renderHook(() => useMutationHook(), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>{children}</MemoryRouter>
+      </QueryClientProvider>
+    ),
+  })
+
+  act(() => {
+    result.current.mutate(variables, { onSuccess: done })
+  })
+
+  await waitFor(
+    () => {
       expect(done).toHaveBeenCalledTimes(1)
       expect(invalidateSpy.mock.calls.length).toBe(expected.length)
-    })
-    expect(invalidateSpy.mock.calls.map(([filters]) => filters?.queryKey)).toEqual(expected)
-  } finally {
-    act(() => {
-      root.unmount()
-    })
-    container.remove()
-  }
+    },
+    { timeout: 4_000 },
+  )
+  expect(invalidateSpy.mock.calls.map(([filters]) => filters?.queryKey)).toEqual(expected)
 }
+
+afterEach(cleanup)
 
 beforeEach(() => {
   createTaskMock.mockResolvedValue(makeTask({ id: 5, project_id: 42 }))
@@ -210,6 +191,7 @@ beforeEach(() => {
   depositTaskMock.mockResolvedValue(
     makeTask({ id: 5, project_id: 42, stockpile_id: 7 }),
   )
+  updateTaskMock.mockResolvedValue(makeTask({ id: 5 }))
   depositStockpileResourceMock.mockResolvedValue(makeResource())
   withdrawStockpileResourceMock.mockResolvedValue(undefined)
 })
@@ -375,6 +357,97 @@ describe('инвалидация mutation-хуков', () => {
       taskKeys.taskLink(),
       taskKeys.editProject(),
     ])
+  })
+
+  it('useUpdateTask без проекта', async () => {
+    await expectInvalidations(
+      useUpdateTask,
+      { id: 5, input: { done: true }, previousProjectId: null },
+      [
+        taskKeys.detail(5),
+        taskKeys.lists(),
+        taskKeys.allPages(),
+        taskKeys.taskLink(),
+        taskKeys.editProject(),
+      ],
+    )
+  })
+
+  it('useUpdateTask с прежним и новым проектом', async () => {
+    updateTaskMock.mockResolvedValueOnce(makeTask({ id: 5, project_id: 7 }))
+    await expectInvalidations(
+      useUpdateTask,
+      { id: 5, input: { done: true }, previousProjectId: 42 },
+      [
+        taskKeys.detail(5),
+        taskKeys.lists(),
+        taskKeys.allPages(),
+        taskKeys.taskLink(),
+        taskKeys.editProject(),
+        projectKeys.lists(),
+        projectKeys.detail(42),
+        projectKeys.detail(7),
+        projectKeys.taskLink(),
+        projectKeys.editPage(),
+      ],
+    )
+  })
+
+  it('useUpdateTask с тем же проектом', async () => {
+    updateTaskMock.mockResolvedValueOnce(makeTask({ id: 5, project_id: 42 }))
+    await expectInvalidations(
+      useUpdateTask,
+      { id: 5, input: { done: true }, previousProjectId: 42 },
+      [
+        taskKeys.detail(5),
+        taskKeys.lists(),
+        taskKeys.allPages(),
+        taskKeys.taskLink(),
+        taskKeys.editProject(),
+        projectKeys.lists(),
+        projectKeys.detail(42),
+        projectKeys.taskLink(),
+        projectKeys.editPage(),
+      ],
+    )
+  })
+
+  it('useUpdateTask при привязке к проекту', async () => {
+    updateTaskMock.mockResolvedValueOnce(makeTask({ id: 5, project_id: 42 }))
+    await expectInvalidations(
+      useUpdateTask,
+      { id: 5, input: { project_id: 42 }, previousProjectId: null },
+      [
+        taskKeys.detail(5),
+        taskKeys.lists(),
+        taskKeys.allPages(),
+        taskKeys.taskLink(),
+        taskKeys.editProject(),
+        projectKeys.lists(),
+        projectKeys.detail(42),
+        projectKeys.taskLink(),
+        projectKeys.editPage(),
+      ],
+    )
+  })
+
+  it('useUpdateTask при отвязке от проекта', async () => {
+    updateTaskMock.mockResolvedValueOnce(makeTask({ id: 5 }))
+    await expectInvalidations(
+      useUpdateTask,
+      { id: 5, input: { project_id: 0 }, previousProjectId: 42 },
+      [
+        taskKeys.detail(5),
+        taskKeys.lists(),
+        taskKeys.allPages(),
+        taskKeys.taskLink(),
+        taskKeys.editProject(),
+        projectKeys.lists(),
+        projectKeys.detail(42),
+        projectKeys.taskLink(),
+        projectKeys.editPage(),
+      ],
+    )
   })
 
   it('useDepositStockpileResource', async () => {

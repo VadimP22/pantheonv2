@@ -475,6 +475,363 @@ func TestUpdateAtomicPartialAndInvariants(t *testing.T) {
 	}
 }
 
+func TestUpdateAtomicProjectSemantics(t *testing.T) {
+	const old = "2000-01-01T00:00:00Z"
+
+	t.Run("nil не меняет проект", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		projectID := seedProject(t, db, "проект")
+		linkTaskToProject(t, db, projectID, taskID)
+		if _, err := db.Exec("UPDATE projects SET updated_at = ? WHERE id = ?", old, projectID); err != nil {
+			t.Fatalf("обновить updated_at: %v", err)
+		}
+
+		got, err := r.UpdateAtomic(taskID, model.UpdateTaskInput{Name: ptr("новое")})
+		if err != nil {
+			t.Fatalf("UpdateAtomic: %v", err)
+		}
+		if got.Name != "новое" {
+			t.Fatalf("Name = %q, ожидается новое", got.Name)
+		}
+		if got.ProjectID == nil || *got.ProjectID != projectID {
+			t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, projectID)
+		}
+		var links int
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND project_id = ?", taskID, projectID).Scan(&links); err != nil {
+			t.Fatalf("посчитать связи: %v", err)
+		}
+		if links != 1 {
+			t.Fatalf("связей = %d, ожидается 1", links)
+		}
+		var updatedAt string
+		if err := db.QueryRow("SELECT updated_at FROM projects WHERE id = ?", projectID).Scan(&updatedAt); err != nil {
+			t.Fatalf("прочитать updated_at: %v", err)
+		}
+		if updatedAt == old {
+			t.Fatal("updated_at проекта не обновлён")
+		}
+	})
+
+	t.Run("привязка задачи без проекта", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		projectID := seedProject(t, db, "проект")
+		if _, err := db.Exec("UPDATE projects SET updated_at = ? WHERE id = ?", old, projectID); err != nil {
+			t.Fatalf("обновить updated_at: %v", err)
+		}
+
+		got, err := r.UpdateAtomic(taskID, model.UpdateTaskInput{ProjectID: ptr(projectID)})
+		if err != nil {
+			t.Fatalf("UpdateAtomic: %v", err)
+		}
+		if got.ProjectID == nil || *got.ProjectID != projectID {
+			t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, projectID)
+		}
+		var links int
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND project_id = ?", taskID, projectID).Scan(&links); err != nil {
+			t.Fatalf("посчитать связи: %v", err)
+		}
+		if links != 1 {
+			t.Fatalf("связей = %d, ожидается 1", links)
+		}
+		var updatedAt string
+		if err := db.QueryRow("SELECT updated_at FROM projects WHERE id = ?", projectID).Scan(&updatedAt); err != nil {
+			t.Fatalf("прочитать updated_at: %v", err)
+		}
+		if updatedAt == old {
+			t.Fatal("updated_at проекта не обновлён")
+		}
+		if _, err := time.Parse(time.RFC3339, updatedAt); err != nil {
+			t.Fatalf("updated_at = %q не RFC3339: %v", updatedAt, err)
+		}
+	})
+
+	t.Run("перенос между проектами трогает оба", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		oldProject := seedProject(t, db, "старый")
+		newProject := seedProject(t, db, "новый")
+		linkTaskToProject(t, db, oldProject, taskID)
+		if _, err := db.Exec("UPDATE projects SET updated_at = ? WHERE id IN (?, ?)", old, oldProject, newProject); err != nil {
+			t.Fatalf("обновить updated_at: %v", err)
+		}
+
+		got, err := r.UpdateAtomic(taskID, model.UpdateTaskInput{ProjectID: ptr(newProject)})
+		if err != nil {
+			t.Fatalf("UpdateAtomic: %v", err)
+		}
+		if got.ProjectID == nil || *got.ProjectID != newProject {
+			t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, newProject)
+		}
+		var links int
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+			t.Fatalf("посчитать связи: %v", err)
+		}
+		if links != 1 {
+			t.Fatalf("связей = %d, ожидается 1", links)
+		}
+		var linkProject int64
+		if err := db.QueryRow("SELECT project_id FROM project_tasks WHERE task_id = ?", taskID).Scan(&linkProject); err != nil {
+			t.Fatalf("прочитать проект связи: %v", err)
+		}
+		if linkProject != newProject {
+			t.Fatalf("проект связи = %d, ожидается %d", linkProject, newProject)
+		}
+		for _, pid := range []int64{oldProject, newProject} {
+			var updatedAt string
+			if err := db.QueryRow("SELECT updated_at FROM projects WHERE id = ?", pid).Scan(&updatedAt); err != nil {
+				t.Fatalf("прочитать updated_at проекта %d: %v", pid, err)
+			}
+			if updatedAt == old {
+				t.Fatalf("updated_at проекта %d не обновлён", pid)
+			}
+			if _, err := time.Parse(time.RFC3339, updatedAt); err != nil {
+				t.Fatalf("updated_at проекта %d = %q не RFC3339: %v", pid, updatedAt, err)
+			}
+		}
+	})
+
+	t.Run("отвязка через ноль", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		projectID := seedProject(t, db, "проект")
+		linkTaskToProject(t, db, projectID, taskID)
+		if _, err := db.Exec("UPDATE projects SET updated_at = ? WHERE id = ?", old, projectID); err != nil {
+			t.Fatalf("обновить updated_at: %v", err)
+		}
+
+		got, err := r.UpdateAtomic(taskID, model.UpdateTaskInput{ProjectID: ptr(int64(0))})
+		if err != nil {
+			t.Fatalf("UpdateAtomic: %v", err)
+		}
+		if got.ProjectID != nil {
+			t.Fatalf("ProjectID = %v, ожидается nil", got.ProjectID)
+		}
+		if got.Name != "t" {
+			t.Fatalf("Name = %q, ожидается исходное", got.Name)
+		}
+		var links int
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+			t.Fatalf("посчитать связи: %v", err)
+		}
+		if links != 0 {
+			t.Fatalf("связей = %d, ожидается 0", links)
+		}
+		var updatedAt string
+		if err := db.QueryRow("SELECT updated_at FROM projects WHERE id = ?", projectID).Scan(&updatedAt); err != nil {
+			t.Fatalf("прочитать updated_at: %v", err)
+		}
+		if updatedAt == old {
+			t.Fatal("updated_at проекта не обновлён")
+		}
+	})
+
+	t.Run("повторная отвязка без проекта", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+
+		got, err := r.UpdateAtomic(taskID, model.UpdateTaskInput{ProjectID: ptr(int64(0))})
+		if err != nil {
+			t.Fatalf("UpdateAtomic: %v", err)
+		}
+		if got.ProjectID != nil {
+			t.Fatalf("ProjectID = %v, ожидается nil", got.ProjectID)
+		}
+	})
+
+	t.Run("привязка к тому же проекту не дублирует", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		projectID := seedProject(t, db, "проект")
+		linkTaskToProject(t, db, projectID, taskID)
+		if _, err := db.Exec("UPDATE projects SET updated_at = ? WHERE id = ?", old, projectID); err != nil {
+			t.Fatalf("обновить updated_at: %v", err)
+		}
+
+		got, err := r.UpdateAtomic(taskID, model.UpdateTaskInput{ProjectID: ptr(projectID)})
+		if err != nil {
+			t.Fatalf("UpdateAtomic: %v", err)
+		}
+		if got.ProjectID == nil || *got.ProjectID != projectID {
+			t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, projectID)
+		}
+		var links int
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+			t.Fatalf("посчитать связи: %v", err)
+		}
+		if links != 1 {
+			t.Fatalf("связей = %d, ожидается 1", links)
+		}
+		var updatedAt string
+		if err := db.QueryRow("SELECT updated_at FROM projects WHERE id = ?", projectID).Scan(&updatedAt); err != nil {
+			t.Fatalf("прочитать updated_at: %v", err)
+		}
+		if updatedAt == old {
+			t.Fatal("updated_at проекта не обновлён")
+		}
+	})
+
+	t.Run("отрицательный проект", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		if _, err := r.UpdateAtomic(taskID, model.UpdateTaskInput{
+			Name:      ptr("новое"),
+			ProjectID: ptr(int64(-1)),
+		}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+		var name string
+		if err := db.QueryRow("SELECT name FROM tasks WHERE id = ?", taskID).Scan(&name); err != nil {
+			t.Fatalf("прочитать имя: %v", err)
+		}
+		if name != "t" {
+			t.Fatalf("Name = %q, ожидается t", name)
+		}
+		var links int
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+			t.Fatalf("посчитать связи: %v", err)
+		}
+		if links != 0 {
+			t.Fatalf("связей = %d, ожидается 0", links)
+		}
+	})
+
+	t.Run("неизвестный проект", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		if _, err := r.UpdateAtomic(taskID, model.UpdateTaskInput{
+			Name:      ptr("новое"),
+			ProjectID: ptr(int64(999)),
+		}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+		var name string
+		if err := db.QueryRow("SELECT name FROM tasks WHERE id = ?", taskID).Scan(&name); err != nil {
+			t.Fatalf("прочитать имя: %v", err)
+		}
+		if name != "t" {
+			t.Fatalf("Name = %q, ожидается t", name)
+		}
+		var links int
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+			t.Fatalf("посчитать связи: %v", err)
+		}
+		if links != 0 {
+			t.Fatalf("связей = %d, ожидается 0", links)
+		}
+	})
+
+	t.Run("откат при ошибке обновления проекта", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		oldProject := seedProject(t, db, "старый")
+		newProject := seedProject(t, db, "новый")
+		linkTaskToProject(t, db, oldProject, taskID)
+		if _, err := db.Exec("UPDATE projects SET updated_at = ? WHERE id IN (?, ?)", old, oldProject, newProject); err != nil {
+			t.Fatalf("обновить updated_at: %v", err)
+		}
+		if _, err := db.Exec(
+			`CREATE TRIGGER fail_project_touch BEFORE UPDATE ON projects
+			 BEGIN SELECT RAISE(ABORT, 'boom'); END`,
+		); err != nil {
+			t.Fatalf("создать триггер: %v", err)
+		}
+
+		if _, err := r.UpdateAtomic(taskID, model.UpdateTaskInput{
+			Name:      ptr("новое"),
+			ProjectID: ptr(newProject),
+		}); err == nil {
+			t.Fatal("ожидалась ошибка транзакции")
+		}
+		var name string
+		if err := db.QueryRow("SELECT name FROM tasks WHERE id = ?", taskID).Scan(&name); err != nil {
+			t.Fatalf("прочитать имя: %v", err)
+		}
+		if name != "t" {
+			t.Fatalf("Name = %q, ожидается t", name)
+		}
+		var linkProject int64
+		if err := db.QueryRow("SELECT project_id FROM project_tasks WHERE task_id = ?", taskID).Scan(&linkProject); err != nil {
+			t.Fatalf("прочитать связь: %v", err)
+		}
+		if linkProject != oldProject {
+			t.Fatalf("проект связи = %d, ожидается %d", linkProject, oldProject)
+		}
+		for _, pid := range []int64{oldProject, newProject} {
+			var updatedAt string
+			if err := db.QueryRow("SELECT updated_at FROM projects WHERE id = ?", pid).Scan(&updatedAt); err != nil {
+				t.Fatalf("прочитать updated_at проекта %d: %v", pid, err)
+			}
+			if updatedAt != old {
+				t.Fatalf("updated_at проекта %d = %q, ожидается %q", pid, updatedAt, old)
+			}
+		}
+	})
+
+	t.Run("откат при ошибке вставки связи", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		oldProject := seedProject(t, db, "старый")
+		newProject := seedProject(t, db, "новый")
+		linkTaskToProject(t, db, oldProject, taskID)
+		if _, err := db.Exec(
+			`CREATE TRIGGER fail_project_link BEFORE INSERT ON project_tasks
+			 BEGIN SELECT RAISE(ABORT, 'boom'); END`,
+		); err != nil {
+			t.Fatalf("создать триггер: %v", err)
+		}
+
+		if _, err := r.UpdateAtomic(taskID, model.UpdateTaskInput{
+			Name:      ptr("новое"),
+			ProjectID: ptr(newProject),
+		}); err == nil {
+			t.Fatal("ожидалась ошибка транзакции")
+		}
+		var name string
+		if err := db.QueryRow("SELECT name FROM tasks WHERE id = ?", taskID).Scan(&name); err != nil {
+			t.Fatalf("прочитать имя: %v", err)
+		}
+		if name != "t" {
+			t.Fatalf("Name = %q, ожидается t", name)
+		}
+		var linkProject int64
+		if err := db.QueryRow("SELECT project_id FROM project_tasks WHERE task_id = ?", taskID).Scan(&linkProject); err != nil {
+			t.Fatalf("прочитать связь: %v", err)
+		}
+		if linkProject != oldProject {
+			t.Fatalf("проект связи = %d, ожидается %d", linkProject, oldProject)
+		}
+	})
+
+	t.Run("отсутствующая задача", func(t *testing.T) {
+		r, _ := newRepo(t)
+		if _, err := r.UpdateAtomic(999, model.UpdateTaskInput{ProjectID: ptr(int64(1))}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("ожидалась ErrNotFound, получено %v", err)
+		}
+	})
+}
+
 func TestUpdateAtomicLegacyOrphanStockpile(t *testing.T) {
 	r, db := newRepo(t)
 	insertRaw := func(isCheckbox int, itemID, iconItemName string, stockpileID any, itemCount int64) int64 {

@@ -24,6 +24,7 @@ type UpdateTaskInput struct {
 	ItemCount       *int64
 	TargetItemCount *int64
 	StockpileID     *int64
+	ProjectID       *int64
 }
 
 type Task struct {

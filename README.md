@@ -233,6 +233,7 @@ npm run copy-dist
 npm run build
 npm run build:api
 npm run test
+npm run bench
 npm run test:ui
 npm run lint
 npm run fmt
@@ -290,3 +291,63 @@ npm run test       # watch-режим Vitest
 Покрыты API-хелперы и ключи запросов, Zustand-сторы (тема, фильтры/страницы
 задач и проектов), диалог глобального поиска (фокус, клавиатура, состояния) и
 интеграция поиска с API/роутером.
+
+## Бенчмарки и профилирование
+
+Бенчмарки репозиториев и сервисов компилируются вместе с тестами, но при
+обычном `npm test` / `go test ./...` не запускаются. Сиды используют
+in-memory SQLite через `backend/internal/benchdb` (`:memory:`,
+`SetMaxOpenConns(1)`, без `foreign_keys`), поэтому бенчмарки не измеряют
+дисковый I/O, WAL и конкурентную нагрузку production-SQLite: абсолютные
+значения не равны production-латентности, а сравнивать стоит относительные
+изменения. Markdown-бенчмарки при этом выполняют реальные файловые операции в
+`b.TempDir()`.
+
+Запуск всех бенчмарков:
+
+```sh
+npm run bench
+```
+
+Эквивалент без npm:
+
+```sh
+go -C backend test -run "^$" -bench=".*" -benchmem ./...
+```
+
+Точечный запуск по пакету и фильтру:
+
+```sh
+go -C backend test -run "^$" -bench="BenchmarkTasks" -benchmem ./repository/tasks
+```
+
+Флаги: `-benchmem` печатает аллокации на операцию, `-benchtime` задаёт время
+или число итераций (по умолчанию `1s`), `-count` повторяет прогон.
+
+Профилирование возможно только для одного пакета за запуск: `go test`
+отклоняет `-cpuprofile`/`-memprofile` при нескольких пакетах (ошибка вида
+`cannot use -cpuprofile flag with multiple packages`). Пример:
+
+```sh
+go -C backend test -run "^$" -bench="BenchmarkTasksSearch" -benchmem -cpuprofile ../cpu.prof -memprofile ../mem.prof ./repository/tasks
+```
+
+Из-за `-C backend` профили `../cpu.prof` и `../mem.prof` попадают в корень
+репозитория (родительский каталог для `backend/`); они покрыты шаблоном
+`*.prof` в `.gitignore`.
+
+При профилирующих флагах `go test` оставляет тестовый бинарник рядом с
+пакетом в `backend/`: на Unix/Linux/macOS это `backend/<pkg>.test` (например,
+`backend/tasks.test`), на Windows — `backend/<pkg>.test.exe` (например,
+`backend/tasks.test.exe`). Оба варианта игнорируются `.gitignore`; удаляйте
+бинарник после анализа (`rm backend/tasks.test` или
+`rm backend/tasks.test.exe`), при необходимости его можно передать в
+`go tool pprof`.
+
+Анализ профилей:
+
+```sh
+go tool pprof -top cpu.prof
+go tool pprof -top -alloc_space mem.prof
+go tool pprof -http=:8080 cpu.prof
+```

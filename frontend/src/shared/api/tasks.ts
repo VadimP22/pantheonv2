@@ -1,4 +1,4 @@
-import type { CreateTaskInputDTO, DepositTaskInputDTO, TaskDTO, TaskPageDTO } from '../generated/dto.ts'
+import type { CreateTaskInputDTO, DepositTaskInputDTO, TaskDTO, TaskPageDTO, UpdateTaskInputDTO } from '../generated/dto.ts'
 import { request } from './http.ts'
 
 export interface ListTasksParams {
@@ -23,6 +23,14 @@ export async function depositTask(id: number, input: DepositTaskInputDTO): Promi
 export async function createTask(input: CreateTaskInputDTO): Promise<TaskDTO> {
   return request<TaskDTO>('/api/tasks', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateTask(id: number, input: UpdateTaskInputDTO): Promise<TaskDTO> {
+  return request<TaskDTO>(`/api/tasks/${id}`, {
+    method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   })
