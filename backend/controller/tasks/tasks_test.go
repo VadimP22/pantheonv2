@@ -746,7 +746,7 @@ func TestTasksErrorResponses(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("%s %s: статус = %d, ожидается 400", tc.method, tc.target, rec.Code)
 			}
-			requireErrorMessage(t, rec, "Некорректное тело запроса")
+			requireErrorMessage(t, rec, "некорректное тело запроса")
 		}
 	})
 
@@ -766,7 +766,7 @@ func TestTasksErrorResponses(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("%s %s: статус = %d, ожидается 400", tc.method, tc.target, rec.Code)
 			}
-			requireErrorMessage(t, rec, "Некорректный идентификатор задачи")
+			requireErrorMessage(t, rec, "некорректный идентификатор")
 		}
 	})
 

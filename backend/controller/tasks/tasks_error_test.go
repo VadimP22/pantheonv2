@@ -96,7 +96,7 @@ func TestTasksInvalidIDErrors(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := do(t, mux, tc.method, tc.target, tc.body)
-			requireErrorResponse(t, rec, http.StatusBadRequest, "Некорректный идентификатор задачи")
+			requireErrorResponse(t, rec, http.StatusBadRequest, "некорректный идентификатор")
 		})
 	}
 }

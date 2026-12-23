@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"backend/dto"
@@ -19,14 +20,25 @@ const (
 	authMePattern     = "GET /api/auth/me"
 )
 
-const unauthorizedMessage = "Неверный никнейм или пароль"
+const (
+	invalidCredentialsMessage = "Неверный никнейм или пароль"
+	unauthorizedMessage       = "Требуется авторизация"
+	invalidInputMessage       = "Укажите никнейм и пароль"
+	invalidJSONMessage        = "Некорректный формат запроса"
+	rateLimitMessage          = "Слишком много попыток входа, попробуйте позже"
+	internalErrorMessage      = "internal error"
+)
 
 type AuthController struct {
-	svc *svc.AuthService
+	svc     *svc.AuthService
+	limiter *loginLimiter
 }
 
 func New(s *svc.AuthService) *AuthController {
-	return &AuthController{svc: s}
+	return &AuthController{
+		svc:     s,
+		limiter: newLoginLimiter(loginMaxNickname, loginMaxIP, loginWindow, time.Now),
+	}
 }
 
 func (c *AuthController) Register(mux *http.ServeMux) {
@@ -38,7 +50,15 @@ func (c *AuthController) Register(mux *http.ServeMux) {
 func (c *AuthController) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var in dto.LoginInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(invalidJSONMessage))
+		return
+	}
+
+	ip := clientIP(r)
+	nickname := normalizeNickname(in.Nickname)
+	if retryAfter, blocked := c.limiter.retryAfter(ip, nickname); blocked {
+		w.Header().Set("Retry-After", strconv.FormatInt(retryAfterSeconds(retryAfter), 10))
+		lib.WriteError(w, http.StatusTooManyRequests, errors.New(rateLimitMessage))
 		return
 	}
 
@@ -48,9 +68,13 @@ func (c *AuthController) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Remember: in.Remember,
 	})
 	if err != nil {
+		if errors.Is(err, svc.ErrInvalidCredentials) {
+			c.limiter.recordFailure(ip, nickname)
+		}
 		writeServiceError(w, err)
 		return
 	}
+	c.limiter.resetNickname(nickname)
 
 	http.SetCookie(w, sessionCookie(token, int(math.Ceil(time.Until(expiresAt).Seconds()))))
 	lib.WriteJSON(w, http.StatusOK, toDTO(user))
@@ -74,6 +98,9 @@ func (c *AuthController) handleMe(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := c.svc.Me(token)
 	if err != nil {
+		if token != "" && errors.Is(err, svc.ErrUnauthorized) {
+			http.SetCookie(w, sessionCookie("", -1))
+		}
 		writeServiceError(w, err)
 		return
 	}
@@ -95,13 +122,13 @@ func sessionCookie(value string, maxAge int) *http.Cookie {
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrInvalidCredentials):
-		lib.WriteError(w, http.StatusUnauthorized, errors.New(unauthorizedMessage))
+		lib.WriteError(w, http.StatusUnauthorized, errors.New(invalidCredentialsMessage))
 	case errors.Is(err, svc.ErrUnauthorized):
-		lib.WriteError(w, http.StatusUnauthorized, svc.ErrUnauthorized)
+		lib.WriteError(w, http.StatusUnauthorized, errors.New(unauthorizedMessage))
 	case errors.Is(err, svc.ErrInvalidInput):
-		lib.WriteError(w, http.StatusBadRequest, svc.ErrInvalidInput)
+		lib.WriteError(w, http.StatusBadRequest, errors.New(invalidInputMessage))
 	default:
-		lib.WriteError(w, http.StatusInternalServerError, errors.New("internal error"))
+		lib.WriteError(w, http.StatusInternalServerError, errors.New(internalErrorMessage))
 	}
 }
 

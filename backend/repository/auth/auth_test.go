@@ -3,6 +3,7 @@ package auth
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -385,6 +386,115 @@ func TestDeleteOrphanSession(t *testing.T) {
 		}
 		if n := countSessions(t, db); n != 1 {
 			t.Fatalf("сессий = %d, ожидается 1", n)
+		}
+	})
+}
+
+func TestDeleteExpiredSessions(t *testing.T) {
+	r, db := newRepo(t)
+	user, err := r.CreateUser("nick", "hash")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := r.CreateSession("expired", user.ID, now.Add(-time.Hour), now.Add(-2*time.Hour)); err != nil {
+		t.Fatalf("CreateSession expired: %v", err)
+	}
+	if err := r.CreateSession("boundary", user.ID, now, now.Add(-time.Hour)); err != nil {
+		t.Fatalf("CreateSession boundary: %v", err)
+	}
+	if err := r.CreateSession("future", user.ID, now.Add(time.Hour), now); err != nil {
+		t.Fatalf("CreateSession future: %v", err)
+	}
+	if n := countSessions(t, db); n != 3 {
+		t.Fatalf("сессий до очистки = %d, ожидается 3", n)
+	}
+
+	deleted, err := r.DeleteExpiredSessions(now)
+	if err != nil {
+		t.Fatalf("DeleteExpiredSessions: %v", err)
+	}
+	if deleted != 2 {
+		t.Fatalf("удалено сессий = %d, ожидается 2", deleted)
+	}
+	if n := countSessions(t, db); n != 1 {
+		t.Fatalf("сессий после очистки = %d, ожидается 1", n)
+	}
+	if _, _, err := r.GetUserBySessionHash("future"); err != nil {
+		t.Fatalf("действующая сессия недоступна: %v", err)
+	}
+
+	deleted, err = r.DeleteExpiredSessions(now)
+	if err != nil {
+		t.Fatalf("повторный DeleteExpiredSessions: %v", err)
+	}
+	if deleted != 0 {
+		t.Fatalf("повторно удалено сессий = %d, ожидается 0", deleted)
+	}
+	if n := countSessions(t, db); n != 1 {
+		t.Fatalf("сессий после повторной очистки = %d, ожидается 1", n)
+	}
+}
+
+func TestCreatedAtParseError(t *testing.T) {
+	t.Run("GetUserByNickname", func(t *testing.T) {
+		r, db := newRepo(t)
+		if _, err := db.Exec(
+			"INSERT INTO users (nickname, password_hash, created_at) VALUES (?, ?, ?)",
+			"broken", "hash", "not-a-time",
+		); err != nil {
+			t.Fatalf("вставить пользователя: %v", err)
+		}
+
+		got, err := r.GetUserByNickname("broken")
+		if err == nil {
+			t.Fatalf("GetUserByNickname вернул пользователя %+v, ожидается ошибка", got)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("ошибка парсинга ошибочно равна sql.ErrNoRows: %v", err)
+		}
+		if isBusyOrLocked(err) {
+			t.Fatalf("ошибка парсинга ошибочно классифицирована как busy: %v", err)
+		}
+		if !strings.Contains(err.Error(), "created_at") {
+			t.Fatalf("ошибка %q не содержит контекста created_at", err)
+		}
+	})
+
+	t.Run("GetUserBySessionHash", func(t *testing.T) {
+		r, db := newRepo(t)
+		now := time.Now().UTC().Truncate(time.Second)
+		res, err := db.Exec(
+			"INSERT INTO users (nickname, password_hash, created_at) VALUES (?, ?, ?)",
+			"broken", "hash", "not-a-time",
+		)
+		if err != nil {
+			t.Fatalf("вставить пользователя: %v", err)
+		}
+		userID, err := res.LastInsertId()
+		if err != nil {
+			t.Fatalf("LastInsertId: %v", err)
+		}
+		if _, err := db.Exec(
+			"INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+			"token-hash", userID, now.Add(time.Hour).Format(time.RFC3339), now.Format(time.RFC3339),
+		); err != nil {
+			t.Fatalf("вставить сессию: %v", err)
+		}
+
+		got, exp, err := r.GetUserBySessionHash("token-hash")
+		if err == nil {
+			t.Fatalf("GetUserBySessionHash вернул пользователя %+v и срок %v, ожидается ошибка", got, exp)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("ошибка парсинга ошибочно равна sql.ErrNoRows: %v", err)
+		}
+		if isBusyOrLocked(err) {
+			t.Fatalf("ошибка парсинга ошибочно классифицирована как busy: %v", err)
+		}
+		if !strings.Contains(err.Error(), "created_at") {
+			t.Fatalf("ошибка %q не содержит контекста created_at", err)
 		}
 	})
 }

@@ -20,8 +20,8 @@ const (
 	tasksDepositPattern = "POST /api/tasks/{id}/deposit"
 	tasksDeletePattern  = "DELETE /api/tasks/{id}"
 
-	messageInvalidBody       = "Некорректное тело запроса"
-	messageInvalidID         = "Некорректный идентификатор задачи"
+	messageInvalidBody       = "некорректное тело запроса"
+	messageInvalidID         = "некорректный идентификатор"
 	messageInvalidListParams = "Некорректные параметры запроса"
 	messageNotFound          = "Задача не найдена"
 	messageInvalidInput      = "Некорректные данные задачи"
