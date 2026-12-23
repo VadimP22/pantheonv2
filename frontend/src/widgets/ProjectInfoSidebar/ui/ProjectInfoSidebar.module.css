@@ -1,0 +1,49 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.description {
+  color: var(--text);
+  font-size: 12pt;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.stats {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.statRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.statLabel {
+  color: var(--text-secondary);
+  font-size: 12pt;
+}
+
+.statValue {
+  color: var(--text);
+  font-size: 12pt;
+}
+
+.updated {
+  color: var(--text-secondary);
+  font-size: 11pt;
+  overflow-wrap: anywhere;
+}

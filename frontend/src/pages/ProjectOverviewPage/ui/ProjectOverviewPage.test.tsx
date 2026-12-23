@@ -143,6 +143,7 @@ describe('ProjectOverviewPage edit navigation', () => {
       { timeout: 2000 },
     )
     expect(rendered.container.textContent).not.toContain('projects:')
+    expect(rendered.container.querySelector('aside')).toBeNull()
   })
 
   it('shows a generic human-readable project load error without raw details', async () => {
@@ -160,6 +161,7 @@ describe('ProjectOverviewPage edit navigation', () => {
       { timeout: 2000 },
     )
     expect(rendered.container.textContent).not.toContain('boom')
+    expect(rendered.container.querySelector('aside')).toBeNull()
   })
 
   it('disables edit navigation for an invalid project id', () => {
@@ -169,6 +171,7 @@ describe('ProjectOverviewPage edit navigation', () => {
 
     expect(rendered.container.textContent).toContain('Некорректный идентификатор проекта.')
     expect(getButtonByText(rendered.container, 'Редактировать')?.disabled).toBe(true)
+    expect(rendered.container.querySelector('aside')).toBeNull()
   })
 
   it('показывает единственную вкладку и не перерисовывает страницу при клике по ней', async () => {
@@ -195,5 +198,79 @@ describe('ProjectOverviewPage edit navigation', () => {
       tabs[0]?.click()
     })
     expect(onRender).not.toHaveBeenCalled()
+  })
+
+  it('показывает информационный сайдбар проекта', async () => {
+    getProjectMock.mockResolvedValue({
+      ...project,
+      priority: 3,
+      progress_percent: 75,
+      task_count: 4,
+      description: 'Поселение у горы',
+      updated_at: new Date(2025, 0, 5, 12, 0, 0).toISOString(),
+    })
+    const rendered = renderOverview()
+    mountedRoot = rendered.root
+    mountedContainer = rendered.container
+
+    await vi.waitFor(
+      () => {
+        expect(
+          rendered.container.querySelector('aside[aria-label="Сведения о проекте"]'),
+        ).not.toBeNull()
+      },
+      { timeout: 2000 },
+    )
+
+    const aside = rendered.container.querySelector('aside[aria-label="Сведения о проекте"]')
+    expect(aside?.textContent).toContain('Высокий')
+    expect(aside?.textContent).toContain('Поселение у горы')
+    expect(aside?.textContent).toContain('75%')
+    expect(aside?.textContent).toContain('Задач')
+    expect(aside?.textContent).toContain('4')
+    expect(aside?.textContent).toContain('изменено 05.01.2025')
+    expect(aside?.querySelector('[role="progressbar"]')).not.toBeNull()
+  })
+
+  it('показывает заглушки для пустых и невалидных полей проекта', async () => {
+    getProjectMock.mockResolvedValue({
+      ...project,
+      description: '',
+      priority: 0,
+      progress_percent: Number.NaN,
+      task_count: Number.NaN,
+      updated_at: 'not-a-date',
+    })
+    const rendered = renderOverview()
+    mountedRoot = rendered.root
+    mountedContainer = rendered.container
+
+    await vi.waitFor(
+      () => {
+        expect(
+          rendered.container.querySelector('aside[aria-label="Сведения о проекте"]'),
+        ).not.toBeNull()
+      },
+      { timeout: 2000 },
+    )
+
+    const aside = rendered.container.querySelector('aside[aria-label="Сведения о проекте"]')
+    expect(aside?.textContent).toContain('Описание не задано.')
+    expect(aside?.textContent).toContain('Приоритет не указан')
+    expect(aside?.textContent).toContain('Дата обновления не указана')
+    expect(aside?.textContent).toContain('—')
+    expect(aside?.textContent).not.toContain('NaN')
+    expect(aside?.textContent).not.toContain('Invalid Date')
+    expect(aside?.querySelector('[role="progressbar"]')).toBeNull()
+  })
+
+  it('не показывает сайдбар до загрузки данных проекта', () => {
+    getProjectMock.mockImplementation(() => new Promise<ProjectDTO>(() => {}))
+    const rendered = renderOverview()
+    mountedRoot = rendered.root
+    mountedContainer = rendered.container
+
+    expect(rendered.container.textContent).toContain('Загрузка данных проекта…')
+    expect(rendered.container.querySelector('aside')).toBeNull()
   })
 })

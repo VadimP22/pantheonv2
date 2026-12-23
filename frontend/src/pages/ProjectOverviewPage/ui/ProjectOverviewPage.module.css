@@ -3,8 +3,38 @@
   flex-direction: column;
 }
 
-.body {
+.layout {
   display: flex;
+  align-items: flex-start;
+  gap: 24px;
+}
+
+.main {
+  display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 20px;
+  min-width: 0;
+}
+
+.aside {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 368px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1024px) {
+  .layout {
+    flex-direction: column;
+  }
+
+  .main {
+    width: 100%;
+  }
+
+  .aside {
+    width: 100%;
+  }
 }
