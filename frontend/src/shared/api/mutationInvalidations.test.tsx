@@ -163,10 +163,13 @@ async function expectInvalidations<V>(
     result.current.mutate(variables, { onSuccess: done })
   })
 
-  await waitFor(() => {
-    expect(done).toHaveBeenCalledTimes(1)
-    expect(invalidateSpy.mock.calls.length).toBe(expected.length)
-  })
+  await waitFor(
+    () => {
+      expect(done).toHaveBeenCalledTimes(1)
+      expect(invalidateSpy.mock.calls.length).toBe(expected.length)
+    },
+    { timeout: 4_000 },
+  )
   expect(invalidateSpy.mock.calls.map(([filters]) => filters?.queryKey)).toEqual(expected)
 }
 

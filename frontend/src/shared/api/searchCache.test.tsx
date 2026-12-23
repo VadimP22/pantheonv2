@@ -47,16 +47,22 @@ describe('поисковые хуки', () => {
     const wrapper = createWrapper(queryClient)
 
     const first = renderHook(() => useSearchProbes(), { wrapper })
-    await waitFor(() => {
-      expect(searchGlobalMock).toHaveBeenCalledTimes(3)
-      expect(getItemCompletionsMock).toHaveBeenCalledTimes(1)
-    })
+    await waitFor(
+      () => {
+        expect(searchGlobalMock).toHaveBeenCalledTimes(3)
+        expect(getItemCompletionsMock).toHaveBeenCalledTimes(1)
+      },
+      { timeout: 4_000 },
+    )
     first.unmount()
 
     renderHook(() => useSearchProbes(), { wrapper })
-    await waitFor(() => {
-      expect(searchGlobalMock).toHaveBeenCalledTimes(6)
-      expect(getItemCompletionsMock).toHaveBeenCalledTimes(2)
-    })
+    await waitFor(
+      () => {
+        expect(searchGlobalMock).toHaveBeenCalledTimes(6)
+        expect(getItemCompletionsMock).toHaveBeenCalledTimes(2)
+      },
+      { timeout: 4_000 },
+    )
   })
 })

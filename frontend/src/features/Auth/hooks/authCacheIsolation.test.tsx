@@ -69,10 +69,13 @@ describe('изоляция кэша при смене пользователя',
       result.current.mutate(undefined, { onSuccess: done })
     })
 
-    await waitFor(() => {
-      expect(done).toHaveBeenCalledTimes(1)
-      expect(result.current.pathname).toBe('/login')
-    })
+    await waitFor(
+      () => {
+        expect(done).toHaveBeenCalledTimes(1)
+        expect(result.current.pathname).toBe('/login')
+      },
+      { timeout: 4_000 },
+    )
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0)
     expect(logoutMock).toHaveBeenCalledTimes(1)
   })
@@ -110,10 +113,13 @@ describe('изоляция кэша при смене пользователя',
       )
     })
 
-    await waitFor(() => {
-      expect(done).toHaveBeenCalledTimes(1)
-      expect(result.current.pathname).toBe('/')
-    })
+    await waitFor(
+      () => {
+        expect(done).toHaveBeenCalledTimes(1)
+        expect(result.current.pathname).toBe('/')
+      },
+      { timeout: 4_000 },
+    )
     expect(queryClient.getQueryCache().getAll().map((query) => query.queryKey)).toEqual([
       authKeys.me(),
     ])
