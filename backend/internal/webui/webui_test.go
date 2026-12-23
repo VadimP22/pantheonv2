@@ -44,6 +44,9 @@ func TestWebUIServeHTTP(t *testing.T) {
 		wantContentType string
 		wantCache       string
 		wantAPIPath     string
+		wantAllow       string
+		wantLength      string
+		wantBody        string
 		headEmptyBody   bool
 	}
 	cases := []cse{
@@ -58,6 +61,12 @@ func TestWebUIServeHTTP(t *testing.T) {
 		{name: "обратный слэш падает на index", method: http.MethodGet, url: "/assets\\x.js", files: distFiles(), wantCode: 200, wantDoctype: true},
 		{name: "каталог отдаёт index", method: http.MethodGet, url: "/adm/", files: dirFiles(), wantCode: 200, wantDoctype: true},
 		{name: "HEAD по корню без тела", method: http.MethodHead, url: "/", files: distFiles(), wantCode: 200, wantContentType: "text/html", headEmptyBody: true},
+		{name: "неподдерживаемый метод на корне — 405", method: http.MethodPost, url: "/", files: distFiles(), wantCode: http.StatusMethodNotAllowed, wantAllow: "GET, HEAD", wantBody: "метод не поддерживается", wantContentType: "text/plain"},
+		{name: "неподдерживаемый метод на глубокой ссылке — 405", method: http.MethodPut, url: "/stockpiles/abc", files: distFiles(), wantCode: http.StatusMethodNotAllowed, wantAllow: "GET, HEAD", wantBody: "метод не поддерживается"},
+		{name: "неподдерживаемый метод на ассете — 405", method: http.MethodPost, url: "/assets/app.js", files: distFiles(), wantCode: http.StatusMethodNotAllowed, wantAllow: "GET, HEAD", wantBody: "метод не поддерживается"},
+		{name: "неподдерживаемый метод вне api — 405", method: http.MethodOptions, url: "/", files: distFiles(), wantCode: http.StatusMethodNotAllowed, wantAllow: "GET, HEAD", wantBody: "метод не поддерживается"},
+		{name: "запрос в api уходит в api", method: http.MethodPost, url: "/api/stockpiles", files: distFiles(), wantCode: 204, wantNoDoctype: true, wantAPIPath: "/api/stockpiles"},
+		{name: "запрос без тела по ассету", method: http.MethodHead, url: "/assets/app.js", files: distFiles(), wantCode: 200, wantContentType: "text/javascript", wantCache: "public, max-age=31536000, immutable", wantLength: strconv.Itoa(len("console.log(1)")), headEmptyBody: true},
 		{name: "нет index.html в fsys — 500", method: http.MethodGet, url: "/", files: noIndexFiles(), wantCode: 500, wantContentType: "text/plain"},
 	}
 	for _, c := range cases {
@@ -76,6 +85,18 @@ func TestWebUIServeHTTP(t *testing.T) {
 			}
 			if c.wantCache != "" && rec.Header().Get("Cache-Control") != c.wantCache {
 				t.Fatalf("cache-control %q, want %q", rec.Header().Get("Cache-Control"), c.wantCache)
+			}
+			if c.wantAllow != "" && rec.Header().Get("Allow") != c.wantAllow {
+				t.Fatalf("allow %q, want %q", rec.Header().Get("Allow"), c.wantAllow)
+			}
+			if c.wantLength != "" && rec.Header().Get("Content-Length") != c.wantLength {
+				t.Fatalf("content-length %q, want %q", rec.Header().Get("Content-Length"), c.wantLength)
+			}
+			if c.wantAPIPath != "" && api.got != c.wantAPIPath {
+				t.Fatalf("api получил путь %q, want %q", api.got, c.wantAPIPath)
+			}
+			if c.wantBody != "" && strings.TrimSpace(rec.Body.String()) != c.wantBody {
+				t.Fatalf("body %q, want %q", rec.Body.String(), c.wantBody)
 			}
 			bodyHasDoctype := strings.Contains(rec.Body.String(), "<!doctype")
 			if c.wantDoctype && !bodyHasDoctype {

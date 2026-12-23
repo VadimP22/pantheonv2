@@ -17,7 +17,7 @@ const (
 
 	taskNotFoundMessage       = "задача не найдена"
 	participantInvalidMessage = "некорректные данные участника"
-	taskInvalidIDMessage      = "некорректный идентификатор задачи"
+	taskInvalidIDMessage      = "некорректный идентификатор"
 	unauthorizedMessage       = "не авторизован"
 	internalErrorMessage      = "internal error"
 )

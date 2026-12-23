@@ -31,11 +31,6 @@ type UpdateStockpileInputDTO struct {
 	Z         *float64 `json:"z"`
 }
 
-type ListQueryDTO struct {
-	Page     int
-	PageSize int
-}
-
 type StockpilePageDTO struct {
 	Items      []StockpileDTO `json:"items"`
 	Total      int64          `json:"total"`

@@ -176,7 +176,7 @@ func TestParticipantsCount(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
-		assertErrorBody(t, rec, "некорректный идентификатор задачи")
+		assertErrorBody(t, rec, "некорректный идентификатор")
 	})
 
 	t.Run("осиротевшая строка", func(t *testing.T) {
@@ -232,7 +232,7 @@ func TestParticipantsMe(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
-		assertErrorBody(t, rec, "некорректный идентификатор задачи")
+		assertErrorBody(t, rec, "некорректный идентификатор")
 	})
 
 	t.Run("не участник", func(t *testing.T) {
@@ -358,7 +358,7 @@ func TestParticipantsJoin(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
-		assertErrorBody(t, rec, "некорректный идентификатор задачи")
+		assertErrorBody(t, rec, "некорректный идентификатор")
 	})
 
 	t.Run("без пользователя", func(t *testing.T) {
@@ -429,7 +429,7 @@ func TestParticipantsLeave(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
-		assertErrorBody(t, rec, "некорректный идентификатор задачи")
+		assertErrorBody(t, rec, "некорректный идентификатор")
 	})
 
 	t.Run("без пользователя", func(t *testing.T) {

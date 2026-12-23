@@ -15,15 +15,15 @@ const (
 	tableUsers    = "users"
 	tableSessions = "sessions"
 
-	colUserID          = "id"
-	colNickname        = "nickname"
-	colPasswordHash    = "password_hash"
-	colCreatedAt       = "created_at"
-	colTokenHash       = "token_hash"
-	colSessionUser     = "user_id"
-	colExpiresAt       = "expires_at"
-	busyRetryAttempts  = 8
-	busyRetryBaseDelay = 10 * time.Millisecond
+	colUserID         = "id"
+	colNickname       = "nickname"
+	colPasswordHash   = "password_hash"
+	colCreatedAt      = "created_at"
+	colTokenHash      = "token_hash"
+	colSessionUser    = "user_id"
+	colExpiresAt      = "expires_at"
+	busyRetryAttempts = 2
+	busyRetryDelay    = 50 * time.Millisecond
 )
 
 var (
@@ -129,7 +129,10 @@ func (r *AuthRepository) GetUserBySessionHash(tokenHash string) (*model.User, ti
 		}
 		return nil, time.Time{}, fmt.Errorf("scan session: %w", err)
 	}
-	u.CreatedAt, _ = time.Parse(time.RFC3339, userCreatedAt)
+	u.CreatedAt, err = time.Parse(time.RFC3339, userCreatedAt)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("parse user created_at: %w", err)
+	}
 	exp, err := time.Parse(time.RFC3339, expiresAt)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("parse session expires_at: %w", err)
@@ -152,6 +155,21 @@ func (r *AuthRepository) DeleteExpiredSession(tokenHash string, now time.Time) e
 		return fmt.Errorf("delete expired session: %w", err)
 	}
 	return nil
+}
+
+func (r *AuthRepository) DeleteExpiredSessions(now time.Time) (int64, error) {
+	res, err := r.exec(
+		"DELETE FROM "+tableSessions+" WHERE unixepoch("+colExpiresAt+") <= ?",
+		now.Unix(),
+	)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired sessions: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete expired sessions rows affected: %w", err)
+	}
+	return n, nil
 }
 
 func (r *AuthRepository) DeleteOrphanSession(tokenHash string) error {
@@ -196,7 +214,7 @@ func retryBusy[T any](fn func() (T, error)) (T, error) {
 		if attempt == busyRetryAttempts-1 {
 			return zero, err
 		}
-		time.Sleep(busyRetryBaseDelay << uint(attempt))
+		time.Sleep(busyRetryDelay)
 	}
 	return zero, errors.New("auth: retry exhausted")
 }
@@ -224,6 +242,10 @@ func scanUser(row interface{ Scan(...interface{}) error }) (*model.User, error) 
 		}
 		return nil, fmt.Errorf("scan user: %w", err)
 	}
-	u.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
+	parsed, err := time.Parse(time.RFC3339, createdAt)
+	if err != nil {
+		return nil, fmt.Errorf("parse user created_at: %w", err)
+	}
+	u.CreatedAt = parsed
 	return &u, nil
 }
