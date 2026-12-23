@@ -12,9 +12,12 @@ export function useMinecraftIcon(name: string): IconDefinition | undefined {
     if (getLoadedMinecraftIcon(name)) return
 
     let active = true
-    loadMinecraftIcon(name).then((icon) => {
-      if (active) setLoaded({ name, icon })
-    })
+    loadMinecraftIcon(name).then(
+      (icon) => {
+        if (active) setLoaded({ name, icon })
+      },
+      () => undefined,
+    )
 
     return () => {
       active = false
