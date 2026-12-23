@@ -445,8 +445,8 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       },
       { timeout: 3000 },
     )
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: taskKeys.all })
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectKeys.all })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: taskKeys.details() })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectKeys.detail(42) })
   })
 
   it('отвязывает задачу от проекта, исключая её из задач проекта', async () => {
@@ -484,8 +484,8 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     await vi.waitFor(() => {
       expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
     })
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: taskKeys.all })
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectKeys.all })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: taskKeys.details() })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectKeys.detail(42) })
   })
 
   it('отвязывает единственную задачу проекта с пустым списком task_ids', async () => {

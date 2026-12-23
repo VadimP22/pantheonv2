@@ -31,16 +31,24 @@ func (c *ItemCompletionsController) handleCompletions(w http.ResponseWriter, r *
 		return
 	}
 
-	ids, err := c.svc.Completions(in.Query, in.Limit)
+	items, err := c.svc.CompletionsWithNames(in.Query, in.Limit)
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	lib.WriteJSON(w, http.StatusOK, toDTO(ids))
+	lib.WriteJSON(w, http.StatusOK, toDTO(items))
 }
 
-func toDTO(ids []string) dto.ItemCompletionDTO {
-	return dto.ItemCompletionDTO{Items: ids, Count: len(ids)}
+func toDTO(items []svc.ItemCompletion) dto.ItemCompletionDTO {
+	ids := make([]string, len(items))
+	names := make(map[string]string, len(items))
+	for i, item := range items {
+		ids[i] = item.ItemID
+		if item.ItemName != "" {
+			names[item.ItemID] = item.ItemName
+		}
+	}
+	return dto.ItemCompletionDTO{Items: ids, Count: len(ids), ItemNames: names}
 }
 
 func writeServiceError(w http.ResponseWriter, err error) {

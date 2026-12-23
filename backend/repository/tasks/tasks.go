@@ -22,6 +22,7 @@ const (
 	colItemCount       = "item_count"
 	colTargetItemCount = "target_item_count"
 	colStockpileID     = "stockpile_id"
+	colStockpileName   = "stockpile_name"
 	colDeleted         = "deleted"
 	colProjectID       = "project_id"
 
@@ -53,6 +54,10 @@ var listColumns = []string{
 const mineFilter = "EXISTS (SELECT 1 FROM " + colParticipantsTable + " tp" +
 	" WHERE tp." + colParticipantsTaskID + " = tasks." + colID +
 	" AND tp." + colParticipantsUserID + " = ?)"
+
+const projectFilter = "EXISTS (SELECT 1 FROM project_tasks pt" +
+	" WHERE pt.task_id = tasks." + colID +
+	" AND pt.project_id = ?)"
 
 type TasksRepository struct {
 	db *sql.DB
@@ -257,6 +262,74 @@ func (r *TasksRepository) CountByUser(userID int64) (int64, error) {
 	})
 	if err != nil {
 		return 0, fmt.Errorf("count tasks by user %d: %w", userID, err)
+	}
+	return n, nil
+}
+
+func (r *TasksRepository) listQuery(query string, args ...any) ([]model.Task, error) {
+	var out []model.Task
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(context.Background(), query, args...)
+		if err != nil {
+			return fmt.Errorf("list tasks: %w", err)
+		}
+		defer rows.Close()
+
+		items := make([]model.Task, 0)
+		for rows.Next() {
+			t, err := scanTask(rows)
+			if err != nil {
+				return err
+			}
+			items = append(items, t)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterate tasks: %w", err)
+		}
+		out = items
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *TasksRepository) ListPagedByProject(projectID int64, limit, offset int) ([]model.Task, error) {
+	query := buildSelect("WHERE " + colDeleted + " = 0 AND " + projectFilter +
+		" ORDER BY " + colID + " LIMIT ? OFFSET ?")
+	return r.listQuery(query, projectID, limit, offset)
+}
+
+func (r *TasksRepository) ListPagedByProjectAndUser(projectID, userID int64, limit, offset int) ([]model.Task, error) {
+	query := buildSelect("WHERE " + colDeleted + " = 0 AND " + projectFilter +
+		" AND " + mineFilter + " ORDER BY " + colID + " LIMIT ? OFFSET ?")
+	return r.listQuery(query, projectID, userID, limit, offset)
+}
+
+func (r *TasksRepository) CountByProject(projectID int64) (int64, error) {
+	const query = `SELECT COUNT(*) FROM tasks WHERE ` + colDeleted + ` = 0 AND ` + projectFilter
+
+	var n int64
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		return conn.QueryRowContext(context.Background(), query, projectID).Scan(&n)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count tasks by project %d: %w", projectID, err)
+	}
+	return n, nil
+}
+
+func (r *TasksRepository) CountByProjectAndUser(projectID, userID int64) (int64, error) {
+	const query = `SELECT COUNT(*) FROM tasks WHERE ` + colDeleted + ` = 0 AND ` +
+		projectFilter + ` AND ` + mineFilter
+
+	var n int64
+	err := withConn(r.db, func(conn *sql.Conn) error {
+		return conn.QueryRowContext(context.Background(), query, projectID, userID).Scan(&n)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count tasks by project %d and user %d: %w", projectID, userID, err)
 	}
 	return n, nil
 }
@@ -665,6 +738,8 @@ func buildSelect(tail string) string {
 		", (SELECT pt." + colProjectID + " FROM project_tasks pt" +
 		" WHERE pt.task_id = tasks." + colID +
 		" ORDER BY pt.project_id LIMIT 1) AS " + colProjectID +
+		", (SELECT s.name FROM stockpiles s" +
+		" WHERE s.id = tasks." + colStockpileID + ") AS " + colStockpileName +
 		" FROM tasks"
 	if tail == "" {
 		return base
@@ -685,13 +760,15 @@ func join(cols []string) string {
 
 func scanTask(scanner interface{ Scan(dest ...any) error }) (model.Task, error) {
 	var (
-		t         model.Task
-		stockID   sql.NullInt64
-		projectID sql.NullInt64
+		t             model.Task
+		stockID       sql.NullInt64
+		projectID     sql.NullInt64
+		stockpileName sql.NullString
 	)
 	if err := scanner.Scan(
 		&t.ID, &t.Name, &t.Description, &t.IconItemName, &t.IsCheckbox, &t.Done,
 		&t.ItemID, &t.ItemCount, &t.TargetItemCount, &stockID, &t.Deleted, &projectID,
+		&stockpileName,
 	); err != nil {
 		return model.Task{}, fmt.Errorf("scan task: %w", err)
 	}
@@ -702,6 +779,9 @@ func scanTask(scanner interface{ Scan(dest ...any) error }) (model.Task, error) 
 	if projectID.Valid {
 		v := projectID.Int64
 		t.ProjectID = &v
+	}
+	if stockpileName.Valid {
+		t.StockpileName = stockpileName.String
 	}
 	return t, nil
 }

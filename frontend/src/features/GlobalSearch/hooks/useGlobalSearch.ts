@@ -29,6 +29,7 @@ export function useGlobalSearch(query: string, filter: GlobalSearchFilterId) {
     queryFn: () => searchGlobal(params),
     enabled: trimmed.length > 0,
     placeholderData: keepPreviousData,
+    staleTime: 0,
   })
 
   const active = rawTrimmed.length > 0

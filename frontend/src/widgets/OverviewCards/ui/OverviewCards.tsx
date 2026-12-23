@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { Icon } from '@imumd/mcicons/react'
 import type { IconDefinition } from '@imumd/mcicons/svg'
 import diamondPickaxe from '@imumd/mcicons/definitions/diamond-pickaxe'
@@ -13,57 +14,75 @@ import { useStockpilesCount } from '../hooks/useStockpilesCount.ts'
 import { useUsersCount } from '../hooks/useUsersCount.ts'
 import styles from './OverviewCards.module.css'
 
-interface StatCard {
+interface StatCardProps {
   icon: IconDefinition
   label: string
   value: number | string
-  loading?: boolean
 }
 
+const StatCard = memo(function StatCard({ icon, label, value }: StatCardProps) {
+  return (
+    <AppCard className={styles.card}>
+      <Icon icon={icon} size={40} className={styles.icon} aria-hidden="true" />
+      <AppTitle level={2} className={styles.number}>
+        {value}
+      </AppTitle>
+      <AppText className={styles.label}>{label}</AppText>
+    </AppCard>
+  )
+})
+
+const ProjectsCard = memo(function ProjectsCard() {
+  const { isPending, data } = useProjectsCount()
+  return (
+    <StatCard
+      icon={diamondPickaxe}
+      label="Активных проектов"
+      value={isPending ? '…' : (data ?? 0)}
+    />
+  )
+})
+
+const TasksCard = memo(function TasksCard() {
+  const { isPending, data } = useTasksCount()
+  return (
+    <StatCard
+      icon={diamond}
+      label="Открытых задач"
+      value={isPending ? '…' : (data ?? 0)}
+    />
+  )
+})
+
+const StockpilesCard = memo(function StockpilesCard() {
+  const { isPending, data } = useStockpilesCount()
+  return (
+    <StatCard
+      icon={ironIngot}
+      label="Складов клана"
+      value={isPending ? '…' : (data ?? 0)}
+    />
+  )
+})
+
+const UsersCard = memo(function UsersCard() {
+  const { isPending, data } = useUsersCount()
+  return (
+    <StatCard
+      icon={book}
+      label="Участников клана"
+      value={isPending ? '…' : (data ?? 0)}
+    />
+  )
+})
+
 export function OverviewCards() {
-  const projectsQuery = useProjectsCount()
-  const tasksQuery = useTasksCount()
-  const stockpilesQuery = useStockpilesCount()
-  const usersQuery = useUsersCount()
-
-  const cards: StatCard[] = [
-    {
-      icon: diamondPickaxe,
-      label: 'Активных проектов',
-      value: projectsQuery.isPending ? '…' : (projectsQuery.data ?? 0),
-      loading: projectsQuery.isPending,
-    },
-    {
-      icon: diamond,
-      label: 'Открытых задач',
-      value: tasksQuery.isPending ? '…' : (tasksQuery.data ?? 0),
-      loading: tasksQuery.isPending,
-    },
-    {
-      icon: ironIngot,
-      label: 'Складов клана',
-      value: stockpilesQuery.isPending ? '…' : (stockpilesQuery.data ?? 0),
-      loading: stockpilesQuery.isPending,
-    },
-    {
-      icon: book,
-      label: 'Участников клана',
-      value: usersQuery.isPending ? '…' : (usersQuery.data ?? 0),
-      loading: usersQuery.isPending,
-    },
-  ]
-
   return (
     <section className={styles.root} aria-label="Сводка клана">
-      {cards.map((card) => (
-        <AppCard key={card.label} className={styles.card}>
-          <Icon icon={card.icon} size={40} className={styles.icon} aria-hidden="true" />
-          <AppTitle level={2} className={styles.number}>
-            {card.value}
-          </AppTitle>
-          <AppText className={styles.label}>{card.label}</AppText>
-        </AppCard>
-      ))}
+      <ProjectsCard />
+      <TasksCard />
+      <StockpilesCard />
+      <UsersCard />
     </section>
   )
 }

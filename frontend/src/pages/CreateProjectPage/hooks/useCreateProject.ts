@@ -11,7 +11,7 @@ export function useCreateProject() {
   return useMutation({
     mutationFn: (input: CreateProjectInputDTO) => createProject(input),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: projectKeys.all })
+      void queryClient.invalidateQueries({ queryKey: projectKeys.lists() })
       navigate('/projects')
     },
   })

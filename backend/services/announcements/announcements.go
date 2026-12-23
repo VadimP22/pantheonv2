@@ -31,6 +31,39 @@ func (s *AnnouncementService) List() ([]model.Announcement, error) {
 	return s.repo.List()
 }
 
+type AnnouncementWithContent struct {
+	Announcement model.Announcement
+	Content      *string
+}
+
+func (s *AnnouncementService) ListWithContent() ([]AnnouncementWithContent, error) {
+	items, err := s.repo.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AnnouncementWithContent, len(items))
+	if len(items) == 0 {
+		return out, nil
+	}
+	ids := make([]int64, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.MarkdownFileID)
+	}
+	contents, err := s.markdown.GetContentsByIDs(ids)
+	if err != nil {
+		return nil, fmt.Errorf("list announcement contents: %w", err)
+	}
+	for i, item := range items {
+		var content *string
+		if value, ok := contents[item.MarkdownFileID]; ok {
+			v := value
+			content = &v
+		}
+		out[i] = AnnouncementWithContent{Announcement: item, Content: content}
+	}
+	return out, nil
+}
+
 func (s *AnnouncementService) GetByID(id int64) (model.Announcement, error) {
 	a, err := s.repo.GetByID(id)
 	if err != nil {

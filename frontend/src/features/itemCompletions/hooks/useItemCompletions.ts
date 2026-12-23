@@ -14,5 +14,6 @@ export function useItemCompletions(query: string, limit: number = DEFAULT_LIMIT)
     queryFn: () => getItemCompletions(params),
     enabled: trimmed.length > 0,
     placeholderData: keepPreviousData,
+    staleTime: 0,
   });
 }

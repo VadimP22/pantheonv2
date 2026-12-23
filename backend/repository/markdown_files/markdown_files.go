@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	model "backend/model/markdown_files"
 )
@@ -91,6 +92,76 @@ func (r *MarkdownFileRepository) Create(fileHash, content string) (int64, error)
 		return nil
 	})
 	return id, err
+}
+
+func (r *MarkdownFileRepository) GetContentsByIDs(ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string)
+	unique := make([]int64, 0, len(ids))
+	seen := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		if id < 1 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return out, nil
+	}
+
+	placeholders := make([]string, len(unique))
+	args := make([]any, len(unique))
+	for i, id := range unique {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := "SELECT " + colID + ", " + colFileHash + " FROM markdown_files WHERE " +
+		colID + " IN (" + strings.Join(placeholders, ", ") + ")"
+	rows, err := r.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("get markdown files by ids: %w", err)
+	}
+
+	byHash := make(map[string][]int64)
+	for rows.Next() {
+		var id int64
+		var fileHash string
+		if err := rows.Scan(&id, &fileHash); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("scan markdown file by id: %w", err)
+		}
+		byHash[fileHash] = append(byHash[fileHash], id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("iterate markdown files by ids: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close markdown files rows: %w", err)
+	}
+
+	for fileHash, hashIDs := range byHash {
+		content, readErr := r.readFile(fileHash)
+		if readErr != nil {
+			continue
+		}
+		if sha256Hex(content) == fileHash {
+			for _, id := range hashIDs {
+				out[id] = content
+			}
+			continue
+		}
+		for _, id := range hashIDs {
+			file, repairErr := r.GetByID(id)
+			if repairErr == nil && file != nil {
+				out[id] = file.Content
+			}
+		}
+	}
+	return out, nil
 }
 
 func (r *MarkdownFileRepository) GetByID(id int64) (*model.MarkdownFile, error) {

@@ -11,6 +11,7 @@ export function useLogin() {
   return useMutation({
     mutationFn: (input: LoginInputDTO) => login(input),
     onSuccess: (user) => {
+      queryClient.removeQueries()
       queryClient.setQueryData(authKeys.me(), user)
       navigate('/')
     },

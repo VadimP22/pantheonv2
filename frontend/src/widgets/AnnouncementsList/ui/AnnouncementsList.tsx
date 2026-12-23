@@ -1,3 +1,5 @@
+import { memo } from 'react'
+import type { AnnouncementDTO } from '../../../shared/generated/dto.ts'
 import AnnouncementCard from '../../../entities/AnnouncementComponents/ui/AnnouncementCard.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import { useAnnouncements } from '../hooks/useAnnouncements.ts'
@@ -6,6 +8,14 @@ import styles from './AnnouncementsList.module.css'
 export interface AnnouncementsListProps {
   className?: string
 }
+
+const AnnouncementListItem = memo(function AnnouncementListItem({
+  item,
+}: {
+  item: AnnouncementDTO
+}) {
+  return <AnnouncementCard item={item} />
+})
 
 export function AnnouncementsList({ className }: AnnouncementsListProps) {
   const { data, isPending, isError, error } = useAnnouncements()
@@ -30,7 +40,7 @@ export function AnnouncementsList({ className }: AnnouncementsListProps) {
       {items.length === 0 ? (
         <AppText>{'Пока нет объявлений'}</AppText>
       ) : (
-        items.map((item) => <AnnouncementCard key={item.id} item={item} />)
+        items.map((item) => <AnnouncementListItem key={item.id} item={item} />)
       )}
     </section>
   )

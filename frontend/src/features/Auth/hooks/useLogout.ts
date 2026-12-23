@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { logout } from '../../../shared/api/auth.ts'
-import { authKeys } from '../../../shared/api/keys.ts'
 
 export function useLogout() {
   const navigate = useNavigate()
@@ -11,7 +10,7 @@ export function useLogout() {
     mutationFn: () => logout(),
     onSuccess: () => {
       navigate('/login', { replace: true })
-      queryClient.removeQueries({ queryKey: authKeys.all })
+      queryClient.removeQueries()
     },
   })
 }

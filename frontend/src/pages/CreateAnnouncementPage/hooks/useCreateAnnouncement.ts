@@ -19,7 +19,7 @@ export function useCreateAnnouncement() {
         content: draft.content,
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: announcementKeys.all })
+      void queryClient.invalidateQueries({ queryKey: announcementKeys.list() })
     },
   })
 }

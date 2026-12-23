@@ -1,4 +1,6 @@
+import { memo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
+import type { TaskDTO } from '../../../shared/generated/dto.ts'
 import TaskCard from '../../../entities/TaskComponents/ui/TaskCard.tsx'
 import AppPaginator from '../../../shared/AppPaginator/ui/AppPaginator.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
@@ -11,10 +13,55 @@ export interface TasksListProps {
   className?: string
 }
 
+interface TaskCardItemProps {
+  task: TaskDTO
+  onDeposit: (taskId: number) => void
+  onComplete: (taskId: number) => void
+}
+
+const TaskCardItem = memo(function TaskCardItem({
+  task,
+  onDeposit,
+  onComplete,
+}: TaskCardItemProps) {
+  const handleDeposit = useCallback(() => onDeposit(task.id), [onDeposit, task.id])
+  const handleComplete = useCallback(() => onComplete(task.id), [onComplete, task.id])
+  const hasStockpile = !task.is_checkbox && task.stockpile_id != null
+
+  return (
+    <TaskCard
+      name={task.name}
+      description={task.description ?? ''}
+      iconItemName={task.icon_item_name}
+      isCheckbox={task.is_checkbox}
+      itemCount={task.item_count}
+      targetItemCount={task.target_item_count}
+      done={task.done}
+      stockpileId={task.stockpile_id ?? undefined}
+      stockpileName={task.stockpile_name}
+      taskId={task.id}
+      onDepositClick={hasStockpile ? handleDeposit : undefined}
+      onCompleteClick={
+        hasStockpile && task.item_count >= task.target_item_count
+          ? handleComplete
+          : undefined
+      }
+    />
+  )
+})
+
 export function TasksList({ className }: TasksListProps) {
   const { tab, page, setPage } = useTasksViewStore()
   const navigate = useNavigate()
-  const deleteTaskMutation = useDeleteTask()
+  const { mutate: deleteTask } = useDeleteTask()
+  const handleDeposit = useCallback(
+    (taskId: number) => navigate('/tasks/' + taskId + '/deposit'),
+    [navigate],
+  )
+  const handleComplete = useCallback(
+    (taskId: number) => deleteTask(taskId),
+    [deleteTask],
+  )
   const { data, isPending, isError, error } = useTasks({
     page,
     pageSize: TASKS_PAGE_SIZE,
@@ -40,27 +87,11 @@ export function TasksList({ className }: TasksListProps) {
     <section className={rootClassName}>
       <div className={styles.grid}>
         {(data?.items ?? []).map((task) => (
-          <TaskCard
+          <TaskCardItem
             key={task.id}
-            name={task.name}
-            description={task.description ?? ''}
-            iconItemName={task.icon_item_name}
-            isCheckbox={task.is_checkbox}
-            itemCount={task.item_count}
-            targetItemCount={task.target_item_count}
-            done={task.done}
-            stockpileId={task.stockpile_id ?? undefined}
-            taskId={task.id}
-            onDepositClick={
-              !task.is_checkbox && task.stockpile_id != null
-                ? () => navigate('/tasks/' + task.id + '/deposit')
-                : undefined
-            }
-            onCompleteClick={
-              !task.is_checkbox && task.stockpile_id != null && task.item_count >= task.target_item_count
-                ? () => deleteTaskMutation.mutate(task.id)
-                : undefined
-            }
+            task={task}
+            onDeposit={handleDeposit}
+            onComplete={handleComplete}
           />
         ))}
       </div>

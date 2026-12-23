@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import type { StockpileDTO } from '../../../shared/generated/dto.ts'
 import StockpileCard from '../../../entities/StockpileComponents/ui/StockpileCard.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppPaginator from '../../../shared/AppPaginator/ui/AppPaginator.tsx'
@@ -13,9 +14,43 @@ export interface StockpileListProps {
   className?: string
 }
 
+interface StockpileListItemProps {
+  stockpile: StockpileDTO
+  onDetails: (stockpileId: number) => void
+}
+
+const StockpileListItem = memo(function StockpileListItem({
+  stockpile,
+  onDetails,
+}: StockpileListItemProps) {
+  const handleDetails = useCallback(
+    () => onDetails(stockpile.id),
+    [onDetails, stockpile.id],
+  )
+  const coordinates = useMemo(
+    () => formatCoordinates(stockpile.x, stockpile.y, stockpile.z),
+    [stockpile.x, stockpile.y, stockpile.z],
+  )
+  return (
+    <StockpileCard
+      dimension={stockpile.dimension}
+      name={stockpile.name}
+      coordinates={coordinates}
+      onDetailsClick={handleDetails}
+      updatedAt={stockpile.updated_at}
+      itemCount={stockpile.item_count}
+      itemTypeCount={stockpile.item_type_count}
+    />
+  )
+})
+
 export function StockpileList({ className }: StockpileListProps) {
   const navigate = useNavigate()
   const [page, setPage] = useState(1)
+  const handleDetails = useCallback(
+    (stockpileId: number) => navigate(`/stockpiles/${stockpileId}`),
+    [navigate],
+  )
   const { data, isPending, isError, error } = useStockpiles({ page, pageSize: PAGE_SIZE })
   const rootClassName = className ? `${styles.root} ${className}` : styles.root
 
@@ -37,15 +72,10 @@ export function StockpileList({ className }: StockpileListProps) {
     <section className={rootClassName}>
       <div className={styles.grid}>
         {(data?.items ?? []).map((stockpile) => (
-          <StockpileCard
+          <StockpileListItem
             key={stockpile.id}
-            dimension={stockpile.dimension}
-            name={stockpile.name}
-            coordinates={formatCoordinates(stockpile.x, stockpile.y, stockpile.z)}
-            onDetailsClick={() => navigate(`/stockpiles/${stockpile.id}`)}
-            updatedAt={stockpile.updated_at}
-            itemCount={stockpile.item_count}
-            itemTypeCount={stockpile.item_type_count}
+            stockpile={stockpile}
+            onDetails={handleDetails}
           />
         ))}
       </div>

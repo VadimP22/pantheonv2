@@ -33,6 +33,7 @@ export function useStockpileSearch(query: string): UseStockpileSearchResult {
     queryFn: () => searchGlobal(params),
     enabled: active && !isDebouncing && debouncedTrimmed.length > 0,
     placeholderData: keepPreviousData,
+    staleTime: 0,
   })
 
   const isLoading =

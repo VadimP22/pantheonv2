@@ -36,12 +36,12 @@ func (c *AnnouncementsController) Register(mux *http.ServeMux) {
 }
 
 func (c *AnnouncementsController) handleList(w http.ResponseWriter, r *http.Request) {
-	items, err := c.svc.List()
+	items, err := c.svc.ListWithContent()
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	lib.WriteJSON(w, http.StatusOK, toDTOList(items))
+	lib.WriteJSON(w, http.StatusOK, toDTOListWithContent(items))
 }
 
 func (c *AnnouncementsController) handleGetByID(w http.ResponseWriter, r *http.Request) {
@@ -139,10 +139,12 @@ func toDTO(m model.Announcement) dto.AnnouncementDTO {
 	}
 }
 
-func toDTOList(items []model.Announcement) []dto.AnnouncementDTO {
+func toDTOListWithContent(items []svc.AnnouncementWithContent) []dto.AnnouncementDTO {
 	out := make([]dto.AnnouncementDTO, len(items))
-	for i, m := range items {
-		out[i] = toDTO(m)
+	for i, item := range items {
+		d := toDTO(item.Announcement)
+		d.Content = item.Content
+		out[i] = d
 	}
 	return out
 }

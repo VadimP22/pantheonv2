@@ -11,10 +11,17 @@ import (
 
 var ErrInvalidInput = errors.New("item_completions: invalid input")
 
+const defaultLang = "ru"
+
 type completionHit struct {
 	itemID string
 	group  int
 	pos    int
+}
+
+type ItemCompletion struct {
+	ItemID   string
+	ItemName string
 }
 
 type ItemCompletionsService struct {
@@ -26,6 +33,18 @@ func New(r *repo.ItemRegistryRepository) *ItemCompletionsService {
 }
 
 func (s *ItemCompletionsService) Completions(query string, limit int) ([]string, error) {
+	items, err := s.CompletionsWithNames(query, limit)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.ItemID
+	}
+	return ids, nil
+}
+
+func (s *ItemCompletionsService) CompletionsWithNames(query string, limit int) ([]ItemCompletion, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return nil, fmt.Errorf("%w: query is required", ErrInvalidInput)
@@ -41,7 +60,11 @@ func (s *ItemCompletionsService) Completions(query string, limit int) ([]string,
 
 	ql := strings.ToLower(q)
 	best := make(map[string]completionHit)
+	names := make(map[string]string)
 	for _, c := range candidates {
+		if c.Lang == defaultLang {
+			names[c.ItemID] = c.ItemName
+		}
 		nameL := strings.ToLower(c.ItemName)
 		idL := strings.ToLower(c.ItemID)
 		var h completionHit
@@ -63,23 +86,17 @@ func (s *ItemCompletionsService) Completions(query string, limit int) ([]string,
 		out = append(out, h)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].group != out[j].group {
-			return out[i].group < out[j].group
-		}
-		if out[i].pos != out[j].pos {
-			return out[i].pos < out[j].pos
-		}
-		return out[i].itemID < out[j].itemID
+		return better(out[i], out[j])
 	})
 	if len(out) > limit {
 		out = out[:limit]
 	}
 
-	ids := make([]string, len(out))
+	items := make([]ItemCompletion, len(out))
 	for i, h := range out {
-		ids[i] = h.itemID
+		items[i] = ItemCompletion{ItemID: h.itemID, ItemName: names[h.itemID]}
 	}
-	return ids, nil
+	return items, nil
 }
 
 func better(a, b completionHit) bool {

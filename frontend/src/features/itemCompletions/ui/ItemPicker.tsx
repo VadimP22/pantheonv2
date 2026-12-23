@@ -1,82 +1,91 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ChangeEvent, KeyboardEvent, ReactNode } from 'react';
-import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx';
-import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx';
-import { useItemLocalization } from '../../../features/localization/hooks/useItemLocalization.ts';
-import { useItemCompletions } from '../hooks/useItemCompletions.ts';
-import { useDebounce } from '../../../shared/lib/useDebounce.ts';
-import styles from './ItemPicker.module.css';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ChangeEvent, KeyboardEvent, ReactNode } from 'react'
+import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
+import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
+import { useItemCompletions } from '../hooks/useItemCompletions.ts'
+import { useDebounce } from '../../../shared/lib/useDebounce.ts'
+import styles from './ItemPicker.module.css'
 
 interface ItemPickerProps {
-  value: string | null;
-  onChange: (itemId: string | null) => void;
-  placeholder?: string;
-  className?: string;
-  disabled?: boolean;
+  value: string | null
+  onChange: (itemId: string | null) => void
+  placeholder?: string
+  className?: string
+  disabled?: boolean
 }
 
 function sanitizeItemId(itemId: string): string {
   return 'item-picker-option-' + itemId.replace(/[^A-Za-z0-9_-]/g, '_')
 }
 
-function ItemPickerRow({ itemId, index, activeIndex, onSelect }: { itemId: string; index: number; activeIndex: number; onSelect: () => void }) {
-  const { data: loc } = useItemLocalization(itemId);
-  const name = loc?.item_name ?? itemId;
-  const rowId = sanitizeItemId(itemId);
-  const isActive = activeIndex === index;
+interface ItemPickerRowProps {
+  itemId: string
+  name: string
+  active: boolean
+  onSelect: (itemId: string) => void
+}
+
+const ItemPickerRow = memo(function ItemPickerRow({
+  itemId,
+  name,
+  active,
+  onSelect,
+}: ItemPickerRowProps) {
+  const rowId = sanitizeItemId(itemId)
   return (
     <div
       id={rowId}
       role="option"
-      className={`${styles.item} ${isActive ? styles.itemHighlighted : ''}`}
-      onPointerDown={(e) => { e.preventDefault(); onSelect(); }}
+      className={`${styles.item} ${active ? styles.itemHighlighted : ''}`}
+      onPointerDown={(e) => { e.preventDefault(); onSelect(itemId); }}
     >
       <AppMinecraftIcon name={itemId} size={16} />
       <span className={styles.itemName}>{name}</span>
     </div>
-  );
-}
+  )
+})
 
-export function ItemPicker({
+export const ItemPicker = memo(function ItemPicker({
   value,
   onChange,
   placeholder = 'Название предмета…',
   className,
   disabled,
 }: ItemPickerProps) {
-  const [draft, setDraft] = useState('');
-  const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(-1);
-  const rootRef = useRef<HTMLSpanElement>(null);
+  const [draft, setDraft] = useState('')
+  const [open, setOpen] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(-1)
+  const rootRef = useRef<HTMLSpanElement>(null)
 
-  const displayValue = draft;
+  const displayValue = draft
 
-  const debouncedQuery = useDebounce(draft, 200);
-  const trimmedQuery = debouncedQuery.trim();
-  const activeQuery = open ? trimmedQuery : '';
-  const { data, isPending, isError, isSuccess } = useItemCompletions(activeQuery, 10);
-  const items = data?.items ?? [];
+  const debouncedQuery = useDebounce(draft, 200)
+  const trimmedQuery = debouncedQuery.trim()
+  const activeQuery = open ? trimmedQuery : ''
+  const { data, isPending, isError, isSuccess } = useItemCompletions(activeQuery, 10)
+  const items = useMemo(() => data?.items ?? [], [data])
+  const itemNames = data?.item_names
 
-  const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleInputChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value;
     setDraft(next);
     setOpen(next.trim() !== '' && !disabled);
-  };
+  }, [disabled])
 
-  const handleBlur = () => {
+  const handleBlur = useCallback(() => {
     setOpen(false);
     setDraft(value ?? '');
     setActiveIndex(-1);
-  };
+  }, [value])
 
-  const handleItemClick = (itemId: string) => {
+  const handleItemClick = useCallback((itemId: string) => {
     onChange(itemId);
     setOpen(false);
     setActiveIndex(-1);
     setDraft(itemId);
-  };
+  }, [onChange])
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+  const handleKeyDown = useCallback((e: KeyboardEvent<HTMLInputElement>) => {
     if (disabled) return
 
     switch (e.key) {
@@ -127,11 +136,10 @@ export function ItemPicker({
         break
       }
     }
-  }
+  }, [activeIndex, disabled, items, onChange, open, trimmedQuery])
 
   useEffect(() => {
     if (activeIndex >= items.length) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setActiveIndex(-1)
     }
   }, [items, activeIndex])
@@ -166,9 +174,9 @@ export function ItemPicker({
             <ItemPickerRow
               key={itemId}
               itemId={itemId}
-              index={index}
-              activeIndex={activeIndex}
-              onSelect={() => handleItemClick(itemId)}
+              name={itemNames?.[itemId] ?? itemId}
+              active={activeIndex === index}
+              onSelect={handleItemClick}
             />
           ))}
         </div>
@@ -197,6 +205,6 @@ export function ItemPicker({
       {showDropdown && dropdownContent}
     </span>
   );
-}
+})
 
 export default ItemPicker;
