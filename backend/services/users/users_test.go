@@ -30,3 +30,19 @@ func TestCount(t *testing.T) {
 		t.Fatalf("Count = %d, ожидается 3", n)
 	}
 }
+
+func TestCountRepositoryError(t *testing.T) {
+	db := testdb.New(t)
+	svc := New(authrepo.New(db))
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+
+	n, err := svc.Count()
+	if err == nil {
+		t.Fatal("Count: ожидалась ошибка репозитория")
+	}
+	if n != 0 {
+		t.Fatalf("Count = %d, ожидается 0", n)
+	}
+}

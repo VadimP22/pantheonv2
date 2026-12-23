@@ -57,31 +57,73 @@ func TestStockpilesBusyExhaustionReturnsConflict(t *testing.T) {
 	}()
 
 	type result struct {
-		name string
-		err  error
+		name   string
+		err    error
+		detail string
 	}
-	results := make(chan result, 3)
+	results := make(chan result, 8)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
-	run := func(name string, call func() error) {
+	run := func(name string, call func() (string, error)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			<-start
-			results <- result{name: name, err: call()}
+			detail, err := call()
+			results <- result{name: name, err: err, detail: detail}
 		}()
 	}
-	run("ListPaged", func() error {
-		_, err := svc.ListPaged(10, 0)
-		return err
+	run("Create", func() (string, error) {
+		got, err := svc.Create(validStockpile())
+		if got != (model.Stockpile{}) {
+			return fmt.Sprintf("Create = %+v, ожидается нулевая структура", got), err
+		}
+		return "", err
 	})
-	run("Count", func() error {
-		_, err := svc.Count()
-		return err
+	run("GetByID", func() (string, error) {
+		got, err := svc.GetByID(spID)
+		if got != (model.Stockpile{}) {
+			return fmt.Sprintf("GetByID = %+v, ожидается нулевая структура", got), err
+		}
+		return "", err
 	})
-	run("Update", func() error {
-		_, err := svc.Update(spID, model.UpdateStockpileInput{Name: ptr("новое имя")})
-		return err
+	run("List", func() (string, error) {
+		items, err := svc.List()
+		if items != nil {
+			return fmt.Sprintf("List = %+v, ожидается nil", items), err
+		}
+		return "", err
+	})
+	run("ListPaged", func() (string, error) {
+		items, err := svc.ListPaged(10, 0)
+		if items != nil {
+			return fmt.Sprintf("ListPaged = %+v, ожидается nil", items), err
+		}
+		return "", err
+	})
+	run("Count", func() (string, error) {
+		n, err := svc.Count()
+		if n != 0 {
+			return fmt.Sprintf("Count = %d, ожидается 0", n), err
+		}
+		return "", err
+	})
+	run("Search", func() (string, error) {
+		items, err := svc.Search("склад")
+		if items != nil {
+			return fmt.Sprintf("Search = %+v, ожидается nil", items), err
+		}
+		return "", err
+	})
+	run("Update", func() (string, error) {
+		got, err := svc.Update(spID, model.UpdateStockpileInput{Name: ptr("новое имя")})
+		if got != (model.Stockpile{}) {
+			return fmt.Sprintf("Update = %+v, ожидается нулевая структура", got), err
+		}
+		return "", err
+	})
+	run("Delete", func() (string, error) {
+		return "", svc.Delete(spID)
 	})
 	close(start)
 	wg.Wait()
@@ -93,11 +135,21 @@ func TestStockpilesBusyExhaustionReturnsConflict(t *testing.T) {
 	released = true
 
 	for res := range results {
+		if res.detail != "" {
+			t.Errorf("%s: %s", res.name, res.detail)
+		}
 		if !errors.Is(res.err, ErrConflict) {
 			t.Errorf("%s: err = %v, ожидается ErrConflict", res.name, res.err)
 		}
 	}
 
+	var count int
+	if err := admin.QueryRow("SELECT COUNT(*) FROM stockpiles").Scan(&count); err != nil {
+		t.Fatalf("посчитать склады: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("count = %d, ожидается 1", count)
+	}
 	var name string
 	if err := admin.QueryRow("SELECT name FROM stockpiles WHERE id = ?", spID).Scan(&name); err != nil {
 		t.Fatalf("прочитать склад: %v", err)
@@ -110,7 +162,14 @@ func TestStockpilesBusyExhaustionReturnsConflict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Update после снятия блокировки: %v", err)
 	}
-	if updated.Name != "после блокировки" {
-		t.Fatalf("name = %q, ожидается после блокировки", updated.Name)
+	if updated.ID != spID || updated.Name != "после блокировки" {
+		t.Fatalf("Update = %+v, ожидается id=%d и name=%q", updated, spID, "после блокировки")
+	}
+
+	if err := svc.Delete(spID); err != nil {
+		t.Fatalf("Delete после снятия блокировки: %v", err)
+	}
+	if _, err := svc.GetByID(spID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetByID после Delete: err = %v, ожидается ErrNotFound", err)
 	}
 }

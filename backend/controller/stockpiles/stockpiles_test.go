@@ -326,6 +326,14 @@ func TestStockpilesUpdate(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
 	})
+
+	t.Run("некорректный id", func(t *testing.T) {
+		mux, _ := newTestMux(t)
+		rec := do(t, mux, http.MethodPut, "/api/stockpiles/abc", `{"name":"x"}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
 }
 
 func TestStockpilesDelete(t *testing.T) {
@@ -350,6 +358,120 @@ func TestStockpilesDelete(t *testing.T) {
 		rec := do(t, mux, http.MethodDelete, "/api/stockpiles/abc", "")
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+}
+
+func TestStockpilesDatabaseErrors(t *testing.T) {
+	tests := []struct {
+		name      string
+		method    string
+		target    string
+		body      string
+		wantError string
+	}{
+		{"список", http.MethodGet, "/api/stockpiles", "", "internal error"},
+		{"создание", http.MethodPost, "/api/stockpiles", `{"name":"Склад","dimension":"minecraft:overworld"}`, "internal error"},
+		{"получение", http.MethodGet, "/api/stockpiles/1", "", "internal error"},
+		{"обновление", http.MethodPut, "/api/stockpiles/1", `{"name":"Новый"}`, "internal error"},
+		{"удаление", http.MethodDelete, "/api/stockpiles/1", "", "internal error"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, db := newTestMux(t)
+			if err := db.Close(); err != nil {
+				t.Fatalf("закрыть БД: %v", err)
+			}
+			rec := do(t, mux, tc.method, tc.target, tc.body)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+			}
+			body := decode[map[string]string](t, rec)
+			if len(body) != 1 || body["error"] != tc.wantError {
+				t.Fatalf("тело = %v, ожидается error=%q", body, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestStockpilesHandlerConflict(t *testing.T) {
+	t.Run("создание", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		if _, err := db.Exec("CREATE UNIQUE INDEX ux_test_stockpiles_name ON stockpiles(name)"); err != nil {
+			t.Fatalf("создать уникальный индекс: %v", err)
+		}
+		insertStockpile(t, db, "Склад")
+
+		rec := do(t, mux, http.MethodPost, "/api/stockpiles", `{"name":"Склад","dimension":"minecraft:overworld"}`)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "конфликт при сохранении склада" {
+			t.Fatalf("error = %q, ожидается конфликт при сохранении склада", body["error"])
+		}
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles").Scan(&count); err != nil {
+			t.Fatalf("посчитать склады: %v", err)
+		}
+		if count != 1 {
+			t.Fatalf("складов = %d, ожидается 1", count)
+		}
+	})
+
+	t.Run("обновление", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		if _, err := db.Exec("CREATE UNIQUE INDEX ux_test_stockpiles_name ON stockpiles(name)"); err != nil {
+			t.Fatalf("создать уникальный индекс: %v", err)
+		}
+		insertStockpile(t, db, "A")
+		idB := insertStockpile(t, db, "B")
+
+		rec := do(t, mux, http.MethodPut, "/api/stockpiles/"+itoa(idB), `{"name":"A"}`)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "конфликт при сохранении склада" {
+			t.Fatalf("error = %q, ожидается конфликт при сохранении склада", body["error"])
+		}
+		var name string
+		if err := db.QueryRow("SELECT name FROM stockpiles WHERE id = ?", idB).Scan(&name); err != nil {
+			t.Fatalf("прочитать склад: %v", err)
+		}
+		if name != "B" {
+			t.Fatalf("name = %q, ожидается B", name)
+		}
+	})
+
+	t.Run("удаление", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		id := insertStockpile(t, db, "Склад")
+		if _, err := db.Exec("CREATE TABLE delete_conflict_guard (id INTEGER PRIMARY KEY)"); err != nil {
+			t.Fatalf("создать guard-таблицу: %v", err)
+		}
+		if _, err := db.Exec("INSERT INTO delete_conflict_guard (id) VALUES (1)"); err != nil {
+			t.Fatalf("заполнить guard-таблицу: %v", err)
+		}
+		if _, err := db.Exec("CREATE TRIGGER fail_stockpile_delete BEFORE DELETE ON stockpiles BEGIN INSERT INTO delete_conflict_guard (id) VALUES (1); END"); err != nil {
+			t.Fatalf("создать триггер: %v", err)
+		}
+
+		rec := do(t, mux, http.MethodDelete, "/api/stockpiles/"+itoa(id), "")
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "конфликт при удалении склада" {
+			t.Fatalf("error = %q, ожидается конфликт при удалении склада", body["error"])
+		}
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", id).Scan(&count); err != nil {
+			t.Fatalf("посчитать склад: %v", err)
+		}
+		if count != 1 {
+			t.Fatalf("склад после конфликта: count = %d, ожидается 1", count)
 		}
 	})
 }

@@ -3,6 +3,7 @@ package tasks
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -302,8 +303,18 @@ func TestDepositTrimmedLegacyAndAtomic(t *testing.T) {
 			t.Fatalf("создать триггер: %v", err)
 		}
 
-		if _, err := e.svc.Deposit(taskID, 4); err == nil {
+		_, err := e.svc.Deposit(taskID, 4)
+		if err == nil {
 			t.Fatal("ожидалась ошибка транзакции")
+		}
+		if !strings.Contains(err.Error(), "tasks: deposit") {
+			t.Fatalf("err = %v, ожидается контекст tasks: deposit", err)
+		}
+		if !strings.Contains(err.Error(), "boom") {
+			t.Fatalf("err = %v, ожидается причина boom", err)
+		}
+		if errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) {
+			t.Fatalf("err = %v не должен маппиться в sentinel", err)
 		}
 		var resources int
 		var count int64
@@ -362,6 +373,59 @@ func TestDeleteCleansProjectAndParticipants(t *testing.T) {
 	}
 	if err := e.svc.Delete(id); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("повторный Delete: ожидалась ErrNotFound, получено %v", err)
+	}
+}
+
+func TestUpdateProjectAtomic(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+
+	id, err := e.svc.Create(model.CreateTaskInput{
+		Name:         "задача",
+		IsCheckbox:   true,
+		IconItemName: "minecraft:stick",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	p1, err := e.projects.Create(projmodel.CreateProjectInput{Name: "первый", Priority: 1})
+	if err != nil {
+		t.Fatalf("Create проекта 1: %v", err)
+	}
+	p2, err := e.projects.Create(projmodel.CreateProjectInput{Name: "второй", Priority: 1})
+	if err != nil {
+		t.Fatalf("Create проекта 2: %v", err)
+	}
+
+	got, err := e.svc.Update(id, model.UpdateTaskInput{ProjectID: ptr(p1.ID)})
+	if err != nil {
+		t.Fatalf("Update привязка: %v", err)
+	}
+	if got.ProjectID == nil || *got.ProjectID != p1.ID {
+		t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, p1.ID)
+	}
+
+	got, err = e.svc.Update(id, model.UpdateTaskInput{ProjectID: ptr(p2.ID)})
+	if err != nil {
+		t.Fatalf("Update перенос: %v", err)
+	}
+	if got.ProjectID == nil || *got.ProjectID != p2.ID {
+		t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, p2.ID)
+	}
+
+	got, err = e.svc.Update(id, model.UpdateTaskInput{ProjectID: ptr(int64(0))})
+	if err != nil {
+		t.Fatalf("Update отвязка: %v", err)
+	}
+	if got.ProjectID != nil {
+		t.Fatalf("ProjectID = %v, ожидается nil", got.ProjectID)
+	}
+
+	if _, err := e.svc.Update(id, model.UpdateTaskInput{ProjectID: ptr(int64(999))}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("неизвестный проект: ожидалась ErrInvalidInput, получено %v", err)
+	}
+	if _, err := e.svc.Update(id, model.UpdateTaskInput{ProjectID: ptr(int64(-1))}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("отрицательный проект: ожидалась ErrInvalidInput, получено %v", err)
 	}
 }
 

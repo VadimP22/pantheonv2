@@ -14,6 +14,7 @@ import AppBadge from '../../../shared/AppBadge/ui/AppBadge.tsx'
 import InventorySlotWithItem from '../../../entities/InventoryComponents/ui/InventorySlotWithItem.tsx'
 import { useTask } from '../../../features/Task/hooks/useTask.ts'
 import { useDepositTask } from '../../../features/Task/hooks/useDepositTask.ts'
+import { useUpdateTask } from '../../../features/Task/hooks/useUpdateTask.ts'
 import { TaskProjectLinkAction } from '../../../features/TaskProjectLink/ui/TaskProjectLinkAction.tsx'
 import { useParticipantCount } from '../../../features/Task/hooks/useParticipantCount.ts'
 import { useMyParticipation } from '../../../features/Task/hooks/useMyParticipation.ts'
@@ -43,6 +44,7 @@ export function TaskOverviewPage() {
 
   const { data: task, isError, error } = useTask(id)
   const handleGoToTasks = useCallback(() => navigate('/tasks'), [navigate])
+  const handleGoToEdit = useCallback(() => navigate(`/tasks/${id}/edit`), [id, navigate])
 
   const description = !isValidId
     ? 'Некорректный идентификатор задачи.'
@@ -63,6 +65,7 @@ export function TaskOverviewPage() {
         actions={
           isValidId && task ? (
             <>
+              <AppButton primary onClick={handleGoToEdit}>{'Редактировать'}</AppButton>
               <TaskProjectLinkAction task={task} />
               <ParticipantButton taskId={id} />
               <AppButton onClick={handleGoToTasks}>{'К задачам'}</AppButton>
@@ -89,6 +92,30 @@ export function TaskOverviewPage() {
   )
 }
 
+function DoneToggle({ task }: { task: TaskDTO }) {
+  const { mutate, isPending, isError, error } = useUpdateTask()
+  const handleToggle = useCallback(() => {
+    mutate({
+      id: task.id,
+      input: { done: !task.done },
+      previousProjectId: task.project_id ?? null,
+    })
+  }, [mutate, task.done, task.id, task.project_id])
+
+  return (
+    <>
+      <AppButton disabled={isPending} onClick={handleToggle}>
+        {task.done ? 'Снять выполнение' : 'Завершить'}
+      </AppButton>
+      {isError && (
+        <AppText className={styles.error} role="alert">
+          {`Ошибка: ${error?.message}`}
+        </AppText>
+      )}
+    </>
+  )
+}
+
 const GoalBlock = memo(function GoalBlock({ task }: { task: TaskDTO }) {
   const isCheckbox = task.is_checkbox
   const iconName = isCheckbox ? task.icon_item_name : task.item_id
@@ -102,9 +129,12 @@ const GoalBlock = memo(function GoalBlock({ task }: { task: TaskDTO }) {
         </AppTitle>
         <div className={styles.goal}>
           <InventorySlotWithItem itemId={iconName} />
-          <AppText className={task.done ? styles.statusDone : styles.statusPending}>
-            {task.done ? 'Выполнено' : 'Не выполнено'}
-          </AppText>
+          <div className={styles.goalActions}>
+            <AppText className={task.done ? styles.statusDone : styles.statusPending}>
+              {task.done ? 'Выполнено' : 'Не выполнено'}
+            </AppText>
+            <DoneToggle task={task} />
+          </div>
         </div>
       </AppCard>
     )
@@ -134,6 +164,12 @@ const GoalBlock = memo(function GoalBlock({ task }: { task: TaskDTO }) {
               ? `Осталось ${formatCount(remaining)} шт. · ${formatStacks(Math.ceil(remaining / STACK_SIZE))}`
               : 'Цель достигнута'}
           </AppText>
+          <div className={styles.goalActions}>
+            <AppText className={task.done ? styles.statusDone : styles.statusPending}>
+              {task.done ? 'Выполнено' : 'Не выполнено'}
+            </AppText>
+            <DoneToggle task={task} />
+          </div>
         </div>
       </div>
     </AppCard>

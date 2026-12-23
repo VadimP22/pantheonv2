@@ -39,7 +39,9 @@ func (r *ItemRegistryRepository) AllLocalizations() ([]model.ItemLocalization, e
 	query := buildSelect("ORDER BY " + colItemID + ", " + colLang)
 
 	var out []model.ItemLocalization
+	called := false
 	err := withConn(r.db, func(conn *sql.Conn) error {
+		called = true
 		rows, err := conn.QueryContext(context.Background(), query)
 		if err != nil {
 			return fmt.Errorf("list item localizations: %w", err)
@@ -61,6 +63,9 @@ func (r *ItemRegistryRepository) AllLocalizations() ([]model.ItemLocalization, e
 		return nil
 	})
 	if err != nil {
+		if !called {
+			return nil, fmt.Errorf("list item localizations: %w", err)
+		}
 		return nil, err
 	}
 	return out, nil
@@ -71,13 +76,10 @@ func (r *ItemRegistryRepository) GetByItemID(lang, itemID string) (*model.ItemLo
 
 	var rec model.ItemLocalization
 	err := withConn(r.db, func(conn *sql.Conn) error {
-		if err := conn.QueryRowContext(context.Background(), query, lang, itemID).Scan(&rec.ID, &rec.Lang, &rec.ItemID, &rec.ItemName); err != nil {
-			return fmt.Errorf("get item localization lang=%q item=%q: %w", lang, itemID, err)
-		}
-		return nil
+		return conn.QueryRowContext(context.Background(), query, lang, itemID).Scan(&rec.ID, &rec.Lang, &rec.ItemID, &rec.ItemName)
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get item localization lang=%q item=%q: %w", lang, itemID, err)
 	}
 
 	return &rec, nil
@@ -88,13 +90,10 @@ func (r *ItemRegistryRepository) ExistsByItemID(itemID string) (bool, error) {
 
 	var exists bool
 	err := withConn(r.db, func(conn *sql.Conn) error {
-		if err := conn.QueryRowContext(context.Background(), query, itemID).Scan(&exists); err != nil {
-			return fmt.Errorf("check item exists item=%q: %w", itemID, err)
-		}
-		return nil
+		return conn.QueryRowContext(context.Background(), query, itemID).Scan(&exists)
 	})
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("check item exists item=%q: %w", itemID, err)
 	}
 	return exists, nil
 }

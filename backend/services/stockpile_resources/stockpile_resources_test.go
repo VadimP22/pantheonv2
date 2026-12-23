@@ -179,6 +179,9 @@ func TestValidation(t *testing.T) {
 		{name: "Withdraw: count < 1", call: func() error { return svc.Withdraw(1, "minecraft:stick", 0) }, want: ErrInvalidInput},
 		{name: "Withdraw: count > max", call: func() error { return svc.Withdraw(1, "minecraft:stick", 1_000_000_001) }, want: ErrInvalidInput},
 		{name: "Withdraw: неизвестный склад", call: func() error { return svc.Withdraw(999, "minecraft:stick", 1) }, want: ErrNotFound},
+		{name: "список по складу: склад <= 0", call: func() error { _, err := svc.ListByStockpile(0, ""); return err }, want: ErrInvalidInput},
+		{name: "список по складу: отрицательный склад", call: func() error { _, err := svc.ListByStockpile(-1, ""); return err }, want: ErrInvalidInput},
+		{name: "список по складу: неизвестный склад", call: func() error { _, err := svc.ListByStockpile(999, ""); return err }, want: ErrNotFound},
 	}
 
 	for _, tc := range tests {
