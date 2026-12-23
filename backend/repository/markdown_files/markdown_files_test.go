@@ -258,12 +258,8 @@ func TestUpdate(t *testing.T) {
 			t.Fatal("Update вернул false")
 		}
 
-		oldData, err := os.ReadFile(filepath.Join(dir, oldHash+".md"))
-		if err != nil {
-			t.Fatalf("прочитать старый файл: %v", err)
-		}
-		if string(oldData) != oldContent {
-			t.Fatalf("старый файл = %q, ожидается %q", string(oldData), oldContent)
+		if _, err := os.Stat(filepath.Join(dir, oldHash+".md")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("старый файл не удалён после Update: %v", err)
 		}
 
 		data, err := os.ReadFile(filepath.Join(dir, newHash+".md"))
@@ -291,6 +287,76 @@ func TestUpdate(t *testing.T) {
 		}
 		if names := tempFileNames(t, dir); len(names) != 0 {
 			t.Fatalf("остались временные файлы: %v", names)
+		}
+	})
+
+	t.Run("общий хэш сохраняет старый файл", func(t *testing.T) {
+		shared := "общий старый"
+		sharedHash := hashHex(shared)
+		firstID, err := r.Create(sharedHash, shared)
+		if err != nil {
+			t.Fatalf("создать первую строку: %v", err)
+		}
+		secondID, err := r.Create(sharedHash, shared)
+		if err != nil {
+			t.Fatalf("создать вторую строку: %v", err)
+		}
+
+		ok, err := r.Update(firstID, "новый у первой")
+		if err != nil {
+			t.Fatalf("Update первой: %v", err)
+		}
+		if !ok {
+			t.Fatal("Update первой вернул false")
+		}
+		data, err := os.ReadFile(filepath.Join(dir, sharedHash+".md"))
+		if err != nil {
+			t.Fatalf("прочитать общий старый файл: %v", err)
+		}
+		if string(data) != shared {
+			t.Fatalf("общий старый файл = %q, ожидается %q", string(data), shared)
+		}
+
+		newSecondContent := "новый у второй"
+		ok, err = r.Update(secondID, newSecondContent)
+		if err != nil {
+			t.Fatalf("Update второй: %v", err)
+		}
+		if !ok {
+			t.Fatal("Update второй вернул false")
+		}
+		if _, err := os.Stat(filepath.Join(dir, sharedHash+".md")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("общий старый файл не удалён после последней ссылки: %v", err)
+		}
+		data, err = os.ReadFile(filepath.Join(dir, hashHex(newSecondContent)+".md"))
+		if err != nil {
+			t.Fatalf("прочитать новый файл второй строки: %v", err)
+		}
+		if string(data) != newSecondContent {
+			t.Fatalf("новый файл второй строки = %q", string(data))
+		}
+	})
+
+	t.Run("обновление на тот же контент сохраняет файл", func(t *testing.T) {
+		content := "без изменений"
+		hash := hashHex(content)
+		id, err := r.Create(hash, content)
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		ok, err := r.Update(id, content)
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if !ok {
+			t.Fatal("Update вернул false")
+		}
+		data, err := os.ReadFile(filepath.Join(dir, hash+".md"))
+		if err != nil {
+			t.Fatalf("файл удалён при обновлении на тот же контент: %v", err)
+		}
+		if string(data) != content {
+			t.Fatalf("содержимое файла = %q, ожидается %q", string(data), content)
 		}
 	})
 
@@ -452,6 +518,9 @@ func TestGetByIDRepairsLegacyHashMismatch(t *testing.T) {
 	if string(actualData) != actualContent {
 		t.Fatalf("содержимое файла actualHash = %q, ожидается %q", string(actualData), actualContent)
 	}
+	if _, err := os.Stat(filepath.Join(dir, originalHash+".md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("старый повреждённый файл не удалён после repair: %v", err)
+	}
 	again, err := r.GetByID(id)
 	if err != nil {
 		t.Fatalf("повторный GetByID: %v", err)
@@ -580,7 +649,7 @@ func TestUpdateSelfHealsCorruptContentAddressedFile(t *testing.T) {
 
 func TestGetByIDConcurrentWithUpdate(t *testing.T) {
 	dir := t.TempDir()
-	r, _ := newRepo(t, dir)
+	r, db := newRepo(t, dir)
 
 	initial := strings.Repeat("A", 32768) + "0"
 	id, err := r.Create(hashHex(initial), initial)
@@ -645,6 +714,40 @@ func TestGetByIDConcurrentWithUpdate(t *testing.T) {
 	if names := tempFileNames(t, dir); len(names) != 0 {
 		t.Fatalf("остались временные файлы: %v", names)
 	}
+	rows, err := db.Query("SELECT DISTINCT file_hash FROM markdown_files")
+	if err != nil {
+		t.Fatalf("прочитать хэши: %v", err)
+	}
+	expected := make(map[string]struct{})
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			_ = rows.Close()
+			t.Fatalf("scan file_hash: %v", err)
+		}
+		expected[h+".md"] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		t.Fatalf("итерация file_hash: %v", err)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatalf("закрыть rows: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("прочитать каталог: %v", err)
+	}
+	for _, entry := range entries {
+		if _, ok := expected[entry.Name()]; !ok {
+			t.Fatalf("лишний файл после конкурентного Update: %q", entry.Name())
+		}
+	}
+	for name := range expected {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("ожидаемый файл %q отсутствует: %v", name, err)
+		}
+	}
 }
 
 func TestDuplicateHashSharesFile(t *testing.T) {
@@ -703,6 +806,22 @@ func TestDuplicateHashSharesFile(t *testing.T) {
 	}
 	if string(sharedData) != content {
 		t.Fatalf("общий файл = %q, ожидается %q", string(sharedData), content)
+	}
+
+	newShared := "# обновлённый общий"
+	newSharedHash := hashHex(newShared)
+	ok, err = r.Update(secondID, newShared)
+	if err != nil {
+		t.Fatalf("Update второго: %v", err)
+	}
+	if !ok {
+		t.Fatal("Update второго вернул false")
+	}
+	if _, err := os.Stat(filepath.Join(dir, hash+".md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("старый общий файл не удалён после обновления последней строки: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, newSharedHash+".md")); err != nil {
+		t.Fatalf("новый файл второго отсутствует: %v", err)
 	}
 }
 

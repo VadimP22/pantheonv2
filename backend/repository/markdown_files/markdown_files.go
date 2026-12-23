@@ -10,13 +10,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	model "backend/model/markdown_files"
 )
 
 const (
-	colID       = "id"
-	colFileHash = "file_hash"
+	colID                 = "id"
+	colFileHash           = "file_hash"
+	contentQueryBatchSize = 500
+	maxContentsAttempts   = 3
 )
 
 type MarkdownFileRepository struct {
@@ -25,70 +28,33 @@ type MarkdownFileRepository struct {
 }
 
 func New(db *sql.DB, dir string) *MarkdownFileRepository {
-	if err := ConfigureSQLiteConcurrency(db); err != nil {
-		log.Printf("configure sqlite concurrency: %v", err)
-	}
 	return &MarkdownFileRepository{db: db, dir: dir}
 }
 
 func (r *MarkdownFileRepository) Create(fileHash, content string) (int64, error) {
 	var id int64
 	err := r.WithWriteLock(func(l *LockedMarkdownFileRepository) error {
-		var (
-			created  bool
-			resultID int64
-			opErr    error
-		)
-		func() {
-			defer func() {
-				if rec := recover(); rec != nil {
-					if created {
-						_ = l.CleanupNewFile(fileHash)
-					}
-					panic(rec)
-				}
-			}()
-			tx, err := r.db.Begin()
-			if err != nil {
-				opErr = fmt.Errorf("begin create markdown file: %w", err)
-				return
-			}
-			committed := false
-			defer func() {
-				if !committed {
-					_ = tx.Rollback()
-				}
-			}()
-			createdID, err := l.CreateTx(tx, fileHash, content, &created)
-			if err != nil {
-				_ = tx.Rollback()
+		var created bool
+		defer func() {
+			if rec := recover(); rec != nil {
 				if created {
-					if cleanupErr := l.CleanupNewFile(fileHash); cleanupErr != nil {
-						opErr = fmt.Errorf("create markdown file: %w", errors.Join(err, cleanupErr))
-						return
-					}
+					_ = l.CleanupNewFile(fileHash)
 				}
-				opErr = fmt.Errorf("create markdown file: %w", err)
-				return
+				panic(rec)
 			}
-			if err := tx.Commit(); err != nil {
-				_ = tx.Rollback()
-				if created {
-					if cleanupErr := l.CleanupNewFile(fileHash); cleanupErr != nil {
-						opErr = fmt.Errorf("commit create markdown file: %w", errors.Join(err, cleanupErr))
-						return
-					}
-				}
-				opErr = fmt.Errorf("commit create markdown file: %w", err)
-				return
-			}
-			committed = true
-			resultID = createdID
 		}()
-		if opErr != nil {
-			return opErr
+		createdID, err := withWriteTx(r.db, "begin create markdown file", "commit create markdown file", "create markdown file", func(tx *sql.Tx) (int64, error) {
+			return l.CreateTx(tx, fileHash, content, &created)
+		})
+		if err != nil {
+			if created {
+				if cleanupErr := l.CleanupNewFile(fileHash); cleanupErr != nil {
+					return fmt.Errorf("%w: %w", err, cleanupErr)
+				}
+			}
+			return err
 		}
-		id = resultID
+		id = createdID
 		return nil
 	})
 	return id, err
@@ -112,60 +78,127 @@ func (r *MarkdownFileRepository) GetContentsByIDs(ids []int64) (map[int64]string
 		return out, nil
 	}
 
-	placeholders := make([]string, len(unique))
-	args := make([]any, len(unique))
-	for i, id := range unique {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-	query := "SELECT " + colID + ", " + colFileHash + " FROM markdown_files WHERE " +
-		colID + " IN (" + strings.Join(placeholders, ", ") + ")"
-	rows, err := r.db.Query(query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("get markdown files by ids: %w", err)
-	}
-
-	byHash := make(map[string][]int64)
-	for rows.Next() {
-		var id int64
-		var fileHash string
-		if err := rows.Scan(&id, &fileHash); err != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("scan markdown file by id: %w", err)
+	pending := unique
+	for attempt := 0; attempt < maxContentsAttempts && len(pending) > 0; attempt++ {
+		byHash, err := r.queryMarkdownHashes(pending)
+		if err != nil {
+			return nil, err
 		}
-		byHash[fileHash] = append(byHash[fileHash], id)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, fmt.Errorf("iterate markdown files by ids: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("close markdown files rows: %w", err)
-	}
-
-	for fileHash, hashIDs := range byHash {
-		content, readErr := r.readFile(fileHash)
-		if readErr != nil {
-			continue
-		}
-		if sha256Hex(content) == fileHash {
+		nextPending := make([]int64, 0)
+		for fileHash, hashIDs := range byHash {
+			content, readErr := r.readFile(fileHash)
+			if readErr != nil {
+				if errors.Is(readErr, os.ErrNotExist) {
+					if attempt+1 < maxContentsAttempts {
+						nextPending = append(nextPending, hashIDs...)
+					}
+					continue
+				}
+				return nil, fmt.Errorf("get markdown files by ids: %w", readErr)
+			}
+			if sha256Hex(content) == fileHash {
+				for _, id := range hashIDs {
+					out[id] = content
+				}
+				continue
+			}
 			for _, id := range hashIDs {
-				out[id] = content
+				file, repairErr := r.GetByID(id)
+				if repairErr == nil && file != nil {
+					out[id] = file.Content
+					continue
+				}
+				if errors.Is(repairErr, os.ErrNotExist) || errors.Is(repairErr, sql.ErrNoRows) {
+					if attempt+1 < maxContentsAttempts {
+						nextPending = append(nextPending, id)
+					}
+					continue
+				}
+				return nil, fmt.Errorf("get markdown files by ids: repair markdown file %d: %w", id, repairErr)
 			}
-			continue
 		}
-		for _, id := range hashIDs {
-			file, repairErr := r.GetByID(id)
-			if repairErr == nil && file != nil {
-				out[id] = file.Content
-			}
-		}
+		pending = nextPending
 	}
 	return out, nil
 }
 
+func (r *MarkdownFileRepository) queryMarkdownHashes(ids []int64) (map[string][]int64, error) {
+	byHash := make(map[string][]int64)
+	for start := 0; start < len(ids); start += contentQueryBatchSize {
+		end := start + contentQueryBatchSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunkByHash, err := r.queryMarkdownHashesChunk(ids[start:end])
+		if err != nil {
+			return nil, err
+		}
+		for fileHash, chunkIDs := range chunkByHash {
+			byHash[fileHash] = append(byHash[fileHash], chunkIDs...)
+		}
+	}
+	return byHash, nil
+}
+
+func (r *MarkdownFileRepository) queryMarkdownHashesChunk(ids []int64) (map[string][]int64, error) {
+	type hashRow struct {
+		id       int64
+		fileHash string
+	}
+	rows, err := withReadRetry(func() ([]hashRow, error) {
+		placeholders := make([]string, len(ids))
+		args := make([]any, len(ids))
+		for i, id := range ids {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		query := "SELECT " + colID + ", " + colFileHash + " FROM markdown_files WHERE " +
+			colID + " IN (" + strings.Join(placeholders, ", ") + ")"
+		rows, err := r.db.Query(query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("get markdown files by ids: %w", err)
+		}
+		result := make([]hashRow, 0, len(ids))
+		for rows.Next() {
+			var row hashRow
+			if err := rows.Scan(&row.id, &row.fileHash); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("scan markdown file by id: %w", err)
+			}
+			result = append(result, row)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("iterate markdown files by ids: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, fmt.Errorf("close markdown files rows: %w", err)
+		}
+		return result, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	byHash := make(map[string][]int64, len(rows))
+	for _, row := range rows {
+		byHash[row.fileHash] = append(byHash[row.fileHash], row.id)
+	}
+	return byHash, nil
+}
+
 func (r *MarkdownFileRepository) GetByID(id int64) (*model.MarkdownFile, error) {
-	gotID, fileHash, content, err := r.readState(id)
+	var (
+		gotID    int64
+		fileHash string
+		content  string
+		err      error
+	)
+	for attempt := 0; attempt < maxContentsAttempts; attempt++ {
+		gotID, fileHash, content, err = r.readState(id)
+		if err == nil || !errors.Is(err, os.ErrNotExist) {
+			break
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -200,9 +233,12 @@ func (r *MarkdownFileRepository) readState(id int64) (int64, string, string, err
 		gotID    int64
 		fileHash string
 	)
-	err := r.db.QueryRow(
-		"SELECT "+colID+", "+colFileHash+" FROM markdown_files WHERE "+colID+" = ?", id,
-	).Scan(&gotID, &fileHash)
+	_, err := withReadRetry(func() (struct{}, error) {
+		err := r.db.QueryRow(
+			"SELECT "+colID+", "+colFileHash+" FROM markdown_files WHERE "+colID+" = ?", id,
+		).Scan(&gotID, &fileHash)
+		return struct{}{}, err
+	})
 	if err != nil {
 		return 0, "", "", fmt.Errorf("get markdown file by id %d: %w", id, err)
 	}
@@ -266,6 +302,11 @@ func (r *MarkdownFileRepository) repairLegacyLocked(
 		if created != nil {
 			*created = false
 		}
+		if fileHash != actualHash {
+			if cleanupErr := l.RemoveFileIfUnreferenced(fileHash); cleanupErr != nil {
+				log.Printf("cleanup old markdown file %q: %v", fileHash, cleanupErr)
+			}
+		}
 		*result = model.MarkdownFile{ID: gotID, FileHash: actualHash, Content: content}
 		return nil
 	}
@@ -273,117 +314,111 @@ func (r *MarkdownFileRepository) repairLegacyLocked(
 }
 
 func (r *MarkdownFileRepository) updateFileHashIfCurrent(id int64, oldHash, newHash string) (bool, error) {
-	tx, err := r.db.Begin()
-	if err != nil {
-		return false, fmt.Errorf("begin repair markdown file %d: %w", id, err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-
-	res, err := tx.Exec(
-		"UPDATE markdown_files SET "+colFileHash+" = ? WHERE "+colID+" = ? AND "+colFileHash+" = ?",
-		newHash, id, oldHash,
+	return withWriteTx(
+		r.db,
+		fmt.Sprintf("begin repair markdown file %d", id),
+		fmt.Sprintf("commit update markdown file %d", id),
+		"",
+		func(tx *sql.Tx) (bool, error) {
+			res, err := tx.Exec(
+				"UPDATE markdown_files SET "+colFileHash+" = ? WHERE "+colID+" = ? AND "+colFileHash+" = ?",
+				newHash, id, oldHash,
+			)
+			if err != nil {
+				return false, fmt.Errorf("update markdown file %d: %w", id, err)
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return false, fmt.Errorf("update markdown file %d rows affected: %w", id, err)
+			}
+			if n == 0 {
+				return false, nil
+			}
+			return true, nil
+		},
 	)
-	if err != nil {
-		return false, fmt.Errorf("update markdown file %d: %w", id, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("update markdown file %d rows affected: %w", id, err)
-	}
-	if n == 0 {
-		return false, nil
-	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit update markdown file %d: %w", id, err)
-	}
-	committed = true
-	return true, nil
+}
+
+type markdownUpdateResult struct {
+	updated bool
+	oldHash string
+	newHash string
 }
 
 func (r *MarkdownFileRepository) Update(id int64, content string) (bool, error) {
 	var updated bool
 	newHash := sha256Hex(content)
 	err := r.WithWriteLock(func(l *LockedMarkdownFileRepository) error {
-		var (
-			opUpdated bool
-			opErr     error
-			created   bool
-		)
-		func() {
-			defer func() {
-				if rec := recover(); rec != nil {
-					if created {
-						_ = l.CleanupNewFile(newHash)
-					}
-					panic(rec)
-				}
-			}()
-			tx, err := r.db.Begin()
-			if err != nil {
-				opErr = fmt.Errorf("begin update markdown file %d: %w", id, err)
-				return
-			}
-			committed := false
-			defer func() {
-				if !committed {
-					_ = tx.Rollback()
-				}
-			}()
-			ok, _, err := l.UpdateTx(tx, id, content, &created)
-			if err != nil {
-				_ = tx.Rollback()
+		var created bool
+		defer func() {
+			if rec := recover(); rec != nil {
 				if created {
-					if cleanupErr := l.CleanupNewFile(newHash); cleanupErr != nil {
-						opErr = fmt.Errorf("update markdown file %d: %w", id, errors.Join(err, cleanupErr))
-						return
-					}
+					_ = l.CleanupNewFile(newHash)
 				}
-				opErr = fmt.Errorf("update markdown file %d: %w", id, err)
-				return
+				panic(rec)
 			}
-			if !ok {
-				_ = tx.Rollback()
-				if created {
-					if cleanupErr := l.CleanupNewFile(newHash); cleanupErr != nil {
-						opErr = fmt.Errorf("update markdown file %d: %w", id, cleanupErr)
-						return
-					}
-				}
-				return
-			}
-			if err := tx.Commit(); err != nil {
-				_ = tx.Rollback()
-				if created {
-					if cleanupErr := l.CleanupNewFile(newHash); cleanupErr != nil {
-						opErr = fmt.Errorf("commit update markdown file %d: %w", id, errors.Join(err, cleanupErr))
-						return
-					}
-				}
-				opErr = fmt.Errorf("commit update markdown file %d: %w", id, err)
-				return
-			}
-			committed = true
-			opUpdated = true
 		}()
-		if opErr != nil {
-			return opErr
+		result, err := withWriteTx(
+			r.db,
+			fmt.Sprintf("begin update markdown file %d", id),
+			fmt.Sprintf("commit update markdown file %d", id),
+			fmt.Sprintf("update markdown file %d", id),
+			func(tx *sql.Tx) (markdownUpdateResult, error) {
+				var oldHash string
+				err := tx.QueryRow(
+					"SELECT "+colFileHash+" FROM markdown_files WHERE "+colID+" = ?", id,
+				).Scan(&oldHash)
+				if err != nil {
+					if !errors.Is(err, sql.ErrNoRows) {
+						return markdownUpdateResult{}, fmt.Errorf("read markdown file %d hash: %w", id, err)
+					}
+					oldHash = ""
+				}
+				ok, resultHash, err := l.UpdateTx(tx, id, content, &created)
+				if err != nil {
+					return markdownUpdateResult{}, err
+				}
+				if !ok {
+					return markdownUpdateResult{}, nil
+				}
+				return markdownUpdateResult{updated: true, oldHash: oldHash, newHash: resultHash}, nil
+			},
+		)
+		if err != nil {
+			if created {
+				if cleanupErr := l.CleanupNewFile(newHash); cleanupErr != nil {
+					return fmt.Errorf("%w: %w", err, cleanupErr)
+				}
+			}
+			return err
 		}
-		updated = opUpdated
+		updated = result.updated
+		if !result.updated {
+			if created {
+				if cleanupErr := l.CleanupNewFile(newHash); cleanupErr != nil {
+					return fmt.Errorf("update markdown file %d: %w", id, cleanupErr)
+				}
+			}
+			return nil
+		}
+		if result.oldHash != "" && result.oldHash != result.newHash {
+			if cleanupErr := l.RemoveFileIfUnreferenced(result.oldHash); cleanupErr != nil {
+				log.Printf("cleanup old markdown file %q: %v", result.oldHash, cleanupErr)
+			}
+		}
 		return nil
 	})
 	return updated, err
 }
 
 func (r *MarkdownFileRepository) Exists(id int64) (bool, error) {
-	var exists bool
-	err := r.db.QueryRow(
-		"SELECT EXISTS(SELECT 1 FROM markdown_files WHERE "+colID+" = ?)", id,
-	).Scan(&exists)
+	exists, err := withReadRetry(func() (bool, error) {
+		var ok bool
+		err := r.db.QueryRow(
+			"SELECT EXISTS(SELECT 1 FROM markdown_files WHERE "+colID+" = ?)", id,
+		).Scan(&ok)
+		return ok, err
+	})
 	if err != nil {
 		return false, fmt.Errorf("check markdown file exists id=%d: %w", id, err)
 	}
@@ -399,7 +434,7 @@ func (l *LockedMarkdownFileRepository) CreateTx(tx *sql.Tx, fileHash, content st
 		return 0, err
 	}
 	if created != nil {
-		*created = isCreated
+		*created = *created || isCreated
 	}
 	res, err := tx.Exec("INSERT INTO markdown_files ("+colFileHash+") VALUES (?)", fileHash)
 	if err != nil {
@@ -433,25 +468,40 @@ func (l *LockedMarkdownFileRepository) UpdateTx(tx *sql.Tx, id int64, content st
 		return false, newHash, err
 	}
 	if created != nil {
-		*created = isCreated
+		*created = *created || isCreated
 	}
 	return true, newHash, nil
 }
 
-func (l *LockedMarkdownFileRepository) CleanupNewFile(fileHash string) error {
-	var exists bool
-	if err := l.repo.db.QueryRow(
-		"SELECT EXISTS(SELECT 1 FROM markdown_files WHERE "+colFileHash+" = ?)", fileHash,
-	).Scan(&exists); err != nil {
+func (l *LockedMarkdownFileRepository) RemoveFileIfUnreferenced(fileHash string) error {
+	exists, err := withReadRetry(func() (bool, error) {
+		var ok bool
+		err := l.repo.db.QueryRow(
+			"SELECT EXISTS(SELECT 1 FROM markdown_files WHERE "+colFileHash+" = ?)", fileHash,
+		).Scan(&ok)
+		return ok, err
+	})
+	if err != nil {
 		return fmt.Errorf("check markdown file references %q: %w", fileHash, err)
 	}
 	if exists {
 		return nil
 	}
-	if err := os.Remove(l.repo.filePath(fileHash)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove markdown file %q: %w", fileHash, err)
+	var removeErr error
+	for attempt := 0; attempt < fileRemoveAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(fileRemoveRetryDelay)
+		}
+		removeErr = os.Remove(l.repo.filePath(fileHash))
+		if removeErr == nil || errors.Is(removeErr, os.ErrNotExist) {
+			return nil
+		}
 	}
-	return nil
+	return fmt.Errorf("remove markdown file %q: %w", fileHash, removeErr)
+}
+
+func (l *LockedMarkdownFileRepository) CleanupNewFile(fileHash string) error {
+	return l.RemoveFileIfUnreferenced(fileHash)
 }
 
 func (l *LockedMarkdownFileRepository) ensureFile(fileHash, content string) (bool, error) {

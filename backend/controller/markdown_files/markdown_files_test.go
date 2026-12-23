@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -290,9 +291,13 @@ func TestWriteServiceError(t *testing.T) {
 		wantError string
 		forbidden string
 	}{
-		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "markdown_files: not found", ""},
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "markdown_files: invalid input", ""},
-		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, "internal error", "boom"},
+		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "markdown-файл не найден", ""},
+		{"обёрнутое не найдено", fmt.Errorf("wrap: %w", svc.ErrNotFound), http.StatusNotFound, "markdown-файл не найден", ""},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "некорректные данные", ""},
+		{"обёрнутый невалидный ввод", fmt.Errorf("%w: detail", svc.ErrInvalidInput), http.StatusBadRequest, "некорректные данные", "detail"},
+		{"конфликт", svc.ErrConflict, http.StatusConflict, "конфликт изменений, повторите попытку", ""},
+		{"обёрнутый конфликт", fmt.Errorf("wrap: %w", svc.ErrConflict), http.StatusConflict, "конфликт изменений, повторите попытку", ""},
+		{"непредвиденная", errors.New("boom: markdown_files: secret sql"), http.StatusInternalServerError, "internal error", "boom"},
 	}
 
 	for _, tc := range tests {

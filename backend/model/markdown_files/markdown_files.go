@@ -1,5 +1,7 @@
 package markdown_files
 
+const MaxContentBytes = 1 << 20
+
 type MarkdownFile struct {
 	ID       int64
 	FileHash string

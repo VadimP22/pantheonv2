@@ -1,6 +1,7 @@
 package announcements
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,4 +72,62 @@ func TestListWithContent(t *testing.T) {
 			t.Fatalf("четвёртое = %+v, ожидается nil content", got)
 		}
 	})
+}
+
+func TestListWithContentLarge(t *testing.T) {
+	svc, mrepo, db, _ := newEnvWithDB(t)
+	contents := []string{"# первый", "# второй", "# третий"}
+	hashes := make([]string, len(contents))
+	for i, content := range contents {
+		hashes[i] = sha256Hex(content)
+		if _, err := mrepo.Create(hashes[i], content); err != nil {
+			t.Fatalf("создать markdown %d: %v", i, err)
+		}
+	}
+
+	const total = 1205
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatalf("начать транзакцию: %v", err)
+	}
+	markdownIDs := make([]int64, 0, total)
+	for i := 0; i < total; i++ {
+		res, err := tx.Exec("INSERT INTO markdown_files (file_hash) VALUES (?)", hashes[i%len(hashes)])
+		if err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("вставить markdown %d: %v", i, err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("id markdown %d: %v", i, err)
+		}
+		markdownIDs = append(markdownIDs, id)
+	}
+	for i, markdownID := range markdownIDs {
+		if _, err := tx.Exec(
+			"INSERT INTO announcements (markdown_file_id, title, description) VALUES (?, ?, ?)",
+			markdownID, fmt.Sprintf("объявление-%d", i), "d",
+		); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("вставить объявление %d: %v", i, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("зафиксировать транзакцию: %v", err)
+	}
+
+	items, err := svc.ListWithContent()
+	if err != nil {
+		t.Fatalf("ListWithContent: %v", err)
+	}
+	if len(items) != total {
+		t.Fatalf("len(items) = %d, ожидается %d", len(items), total)
+	}
+	for i, item := range items {
+		want := contents[i%len(contents)]
+		if item.Content == nil || *item.Content != want {
+			t.Fatalf("элемент %d: content = %v, ожидается %q", i, item.Content, want)
+		}
+	}
 }

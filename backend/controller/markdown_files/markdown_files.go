@@ -14,6 +14,13 @@ const (
 	markdownFilesCreatePattern = "POST /api/markdownfiles"
 	markdownFilesGetPattern    = "GET /api/markdownfiles/{id}"
 	markdownFilesUpdatePattern = "PUT /api/markdownfiles/{id}"
+
+	msgInternalError    = "internal error"
+	msgInvalidID        = "некорректный идентификатор"
+	msgInvalidRequest   = "некорректный запрос"
+	msgInvalidData      = "некорректные данные"
+	msgConflict         = "конфликт изменений, повторите попытку"
+	msgMarkdownNotFound = "markdown-файл не найден"
 )
 
 type MarkdownFilesController struct {
@@ -33,7 +40,7 @@ func (c *MarkdownFilesController) Register(mux *http.ServeMux) {
 func (c *MarkdownFilesController) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var in dto.CreateMarkdownFileInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		writeErrorMessage(w, http.StatusBadRequest, msgInvalidRequest)
 		return
 	}
 	m, err := c.svc.Create(toCreateModel(in))
@@ -47,7 +54,7 @@ func (c *MarkdownFilesController) handleCreate(w http.ResponseWriter, r *http.Re
 func (c *MarkdownFilesController) handleGetByID(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		writeErrorMessage(w, http.StatusBadRequest, msgInvalidID)
 		return
 	}
 	m, err := c.svc.GetByID(id)
@@ -61,12 +68,12 @@ func (c *MarkdownFilesController) handleGetByID(w http.ResponseWriter, r *http.R
 func (c *MarkdownFilesController) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	id, err := lib.ParseID(r, "id")
 	if err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		writeErrorMessage(w, http.StatusBadRequest, msgInvalidID)
 		return
 	}
 	var in dto.UpdateMarkdownFileInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
-		lib.WriteError(w, http.StatusBadRequest, err)
+		writeErrorMessage(w, http.StatusBadRequest, msgInvalidRequest)
 		return
 	}
 	m, err := c.svc.Update(id, toUpdateModel(in))
@@ -77,14 +84,20 @@ func (c *MarkdownFilesController) handleUpdate(w http.ResponseWriter, r *http.Re
 	lib.WriteJSON(w, http.StatusOK, toDTO(m))
 }
 
+func writeErrorMessage(w http.ResponseWriter, status int, message string) {
+	lib.WriteError(w, status, errors.New(message))
+}
+
 func writeServiceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, svc.ErrNotFound):
-		lib.WriteError(w, http.StatusNotFound, err)
+		writeErrorMessage(w, http.StatusNotFound, msgMarkdownNotFound)
 	case errors.Is(err, svc.ErrInvalidInput):
-		lib.WriteError(w, http.StatusBadRequest, err)
+		writeErrorMessage(w, http.StatusBadRequest, msgInvalidData)
+	case errors.Is(err, svc.ErrConflict):
+		writeErrorMessage(w, http.StatusConflict, msgConflict)
 	default:
-		lib.WriteError(w, http.StatusInternalServerError, errors.New("internal error"))
+		writeErrorMessage(w, http.StatusInternalServerError, msgInternalError)
 	}
 }
 

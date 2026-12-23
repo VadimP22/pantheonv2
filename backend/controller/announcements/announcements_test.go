@@ -499,10 +499,13 @@ func TestWriteServiceError(t *testing.T) {
 		wantError string
 		forbidden string
 	}{
-		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "announcements: not found", ""},
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "announcements: invalid input", ""},
-		{"обёрнутый невалидный ввод", fmt.Errorf("%w: title is required", svc.ErrInvalidInput), http.StatusBadRequest, "announcements: invalid input: title is required", ""},
-		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, "internal error", "boom"},
+		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "объявление не найдено", ""},
+		{"обёрнутое не найдено", fmt.Errorf("wrap: %w", svc.ErrNotFound), http.StatusNotFound, "объявление не найдено", ""},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "некорректные данные", ""},
+		{"обёрнутый невалидный ввод", fmt.Errorf("%w: title is required", svc.ErrInvalidInput), http.StatusBadRequest, "некорректные данные", "title is required"},
+		{"конфликт", svc.ErrConflict, http.StatusConflict, "конфликт изменений, повторите попытку", ""},
+		{"обёрнутый конфликт", fmt.Errorf("wrap: %w", svc.ErrConflict), http.StatusConflict, "конфликт изменений, повторите попытку", ""},
+		{"непредвиденная", errors.New("boom: announcements: secret sql"), http.StatusInternalServerError, "internal error", "boom"},
 	}
 
 	for _, tc := range tests {
