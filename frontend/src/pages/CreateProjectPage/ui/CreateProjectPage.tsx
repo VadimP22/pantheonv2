@@ -7,6 +7,7 @@ import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import AppDropDown from '../../../shared/AppDropDown/ui/AppDropDown.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
+import ItemPicker from '../../../features/itemCompletions/ui/ItemPicker.tsx'
 import { useCreateProject } from '../hooks/useCreateProject.ts'
 import type { CreateProjectInputDTO } from '../../../shared/generated/dto.ts'
 import styles from './CreateProjectPage.module.css'
@@ -94,6 +95,10 @@ const CreateProjectForm = memo(function CreateProjectForm({
       alert('Название проекта не может быть пустым')
       return
     }
+    if (fields.iconId.trim() === '') {
+      alert('Укажите иконку')
+      return
+    }
     onSubmit({
       name: fields.name.trim(),
       description: fields.description.trim(),
@@ -120,13 +125,14 @@ const CreateProjectForm = memo(function CreateProjectForm({
         onChangeField={setField}
       />
 
-      <ProjectTextField
-        label="Иконка"
-        field="iconId"
-        value={fields.iconId}
-        placeholder="minecraft:iron"
-        onChangeField={setField}
-      />
+      <div className={styles.field}>
+        <AppText className={styles.label}>{'Иконка'}</AppText>
+        <ItemPicker
+          value={fields.iconId || null}
+          onChange={(next) => setField('iconId', next ?? '')}
+          placeholder="minecraft:iron"
+        />
+      </div>
 
       <ProjectPriorityField value={fields.priority} onChangeField={setField} />
 

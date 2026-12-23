@@ -12,6 +12,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDTO, TaskDTO, TaskPageDTO } from '../../../shared/generated/dto.ts'
 import { getProject, replaceProjectTasks, updateProject } from '../../../shared/api/projects.ts'
+import { getItemCompletions } from '../../../shared/api/itemCompletions.ts'
 import { ApiError } from '../../../shared/api/http.ts'
 import { listTasks } from '../../../shared/api/tasks.ts'
 import { editProjectKey } from '../hooks/useEditProject.ts'
@@ -30,10 +31,15 @@ vi.mock('../../../shared/api/tasks.ts', () => ({
   listTasks: vi.fn(),
 }))
 
+vi.mock('../../../shared/api/itemCompletions.ts', () => ({
+  getItemCompletions: vi.fn(),
+}))
+
 const getProjectMock = vi.mocked(getProject)
 const updateProjectMock = vi.mocked(updateProject)
 const replaceProjectTasksMock = vi.mocked(replaceProjectTasks)
 const listTasksMock = vi.mocked(listTasks)
+const getItemCompletionsMock = vi.mocked(getItemCompletions)
 
 const conflictMessage =
   'Проект был изменён другим пользователем. Данные обновлены — проверьте форму и попробуйте сохранить ещё раз.'
@@ -148,6 +154,30 @@ function getInputByPlaceholder(container: HTMLElement, placeholder: string) {
   return container.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)
 }
 
+async function selectItem(
+  container: HTMLElement,
+  input: HTMLInputElement,
+  query: string,
+  itemText: string,
+) {
+  act(() => {
+    setInputValue(input, query)
+  })
+  const option = await vi.waitFor(
+    () => {
+      const found = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find(
+        (candidate) => candidate.textContent?.trim() === itemText,
+      )
+      if (found == null) throw new Error(`Не найден вариант ${itemText}`)
+      return found
+    },
+    { timeout: 2000 },
+  )
+  act(() => {
+    option.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
+  })
+}
+
 function getPathname(container: HTMLElement) {
   return container.querySelector('[data-testid="pathname"]')?.textContent
 }
@@ -188,6 +218,7 @@ beforeEach(() => {
   listTasksMock.mockResolvedValue(makeTaskPage(allTasks))
   updateProjectMock.mockResolvedValue(makeProject())
   replaceProjectTasksMock.mockResolvedValue(makeProject())
+  getItemCompletionsMock.mockResolvedValue({ items: [], count: 0 })
 })
 
 afterEach(() => {
@@ -331,6 +362,10 @@ describe('EditProjectPage', () => {
   })
 
   it('saves project fields and task ids in one request and navigates to overview', async () => {
+    getItemCompletionsMock.mockResolvedValueOnce({
+      items: ['minecraft:diamond'],
+      count: 1,
+    })
     const rendered = renderPage()
     mountedRoot = rendered.root
     mountedContainer = rendered.container
@@ -343,9 +378,10 @@ describe('EditProjectPage', () => {
     act(() => {
       if (nameInput != null) setInputValue(nameInput, '  Новое имя  ')
       if (descriptionInput != null) setInputValue(descriptionInput, '  Новое описание  ')
-      if (iconInput != null) setInputValue(iconInput, '  minecraft:diamond  ')
       if (prioritySelect != null) setSelectValue(prioritySelect, '3')
     })
+    if (iconInput == null) throw new Error('Не найдено поле иконки')
+    await selectItem(rendered.container, iconInput, 'diamond', 'minecraft:diamond')
 
     const bindButton = getTaskRowAction(rendered.container, 'Добыть камень', 'Привязать')
     act(() => {
@@ -858,6 +894,25 @@ describe('EditProjectPage', () => {
     })
 
     expect(alertMock).toHaveBeenCalledWith('Название проекта не может быть пустым')
+    expect(updateProjectMock).not.toHaveBeenCalled()
+    expect(replaceProjectTasksMock).not.toHaveBeenCalled()
+    expect(getPathname(rendered.container)).toBe('/projects/42/edit')
+  })
+
+  it('alerts and does not send requests when the icon is empty', async () => {
+    getProjectMock.mockResolvedValue(makeProject({ icon_id: '' }))
+    const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => undefined)
+    const rendered = renderPage()
+    mountedRoot = rendered.root
+    mountedContainer = rendered.container
+    await waitForForm(rendered.container)
+
+    expect(getInputByPlaceholder(rendered.container, 'minecraft:iron')?.value).toBe('')
+    act(() => {
+      getButtonByText(rendered.container, 'Сохранить')?.click()
+    })
+
+    expect(alertMock).toHaveBeenCalledWith('Укажите иконку')
     expect(updateProjectMock).not.toHaveBeenCalled()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
     expect(getPathname(rendered.container)).toBe('/projects/42/edit')
