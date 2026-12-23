@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import { act, useState } from 'react'
+import { useState } from 'react'
 import type { ReactElement } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -177,13 +178,8 @@ function pressKey(
 }
 
 function pointerDown(element: Element, button = 0) {
-  const event = new MouseEvent('pointerdown', {
-    bubbles: true,
-    cancelable: true,
-    button,
-  })
-  fireEvent(element, event)
-  return event
+  const notPrevented = fireEvent.pointerDown(element, { button })
+  return { defaultPrevented: !notPrevented }
 }
 
 function pressMouseAt(
@@ -191,19 +187,14 @@ function pressMouseAt(
   position: number,
   button = 0,
 ) {
-  const event = new MouseEvent('mousedown', {
-    bubbles: true,
-    cancelable: true,
-    button,
-  })
-  fireEvent(input, event)
-  if (!event.defaultPrevented) {
+  const notPrevented = fireEvent.mouseDown(input, { button })
+  if (notPrevented) {
     act(() => {
       input.focus()
       input.setSelectionRange(position, position)
     })
   }
-  return event
+  return { defaultPrevented: !notPrevented }
 }
 
 function releaseMouseAndClick(element: Element) {
@@ -217,12 +208,10 @@ function blurWithFocusLoss(input: HTMLInputElement) {
   })
 }
 
-function blurHandlerInput(input: HTMLInputElement) {
-  fireEvent.focusOut(input)
-}
-
-function focusHandlerInput(input: HTMLInputElement) {
-  fireEvent.focusIn(input)
+function focusInput(input: HTMLInputElement) {
+  act(() => {
+    input.focus()
+  })
 }
 
 function waitForSearchCalls(count: number) {
@@ -235,7 +224,9 @@ function waitForSearchCalls(count: number) {
 }
 
 async function advanceFakeTime(ms: number) {
-  await vi.advanceTimersByTimeAsync(ms)
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
 }
 
 beforeEach(() => {
@@ -376,19 +367,15 @@ describe('StockpilePicker', () => {
 
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    expect(option).toBeDefined()
-
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     expect(onChange).toHaveBeenCalledWith('7')
     expect(input).toHaveValue('Северный склад')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
     changeInput(input, 'южный')
     expect(input).toHaveValue('южный')
-    blurHandlerInput(input)
+    blurWithFocusLoss(input)
     expect(input).toHaveValue('Северный склад')
   })
 
@@ -403,11 +390,11 @@ describe('StockpilePicker', () => {
 
     await user.tab()
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    const options = getOptions()
-    expect(options).toHaveLength(1)
+    expect(getOptions()).toHaveLength(1)
     expect(getOptionTexts()).toEqual(['Без склада'])
 
-    if (options[0] != null) pointerDown(options[0])
+    const noneOption = screen.getByRole('option', { name: 'Без склада' })
+    pointerDown(noneOption)
     expect(onChange).toHaveBeenCalledWith(null)
     expect(input).toHaveValue('')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
@@ -423,15 +410,14 @@ describe('StockpilePicker', () => {
 
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     expect(input).toHaveValue('Северный склад')
     searchGlobalMock.mockClear()
 
-    blurHandlerInput(input)
-    focusHandlerInput(input)
+    focusInput(input)
+    blurWithFocusLoss(input)
+    focusInput(input)
     expect(input).toHaveValue('Северный склад')
     expect(getOptionTexts()).toEqual(['Без склада'])
 
@@ -515,8 +501,8 @@ describe('StockpilePicker', () => {
     expect(onChange).not.toHaveBeenCalled()
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    blurHandlerInput(input)
-    focusHandlerInput(input)
+    blurWithFocusLoss(input)
+    focusInput(input)
     pressKey(input, 'ArrowDown')
     const secondTab = pressKey(input, 'Tab')
     expect(secondTab.defaultPrevented).toBe(true)
@@ -559,10 +545,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     expect(input).toHaveFocus()
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
@@ -601,10 +585,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     expect(input).toHaveValue('Северный склад')
     expect(input).toHaveFocus()
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
@@ -642,10 +624,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     expect(input).toHaveValue('Северный склад')
     expect(input).toHaveFocus()
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
@@ -681,10 +661,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     blurWithFocusLoss(input)
     expect(input).not.toHaveFocus()
 
@@ -715,10 +693,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     await user.keyboard('ю')
     expect(input).toHaveValue('ю')
     input.setSelectionRange(0, 0)
@@ -748,10 +724,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     expect(input).toHaveValue('Северный склад')
 
     changeInput(input, '')
@@ -782,10 +756,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     expect(input).toHaveValue('Северный склад')
 
     await user.keyboard('ю')
@@ -853,10 +825,8 @@ describe('StockpilePicker', () => {
 
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const firstOption = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (firstOption != null) pointerDown(firstOption)
+    const firstOption = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(firstOption)
 
     fireEvent.click(input)
     changeInput(input, 'север')
@@ -914,10 +884,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     expect(input).toHaveValue('Северный склад')
     expect(screen.getByTestId('stockpile-picker-icon')).toBeInTheDocument()
 
@@ -956,13 +924,12 @@ describe('StockpilePicker', () => {
 
     changeInput(input, 'без')
     await screen.findByText('Склад без иконки')
-    const option = getOptions()[0]
-    expect(option).toBeDefined()
+    const option = screen.getByRole('option', { name: 'Склад без иконки' })
     expect(
       within(option).queryByTestId('stockpile-picker-option-icon'),
     ).not.toBeInTheDocument()
 
-    if (option != null) pointerDown(option)
+    pointerDown(option)
     expect(input).toHaveValue('Склад без иконки')
     expect(
       screen.queryByTestId('stockpile-picker-icon'),
@@ -1044,26 +1011,17 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const options = getOptions()
-    const noneOption = options.find(
-      (item) => item.textContent?.trim() === 'Без склада',
-    )
-    const stockpileOption = options.find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
+    const noneOption = screen.getByRole('option', { name: 'Без склада' })
+    const stockpileOption = screen.getByRole('option', {
+      name: 'Северный склад',
+    })
 
-    let noneDown: MouseEvent | undefined
-    let stockpileDown: MouseEvent | undefined
-    if (noneOption != null) {
-      noneDown = pointerDown(noneOption, 1)
-      if (!noneDown.defaultPrevented) blurWithFocusLoss(input)
-    }
-    if (stockpileOption != null) {
-      stockpileDown = pointerDown(stockpileOption, 2)
-      if (!stockpileDown.defaultPrevented) blurWithFocusLoss(input)
-    }
-    expect(noneDown?.defaultPrevented).toBe(true)
-    expect(stockpileDown?.defaultPrevented).toBe(true)
+    const noneDown = pointerDown(noneOption, 1)
+    if (!noneDown.defaultPrevented) blurWithFocusLoss(input)
+    const stockpileDown = pointerDown(stockpileOption, 2)
+    if (!stockpileDown.defaultPrevented) blurWithFocusLoss(input)
+    expect(noneDown.defaultPrevented).toBe(true)
+    expect(stockpileDown.defaultPrevented).toBe(true)
     expect(input).toHaveFocus()
     expect(onChange).not.toHaveBeenCalled()
     expect(screen.getByRole('listbox')).toBeInTheDocument()
@@ -1080,10 +1038,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     expect(input).toHaveValue('Северный склад')
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(input).toHaveFocus()
@@ -1110,10 +1066,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     blurWithFocusLoss(input)
     expect(input).not.toHaveFocus()
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
@@ -1149,10 +1103,8 @@ describe('StockpilePicker', () => {
     await user.tab()
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
-    const option = getOptions().find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    if (option != null) pointerDown(option)
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     blurWithFocusLoss(input)
     expect(input).not.toHaveFocus()
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()

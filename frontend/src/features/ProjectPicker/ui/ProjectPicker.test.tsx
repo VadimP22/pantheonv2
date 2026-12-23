@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
-import { act, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +11,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
@@ -134,8 +136,10 @@ function changeInput(input: HTMLInputElement, value: string) {
   fireEvent.change(input, { target: { value } })
 }
 
-function blurHandlerInput(input: HTMLInputElement) {
-  fireEvent.focusOut(input)
+function blurInput(input: HTMLInputElement) {
+  act(() => {
+    input.blur()
+  })
 }
 
 function pressKey(
@@ -148,13 +152,8 @@ function pressKey(
 }
 
 function pointerDown(element: Element, button = 0) {
-  const event = new MouseEvent('pointerdown', {
-    bubbles: true,
-    cancelable: true,
-    button,
-  })
-  fireEvent(element, event)
-  return event
+  const notPrevented = fireEvent.pointerDown(element, { button })
+  return { defaultPrevented: !notPrevented }
 }
 
 function getOptions() {
@@ -253,11 +252,15 @@ function waitForSearchCalls(count: number) {
 }
 
 async function advanceFakeTime(ms: number) {
-  await vi.advanceTimersByTimeAsync(ms)
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
+  })
 }
 
 async function flushAnimationFrame() {
-  vi.advanceTimersToNextFrame()
+  await act(async () => {
+    vi.advanceTimersToNextFrame()
+  })
 }
 
 beforeEach(() => {
@@ -493,8 +496,10 @@ describe('ProjectPicker отображение и optional', () => {
 
 describe('ProjectPicker выбор, blur и внешнее значение', () => {
   it('выбирает проект, сохраняет значение при вводе без выбора и восстанавливает название при blur', async () => {
+    const user = userEvent.setup()
     const onChangeSpy = vi.fn()
     const { input } = renderPicker({ onChangeSpy })
+    await user.click(input)
 
     changeInput(input, 'север')
     await screen.findByText('Северный аванпост')
@@ -512,18 +517,20 @@ describe('ProjectPicker выбор, blur и внешнее значение', ()
     changeInput(input, '')
     expect(getValue()).toBe('42')
 
-    blurHandlerInput(input)
+    blurInput(input)
     expect(input).toHaveValue('Северный аванпост')
     expect(getValue()).toBe('42')
   })
 
   it('оставляет поле пустым после blur, если проект не выбран', async () => {
+    const user = userEvent.setup()
     const { input } = renderPicker()
+    await user.click(input)
 
     changeInput(input, 'север')
     await screen.findByText('Северный аванпост')
 
-    blurHandlerInput(input)
+    blurInput(input)
 
     expect(input).toHaveValue('')
     expect(getValue()).toBe('null')
@@ -591,31 +598,35 @@ describe('ProjectPicker выбор, blur и внешнее значение', ()
   })
 
   it('при неизвестном внешнем непустом value показывает пустое поле и позволяет искать', async () => {
+    const user = userEvent.setup()
     const { input } = renderPicker({ initialValue: '42' })
+    await user.click(input)
 
     expect(input).toHaveValue('')
 
     changeInput(input, 'север')
     await screen.findByText('Северный аванпост')
 
-    blurHandlerInput(input)
+    blurInput(input)
 
     expect(input).toHaveValue('')
     expect(getValue()).toBe('42')
   })
 
   it('показывает valueTitle для внешнего значения и восстанавливает его при blur', async () => {
+    const user = userEvent.setup()
     const { input } = renderPicker({
       initialValue: '42',
       valueTitle: 'Северный аванпост',
     })
+    await user.click(input)
 
     expect(input).toHaveValue('Северный аванпост')
 
     changeInput(input, 'север')
     await screen.findByText('Поселение у горы')
 
-    blurHandlerInput(input)
+    blurInput(input)
 
     expect(input).toHaveValue('Северный аванпост')
     expect(getValue()).toBe('42')
@@ -660,6 +671,7 @@ describe('ProjectPicker выбор, blur и внешнее значение', ()
   })
 
   it('отдаёт приоритет внешнему valueTitle после локального выбора даже при blur', async () => {
+    const user = userEvent.setup()
     let externalSetTitle: ((value: string | undefined) => void) | null = null
     const onChangeSpy = vi.fn()
     const { input } = renderPicker({
@@ -668,6 +680,7 @@ describe('ProjectPicker выбор, blur и внешнее значение', ()
         externalSetTitle = setter
       },
     })
+    await user.click(input)
 
     changeInput(input, 'север')
     await screen.findByText('Северный аванпост')
@@ -683,13 +696,14 @@ describe('ProjectPicker выбор, blur и внешнее значение', ()
     expect(input).toHaveValue('Обновлённое название')
 
     changeInput(input, 'другой')
-    blurHandlerInput(input)
+    blurInput(input)
 
     expect(input).toHaveValue('Обновлённое название')
     expect(getValue()).toBe('42')
   })
 
   it('не перетирает ввод при изменении valueTitle в открытом списке и восстанавливает новый заголовок', async () => {
+    const user = userEvent.setup()
     let externalSetTitle: ((value: string | undefined) => void) | null = null
     const { input } = renderPicker({
       initialValue: '42',
@@ -698,6 +712,7 @@ describe('ProjectPicker выбор, blur и внешнее значение', ()
         externalSetTitle = setter
       },
     })
+    await user.click(input)
 
     changeInput(input, 'север')
     await screen.findByText('Поселение у горы')
@@ -710,7 +725,7 @@ describe('ProjectPicker выбор, blur и внешнее значение', ()
 
     expect(input).toHaveValue('север')
 
-    blurHandlerInput(input)
+    blurInput(input)
 
     expect(input).toHaveValue('Новое название')
     expect(getValue()).toBe('42')
@@ -790,7 +805,7 @@ describe('ProjectPicker клавиатура и закрытие', () => {
     expect(enterEvent.defaultPrevented).toBe(true)
     expect(onSubmitSpy).not.toHaveBeenCalled()
     expect(onChangeSpy).not.toHaveBeenCalled()
-    expect(screen.queryByRole('listbox')).toBeInTheDocument()
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
 
     pressKey(input, 'ArrowDown')
     pressKey(input, 'Enter')
@@ -841,7 +856,7 @@ describe('ProjectPicker клавиатура и закрытие', () => {
     expect(tabEvent.defaultPrevented).toBe(false)
     expect(onChangeSpy).not.toHaveBeenCalled()
     expect(getValue()).toBe('null')
-    expect(screen.queryByRole('listbox')).toBeInTheDocument()
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
   })
 
   it('выбирает «Без проекта» с клавиатуры', async () => {
@@ -867,7 +882,7 @@ describe('ProjectPicker клавиатура и закрытие', () => {
 
     changeInput(input, 'север')
     await screen.findByText('Северный аванпост')
-    expect(screen.queryByRole('listbox')).toBeInTheDocument()
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
 
     pointerDown(document.body)
 
@@ -1234,26 +1249,29 @@ describe('ProjectPicker позиционирование списка', () => {
       toJSON: () => ({}),
     })
     const rectSpy = vi.spyOn(root, 'getBoundingClientRect')
-    rectSpy.mockClear()
+    try {
+      rectSpy.mockClear()
 
-    fireEvent(document.body, new Event('scroll'))
-    fireEvent(document.body, new Event('scroll'))
-    fireEvent(document.body, new Event('scroll'))
+      fireEvent(document.body, new Event('scroll'))
+      fireEvent(document.body, new Event('scroll'))
+      fireEvent(document.body, new Event('scroll'))
 
-    expect(rectSpy).toHaveBeenCalledTimes(1)
-    expect(dropdown).toHaveAttribute('data-placement', 'above')
+      expect(rectSpy).toHaveBeenCalledTimes(1)
+      expect(dropdown).toHaveAttribute('data-placement', 'above')
 
-    rectTop = 300
-    fireEvent(document.body, new Event('scroll'))
-    expect(rectSpy).toHaveBeenCalledTimes(1)
+      rectTop = 300
+      fireEvent(document.body, new Event('scroll'))
+      expect(rectSpy).toHaveBeenCalledTimes(1)
 
-    await flushAnimationFrame()
+      await flushAnimationFrame()
 
-    await waitFor(() => {
-      expect(dropdown).toHaveAttribute('data-placement', 'below')
-    })
-    expect(rectSpy).toHaveBeenCalledTimes(2)
-    rectSpy.mockRestore()
+      await waitFor(() => {
+        expect(dropdown).toHaveAttribute('data-placement', 'below')
+      })
+      expect(rectSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      rectSpy.mockRestore()
+    }
   })
 
   it('не пересобирает клиппирующих предков через getComputedStyle при scroll', async () => {
