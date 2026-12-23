@@ -3,6 +3,7 @@
 import '@testing-library/jest-dom/vitest'
 import {
   cleanup,
+  configure,
   fireEvent,
   render,
   screen,
@@ -32,6 +33,8 @@ import { searchGlobal } from '../../../shared/api/globalSearch.ts'
 import { projectKeys, taskKeys } from '../../../shared/api/keys.ts'
 import { ApiError } from '../../../shared/api/http.ts'
 import TaskOverviewPage from './TaskOverviewPage.tsx'
+
+configure({ asyncUtilTimeout: 3000 })
 
 vi.mock('../../../shared/api/tasks.ts', () => ({
   getTask: vi.fn(),
@@ -201,7 +204,7 @@ async function expectDetachMutationError(error: Error, expectedMessage: string) 
   await user.click(confirmButton)
   await waitFor(
     () => {
-      expect(within(dialog).getByRole('alert')).toHaveTextContent(expectedMessage)
+      expect(within(dialog).getByRole('alert').textContent).toBe(expectedMessage)
     },
     { timeout: 3000 },
   )
@@ -276,6 +279,9 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     getTaskMock.mockReturnValueOnce(deferred.promise)
     renderPage()
 
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0)
+    })
     expect(screen.queryByRole('button', { name: 'Привязать к проекту' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Отвязать от проекта' })).not.toBeInTheDocument()
 
@@ -487,7 +493,7 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
         expect(within(dialog).getByRole('button', { name: 'Отмена' })).toBeDisabled()
         expect(within(dialog).getByRole('combobox', { name: 'Проект' })).toBeDisabled()
         expect(dialog).toHaveAttribute('aria-busy', 'true')
-        expect(within(dialog).getByRole('status')).toHaveTextContent('Привязка…')
+        expect(within(dialog).getByRole('status').textContent).toBe('Привязка…')
       },
       { timeout: 3000 },
     )
@@ -539,7 +545,7 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     await waitFor(
       () => {
         expect(dialog).toHaveAttribute('aria-busy', 'true')
-        expect(within(dialog).getByRole('status')).toHaveTextContent('Отвязка…')
+        expect(within(dialog).getByRole('status').textContent).toBe('Отвязка…')
         expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
         expect(within(dialog).getByRole('button', { name: 'Отмена' })).toBeDisabled()
       },
@@ -574,7 +580,7 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     const option = await within(dialog).findByRole('option', {}, { timeout: 3000 })
     fireEvent.click(option)
     await within(dialog).findByText('Не удалось загрузить задачи. Попробуйте ещё раз.')
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+    expect(within(dialog).getByRole('alert').textContent).toBe(
       'Не удалось загрузить задачи. Попробуйте ещё раз.',
     )
     expect(within(dialog).getByRole('button', { name: 'Привязать' })).toBeDisabled()
@@ -662,7 +668,7 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       'Проект был изменён другим пользователем. Данные обновлены — проверьте привязку задач и попробуйте ещё раз.'
     await waitFor(
       () => {
-        expect(within(dialog).getByRole('alert')).toHaveTextContent(expectedMessage)
+        expect(within(dialog).getByRole('alert').textContent).toBe(expectedMessage)
       },
       { timeout: 3000 },
     )
@@ -781,7 +787,7 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       'Проект был изменён другим пользователем. Данные обновлены — проверьте привязку задач и попробуйте ещё раз.'
     await waitFor(
       () => {
-        expect(within(dialog).getByRole('alert')).toHaveTextContent(expectedMessage)
+        expect(within(dialog).getByRole('alert').textContent).toBe(expectedMessage)
         expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeEnabled()
       },
       { timeout: 3000 },
@@ -807,9 +813,11 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     const labelledBy = dialog.getAttribute('aria-labelledby')
     expect(labelledBy).not.toBeNull()
-    expect(within(dialog).getByRole('heading', { name: 'Привязать к проекту' })).toHaveTextContent(
-      'Привязать к проекту',
-    )
+    const heading = labelledBy == null ? null : document.getElementById(labelledBy)
+    expect(heading).not.toBeNull()
+    expect(heading?.textContent).toBe('Привязать к проекту')
+    expect(heading).toBe(within(dialog).getByRole('heading', { name: 'Привязать к проекту' }))
+    expect(dialog).toHaveAccessibleName('Привязать к проекту')
 
     const input = within(dialog).getByRole('combobox', { name: 'Проект' })
     await waitFor(() => expect(input).toHaveFocus(), { timeout: 3000 })
@@ -982,7 +990,7 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     await waitFor(
       () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-        expect(trigger).toHaveTextContent('Отвязать от проекта')
+        expect(trigger.textContent?.trim()).toBe('Отвязать от проекта')
         expect(
           screen.queryByRole('button', { name: 'Привязать к проекту' }),
         ).not.toBeInTheDocument()
@@ -1005,7 +1013,7 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     await waitFor(
       () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-        expect(trigger).toHaveTextContent('Привязать к проекту')
+        expect(trigger.textContent?.trim()).toBe('Привязать к проекту')
         expect(
           screen.queryByRole('button', { name: 'Отвязать от проекта' }),
         ).not.toBeInTheDocument()
@@ -1038,7 +1046,7 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     const dialog = await screen.findByRole('dialog')
     await waitFor(
       () => {
-        expect(within(dialog).getByRole('status')).toHaveTextContent('Загрузка задач…')
+        expect(within(dialog).getByRole('status').textContent).toBe('Загрузка задач…')
         expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
       },
       { timeout: 3000 },
@@ -1093,7 +1101,7 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       'Не удалось изменить привязку задачи к проекту: возможно, задача уже привязана к другому проекту или удалена. Обновите страницу и попробуйте ещё раз.'
     await waitFor(
       () => {
-        expect(within(dialog).getByRole('alert')).toHaveTextContent(expectedMessage)
+        expect(within(dialog).getByRole('alert').textContent).toBe(expectedMessage)
       },
       { timeout: 3000 },
     )
