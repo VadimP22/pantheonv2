@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import '@testing-library/jest-dom/vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StockpileDTO, StockpilePageDTO } from '../../../shared/generated/dto.ts'
 import { listStockpiles } from '../../../shared/api/stockpile.ts'
 import StockpileList from './StockpileList.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 class ResizeObserverStub {
   observe() {}
@@ -57,28 +56,11 @@ function createDeferred<T>() {
   return { promise, resolve }
 }
 
-function getButtonByText(container: HTMLElement, text: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.trim() === text,
-  )
-}
-
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
-afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
-})
+afterEach(cleanup)
 
 describe('StockpileList', () => {
   it('сохраняет предыдущие склады при загрузке следующей страницы', async () => {
+    const user = userEvent.setup()
     const secondPage = createDeferred<StockpilePageDTO>()
     listStockpilesMock.mockImplementation((params = {}) => {
       if ((params.page ?? 1) === 1) {
@@ -87,42 +69,25 @@ describe('StockpileList', () => {
       return secondPage.promise
     })
 
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
-    act(() => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter>
-            <StockpileList />
-          </MemoryRouter>
-        </QueryClientProvider>,
-      )
-    })
-    mountedRoot = root
-    mountedContainer = container
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <StockpileList />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
 
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Северный склад')
-    })
+    await screen.findByText('Северный склад')
+    await user.click(screen.getByRole('button', { name: 'Вперёд ›' }))
 
-    act(() => {
-      getButtonByText(container, 'Вперёд ›')?.click()
-    })
-
-    expect(container.textContent).toContain('Северный склад')
-    expect(container.textContent).not.toContain('Загрузка складов…')
+    expect(screen.getByText('Северный склад')).toBeInTheDocument()
+    expect(screen.queryByText('Загрузка складов…')).not.toBeInTheDocument()
     expect(listStockpilesMock).toHaveBeenCalledWith({ page: 2, pageSize: 6 })
 
-    await act(async () => {
-      secondPage.resolve(makePage([makeStockpile(2, 'Южный склад')], 2, 2))
-      await secondPage.promise
-    })
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Южный склад')
-    })
+    secondPage.resolve(makePage([makeStockpile(2, 'Южный склад')], 2, 2))
+    await screen.findByText('Южный склад')
   })
 })
