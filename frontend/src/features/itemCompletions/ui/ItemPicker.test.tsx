@@ -41,23 +41,29 @@ afterEach(() => {
   mountedContainer = undefined
 })
 
-function renderPicker(onChange = vi.fn()) {
+function renderPicker(
+  onChange: (itemId: string | null) => void = vi.fn(),
+  initialValue: string | null = null,
+) {
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <ItemPicker value={null} onChange={onChange} />
-      </QueryClientProvider>,
-    )
-  })
+  const render = (value: string | null) => {
+    act(() => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <ItemPicker value={value} onChange={onChange} />
+        </QueryClientProvider>,
+      )
+    })
+  }
+  render(initialValue)
   mountedRoot = root
   mountedContainer = container
-  return { container, onChange }
+  return { container, onChange, render }
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {
@@ -90,6 +96,27 @@ beforeEach(() => {
 })
 
 describe('ItemPicker', () => {
+  it('отображает переданное снаружи значение при монтировании', () => {
+    const { container } = renderPicker(vi.fn(), 'minecraft:chest')
+    expect(getInput(container).value).toBe('minecraft:chest')
+  })
+
+  it('обновляет отображаемое значение при внешнем изменении value', () => {
+    const { container, render } = renderPicker(vi.fn(), 'minecraft:chest')
+    render('minecraft:diamond')
+    expect(getInput(container).value).toBe('minecraft:diamond')
+  })
+
+  it('не вызывает onChange при вводе текста без выбора варианта', () => {
+    const onChange = vi.fn()
+    const { container } = renderPicker(onChange)
+    const input = getInput(container)
+    act(() => {
+      setInputValue(input, 'iron')
+    })
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('показывает имена из item_names и не запрашивает локализацию по строкам', async () => {
     getItemCompletionsMock.mockResolvedValueOnce({
       items: ['minecraft:oak_log', 'minecraft:oak_planks'],
