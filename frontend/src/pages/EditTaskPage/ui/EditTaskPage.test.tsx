@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import '@testing-library/jest-dom/vitest'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,8 +16,6 @@ import { getProject } from '../../../shared/api/projects.ts'
 import { getStockpile } from '../../../shared/api/stockpile.ts'
 import { searchGlobal } from '../../../shared/api/globalSearch.ts'
 import EditTaskPage from './EditTaskPage.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.mock('../../../shared/api/tasks.ts', () => ({
   getTask: vi.fn(),
@@ -100,32 +98,23 @@ function createDeferred<T>() {
 }
 
 let pageTask: TaskDTO
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
 
 function renderPage(path = '/tasks/3/edit') {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="tasks" element={<span data-testid="tasks-route">{'tasks'}</span>} />
-            <Route path="tasks/:id" element={<span data-testid="task-route">{'task'}</span>} />
-            <Route path="tasks/:id/edit" element={<EditTaskPage />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-  })
-  mountedRoot = root
-  mountedContainer = container
-  return { container, root, queryClient }
+  const result = render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="tasks" element={<span data-testid="tasks-route">{'tasks'}</span>} />
+          <Route path="tasks/:id" element={<span data-testid="task-route">{'task'}</span>} />
+          <Route path="tasks/:id/edit" element={<EditTaskPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  return { ...result, queryClient }
 }
 
 function getButtonByText(container: ParentNode, text: string) {
@@ -156,9 +145,7 @@ async function waitForText(container: ParentNode, text: string) {
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-  setter?.call(input, value)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
+  fireEvent.change(input, { target: { value } })
 }
 
 function getInput(container: ParentNode, placeholder: string) {
@@ -176,15 +163,9 @@ async function selectOption(container: ParentNode, text: string) {
     },
     { timeout: 3000 },
   )
-  act(() => {
-    option?.dispatchEvent(
-      new MouseEvent('pointerdown', {
-        bubbles: true,
-        cancelable: true,
-        button: 0,
-      }),
-    )
-  })
+  if (option != null) {
+    fireEvent.pointerDown(option)
+  }
 }
 
 beforeEach(() => {
@@ -249,16 +230,7 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
-})
+afterEach(cleanup)
 
 describe('EditTaskPage', () => {
   it('показывает начальные значения и сохраняет checkbox-задачу', async () => {
@@ -587,12 +559,7 @@ describe('EditTaskPage', () => {
       await deferred.promise
     })
     await waitForText(loading.container, 'Измените параметры задачи и сохраните изменения.')
-    act(() => {
-      loading.root.unmount()
-    })
-    loading.container.remove()
-    mountedRoot = undefined
-    mountedContainer = undefined
+    loading.unmount()
 
     getTaskMock.mockRejectedValueOnce(new Error('boom'))
     const failed = renderPage()

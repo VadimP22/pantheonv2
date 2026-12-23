@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 
-import { Profiler, act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import { Profiler } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import '@testing-library/jest-dom/vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDTO, TaskPageDTO } from '../../../shared/generated/dto.ts'
 import { getProject } from '../../../shared/api/projects.ts'
 import { listTasks } from '../../../shared/api/tasks.ts'
 import ProjectOverviewPage from './ProjectOverviewPage.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.mock('../../../shared/api/projects.ts', () => ({
   getProject: vi.fn(),
@@ -29,39 +29,26 @@ function LocationProbe() {
 }
 
 function renderOverview(path = '/projects/42', onRender?: () => void) {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
 
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route
-              path="projects/:id"
-              element={
-                <Profiler id="project-overview" onRender={() => onRender?.()}>
-                  <ProjectOverviewPage />
-                </Profiler>
-              }
-            />
-          </Routes>
-          <LocationProbe />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-  })
-
-  return { container, root }
-}
-
-function getButtonByText(container: HTMLElement, text: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.trim() === text,
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route
+            path="projects/:id"
+            element={
+              <Profiler id="project-overview" onRender={() => onRender?.()}>
+                <ProjectOverviewPage />
+              </Profiler>
+            }
+          />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
 }
 
@@ -86,114 +73,73 @@ const emptyTasks: TaskPageDTO = {
   total_pages: 0,
 }
 
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
 beforeEach(() => {
   getProjectMock.mockResolvedValue(project)
   listTasksMock.mockResolvedValue(emptyTasks)
 })
 
-afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
-})
+afterEach(cleanup)
 
 describe('ProjectOverviewPage edit navigation', () => {
   it('navigates to the edit page when "Редактировать" is clicked', async () => {
-    const rendered = renderOverview()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    const user = userEvent.setup()
+    renderOverview()
 
-    await vi.waitFor(
-      () => {
-        expect(rendered.container.textContent).toContain('Поселение у горы')
-      },
-      { timeout: 2000 },
-    )
+    expect(await screen.findByText('Поселение у горы')).toBeInTheDocument()
+    const editButton = screen.getByRole('button', { name: 'Редактировать' })
+    expect(editButton).toBeInTheDocument()
 
-    const editButton = getButtonByText(rendered.container, 'Редактировать')
-    expect(editButton).toBeDefined()
+    await user.click(editButton)
 
-    act(() => {
-      editButton?.click()
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42/edit')
     })
-
-    expect(rendered.container.querySelector('[data-testid="pathname"]')?.textContent).toBe(
-      '/projects/42/edit',
-    )
   })
 
   it('shows a human-readable not found error without raw sentinel text', async () => {
     getProjectMock.mockRejectedValue(new Error('projects: not found'))
-    const rendered = renderOverview('/projects/9999')
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderOverview('/projects/9999')
 
-    await vi.waitFor(
-      () => {
-        expect(rendered.container.textContent).toContain('Проект не найден.')
-      },
-      { timeout: 2000 },
-    )
-    expect(rendered.container.textContent).not.toContain('projects:')
+    expect(await screen.findByText('Проект не найден.')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('projects:')
   })
 
   it('shows a generic human-readable project load error without raw details', async () => {
     getProjectMock.mockRejectedValue(new Error('boom'))
-    const rendered = renderOverview('/projects/9999')
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderOverview('/projects/9999')
 
-    await vi.waitFor(
-      () => {
-        expect(rendered.container.textContent).toContain(
-          'Не удалось загрузить проект. Попробуйте обновить страницу.',
-        )
-      },
-      { timeout: 2000 },
-    )
-    expect(rendered.container.textContent).not.toContain('boom')
+    expect(
+      await screen.findByText(
+        'Не удалось загрузить проект. Попробуйте обновить страницу.',
+      ),
+    ).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('boom')
   })
 
   it('disables edit navigation for an invalid project id', () => {
-    const rendered = renderOverview('/projects/abc')
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderOverview('/projects/abc')
 
-    expect(rendered.container.textContent).toContain('Некорректный идентификатор проекта.')
-    expect(getButtonByText(rendered.container, 'Редактировать')?.disabled).toBe(true)
+    expect(screen.getByText('Некорректный идентификатор проекта.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Редактировать' })).toBeDisabled()
   })
 
   it('показывает единственную вкладку и не перерисовывает страницу при клике по ней', async () => {
     const onRender = vi.fn()
-    const rendered = renderOverview('/projects/42', onRender)
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    const user = userEvent.setup()
+    renderOverview('/projects/42', onRender)
 
-    await vi.waitFor(
-      () => {
-        expect(rendered.container.textContent).toContain('Поселение у горы')
-      },
-      { timeout: 2000 },
-    )
+    expect(await screen.findByText('Поселение у горы')).toBeInTheDocument()
+    expect(await screen.findByText('У проекта пока нет задач')).toBeInTheDocument()
 
-    const tabs = rendered.container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')
-    expect(tabs).toHaveLength(1)
-    expect(tabs[0]?.getAttribute('aria-pressed')).toBe('true')
-    expect(tabs[0]?.textContent).toContain('Задачи')
-    expect(tabs[0]?.textContent).toContain('0')
+    const activeTabs = screen.getAllByRole('button', { pressed: true })
+    expect(activeTabs).toHaveLength(1)
+    expect(screen.queryAllByRole('button', { pressed: false })).toHaveLength(0)
+    const tab = activeTabs[0]
+    expect(tab).toHaveTextContent('Задачи')
+    expect(tab).toHaveTextContent('0')
 
     onRender.mockClear()
-    act(() => {
-      tabs[0]?.click()
-    })
+    if (tab != null) await user.click(tab)
     expect(onRender).not.toHaveBeenCalled()
   })
 })

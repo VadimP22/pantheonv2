@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import '@testing-library/jest-dom/vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ItemLocalizationDTO, StockpileResourceDTO } from '../../../shared/generated/dto.ts'
@@ -9,7 +10,12 @@ import { listStockpileResources } from '../../../shared/api/stockpileResources.t
 import { getItemLocalization } from '../../../shared/api/itemLocalizations.ts'
 import Inventory from './Inventory.tsx'
 
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+vi.stubGlobal('ResizeObserver', ResizeObserverStub)
 
 vi.mock('../../../shared/api/stockpileResources.ts', () => ({
   listStockpileResources: vi.fn(),
@@ -41,68 +47,37 @@ function createDeferred<T>() {
   return { promise, resolve }
 }
 
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
 function renderInventory(onDeposit = vi.fn()) {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <Inventory stockpileId={1} onDeposit={onDeposit} />
-      </QueryClientProvider>,
-    )
-  })
-
-  mountedRoot = root
-  mountedContainer = container
-  return { container, root, onDeposit }
-}
-
-function getGrid(container: HTMLElement) {
-  const nav = container.querySelector<HTMLElement>('nav[aria-label="Пагинация инвентаря"]')
-  return nav?.previousElementSibling as HTMLElement | null
+  const { container } = render(
+    <QueryClientProvider client={queryClient}>
+      <Inventory stockpileId={1} onDeposit={onDeposit} />
+    </QueryClientProvider>,
+  )
+  return { container, onDeposit }
 }
 
 function getSlots(container: HTMLElement) {
-  return Array.from(getGrid(container)?.children ?? [])
-}
-
-function getButtonByText(container: HTMLElement, text: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.trim() === text,
-  )
-}
-
-function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-  setter?.call(input, value)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
-function clickElement(element: Element | null | undefined) {
-  act(() => {
-    if (element instanceof HTMLElement) {
-      element.click()
-    }
+  const nav = within(container).getByRole('navigation', {
+    name: 'Пагинация инвентаря',
   })
+  const grid = nav.previousElementSibling
+  return grid == null ? [] : Array.from(grid.children)
+}
+
+async function waitForInitialInventory(container: HTMLElement) {
+  await waitFor(
+    () => {
+      expect(getSlots(container)).toHaveLength(27)
+      expect(screen.getByText(/30 видов/)).toBeInTheDocument()
+    },
+    { timeout: 3000 },
+  )
 }
 
 beforeEach(() => {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class ResizeObserverMock {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  )
   listStockpileResourcesMock.mockImplementation(async (_id, params) => {
     const query = params?.query
     if (!query) return resources
@@ -119,220 +94,112 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
-  vi.unstubAllGlobals()
-})
+afterEach(cleanup)
 
 describe('Inventory', () => {
   it('рендерит 27 слотов, переключает страницы и сбрасывает страницу при поиске', async () => {
-    const rendered = renderInventory()
-    const { container } = rendered
+    const user = userEvent.setup()
+    const { container } = renderInventory()
 
-    await vi.waitFor(
-      () => {
-        expect(getSlots(container)).toHaveLength(27)
-        expect(container.textContent).toContain('30 видов')
-      },
-      { timeout: 3000 },
-    )
+    await waitForInitialInventory(container)
 
-    const nextButton = getButtonByText(container, 'Вперёд ›')
-    clickElement(nextButton)
+    await user.click(screen.getByRole('button', { name: 'Вперёд ›' }))
+    await screen.findByText('2 / 2', {}, { timeout: 3000 })
 
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('2 / 2')
-      },
-      { timeout: 3000 },
-    )
+    const searchInput = screen.getByRole('textbox', { name: 'Поиск предмета' })
+    fireEvent.change(searchInput, { target: { value: 'item_2' } })
+    await screen.findByText('1 / 1', {}, { timeout: 3000 })
 
-    const searchInput = container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск предмета"]',
-    )
-    expect(searchInput).not.toBeNull()
-    act(() => {
-      if (searchInput != null) setInputValue(searchInput, 'item_2')
-    })
-
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('1 / 1')
-      },
-      { timeout: 3000 },
-    )
-
-    clickElement(getSlots(container)[0])
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('minecraft:item_2')
-      },
-      { timeout: 3000 },
-    )
+    await user.click(getSlots(container)[0])
+    await screen.findByText('minecraft:item_2', {}, { timeout: 3000 })
   })
 
   it('выбирает и снимает выбор слота, сбрасывает выбор пустым слотом и вызывает onDeposit', async () => {
+    const user = userEvent.setup()
     const onDeposit = vi.fn()
-    const rendered = renderInventory(onDeposit)
-    const { container } = rendered
+    const { container } = renderInventory(onDeposit)
 
-    await vi.waitFor(
-      () => {
-        expect(getSlots(container)).toHaveLength(27)
-        expect(container.textContent).toContain('30 видов')
-      },
-      { timeout: 3000 },
-    )
+    await waitForInitialInventory(container)
 
-    const firstSlot = getSlots(container)[0]
-    clickElement(firstSlot)
+    await user.click(getSlots(container)[0])
+    await screen.findByText('minecraft:item_1', {}, { timeout: 3000 })
+    await screen.findByText('Локализация minecraft:item_1', {}, { timeout: 3000 })
 
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('minecraft:item_1')
-        expect(container.textContent).toContain('Локализация minecraft:item_1')
-      },
-      { timeout: 3000 },
-    )
-
-    clickElement(getButtonByText(container, 'Внести'))
+    await user.click(screen.getByRole('button', { name: 'Внести' }))
     expect(onDeposit).toHaveBeenCalledWith('minecraft:item_1')
 
-    clickElement(getSlots(container)[0])
-    await vi.waitFor(
+    await user.click(getSlots(container)[0])
+    await waitFor(
       () => {
-        expect(container.textContent).not.toContain('Локализация minecraft:item_1')
+        expect(screen.queryByText('Локализация minecraft:item_1')).not.toBeInTheDocument()
       },
       { timeout: 3000 },
     )
 
-    clickElement(getSlots(container)[0])
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('Локализация minecraft:item_1')
-      },
-      { timeout: 3000 },
-    )
+    await user.click(getSlots(container)[0])
+    await screen.findByText('Локализация minecraft:item_1', {}, { timeout: 3000 })
 
-    const searchInput = container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск предмета"]',
-    )
-    act(() => {
-      if (searchInput != null) setInputValue(searchInput, 'item_1')
-    })
-    await vi.waitFor(
+    const searchInput = screen.getByRole('textbox', { name: 'Поиск предмета' })
+    fireEvent.change(searchInput, { target: { value: 'item_1' } })
+    await screen.findByText('1 / 1', {}, { timeout: 3000 })
+
+    await user.click(getSlots(container)[20])
+    await waitFor(
       () => {
-        expect(container.textContent).toContain('1 / 1')
-      },
-      { timeout: 3000 },
-    )
-    clickElement(getSlots(container)[20])
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).not.toContain('Локализация minecraft:item_1')
+        expect(screen.queryByText('Локализация minecraft:item_1')).not.toBeInTheDocument()
       },
       { timeout: 3000 },
     )
   })
 
   it('очищает выбор исчезнувшего item и не восстанавливает его при возврате результатов', async () => {
-    const rendered = renderInventory()
-    const { container } = rendered
+    const user = userEvent.setup()
+    const { container } = renderInventory()
 
-    await vi.waitFor(
+    await waitForInitialInventory(container)
+
+    await user.click(getSlots(container)[0])
+    await screen.findByText('Локализация minecraft:item_1', {}, { timeout: 3000 })
+
+    const searchInput = screen.getByRole('textbox', { name: 'Поиск предмета' })
+    fireEvent.change(searchInput, { target: { value: 'item_3' } })
+
+    await waitFor(
       () => {
-        expect(getSlots(container)).toHaveLength(27)
-        expect(container.textContent).toContain('30 видов')
+        expect(screen.getByText('1 / 1')).toBeInTheDocument()
+        expect(screen.queryByText('Локализация minecraft:item_1')).not.toBeInTheDocument()
       },
       { timeout: 3000 },
     )
 
-    clickElement(getSlots(container)[0])
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('Локализация minecraft:item_1')
-      },
-      { timeout: 3000 },
-    )
+    fireEvent.change(searchInput, { target: { value: '' } })
+    await screen.findByText('1 / 2', {}, { timeout: 3000 })
 
-    const searchInput = container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск предмета"]',
-    )
-    act(() => {
-      if (searchInput != null) setInputValue(searchInput, 'item_3')
-    })
-
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('1 / 1')
-        expect(container.textContent).not.toContain('Локализация minecraft:item_1')
-      },
-      { timeout: 3000 },
-    )
-
-    act(() => {
-      if (searchInput != null) setInputValue(searchInput, '')
-    })
-
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('1 / 2')
-      },
-      { timeout: 3000 },
-    )
-
-    expect(container.textContent).not.toContain('Локализация minecraft:item_1')
-    expect(container.textContent).not.toContain('стаков')
+    expect(screen.queryByText('Локализация minecraft:item_1')).not.toBeInTheDocument()
+    expect(screen.queryByText(/стаков/)).not.toBeInTheDocument()
   })
 
   it('не перерисовывает грид до истечения debounce и обновляет его после', async () => {
     const deferred = createDeferred<StockpileResourceDTO[]>()
-    const rendered = renderInventory()
-    const { container } = rendered
+    const { container } = renderInventory()
 
-    await vi.waitFor(
-      () => {
-        expect(getSlots(container)).toHaveLength(27)
-        expect(container.textContent).toContain('30 видов')
-      },
-      { timeout: 3000 },
-    )
+    await waitForInitialInventory(container)
 
     listStockpileResourcesMock.mockImplementationOnce(() => deferred.promise)
-    const searchInput = container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск предмета"]',
-    )
-    act(() => {
-      if (searchInput != null) setInputValue(searchInput, 'item_1')
-    })
+    const searchInput = screen.getByRole('textbox', { name: 'Поиск предмета' })
+    fireEvent.change(searchInput, { target: { value: 'item_1' } })
 
-    expect(searchInput?.value).toBe('item_1')
+    expect(searchInput).toHaveValue('item_1')
     expect(listStockpileResourcesMock).toHaveBeenCalledTimes(1)
 
-    await vi.waitFor(
+    await waitFor(
       () => {
         expect(listStockpileResourcesMock).toHaveBeenCalledTimes(2)
       },
       { timeout: 3000 },
     )
 
-    await act(async () => {
-      deferred.resolve([makeResource(1)])
-      await deferred.promise
-    })
-
-    await vi.waitFor(
-      () => {
-        expect(container.textContent).toContain('1 / 1')
-      },
-      { timeout: 3000 },
-    )
+    deferred.resolve([makeResource(1)])
+    await screen.findByText('1 / 1', {}, { timeout: 3000 })
   })
 })

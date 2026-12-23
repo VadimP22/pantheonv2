@@ -1,16 +1,15 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import '@testing-library/jest-dom/vitest'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TaskDTO, TaskPageDTO } from '../../../shared/generated/dto.ts'
-import { listTasks, updateTask } from '../../../shared/api/tasks.ts'
+import { deleteTask, listTasks, updateTask } from '../../../shared/api/tasks.ts'
 import { useTasksViewStore } from '../../../features/Task/store/tasksViewStore.ts'
 import TasksList from './TasksList.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 class ResizeObserverStub {
   observe() {}
@@ -26,6 +25,7 @@ vi.mock('../../../shared/api/tasks.ts', () => ({
 }))
 
 const listTasksMock = vi.mocked(listTasks)
+const deleteTaskMock = vi.mocked(deleteTask)
 const updateTaskMock = vi.mocked(updateTask)
 
 function makeTask(overrides: Partial<TaskDTO> & { id: number; name: string }): TaskDTO {
@@ -62,54 +62,28 @@ function createDeferred<T>() {
   return { promise, resolve }
 }
 
-function getButtonByText(container: HTMLElement, text: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.trim() === text,
-  )
-}
-
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
 beforeEach(() => {
-  vi.clearAllMocks()
   useTasksViewStore.setState({ tab: 'all', page: 1 })
 })
 
-afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
-})
+afterEach(cleanup)
 
 function renderList() {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
-          <TasksList />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-  })
-  mountedRoot = root
-  mountedContainer = container
-  return container
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <TasksList />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
 }
 
 describe('TasksList', () => {
   it('сохраняет предыдущие задачи при загрузке следующей страницы', async () => {
+    const user = userEvent.setup()
     const secondPage = createDeferred<TaskPageDTO>()
     listTasksMock.mockImplementation((params = {}) => {
       if ((params.page ?? 1) === 1) {
@@ -120,48 +94,23 @@ describe('TasksList', () => {
       return secondPage.promise
     })
 
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
-    act(() => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter>
-            <TasksList />
-          </MemoryRouter>
-        </QueryClientProvider>,
-      )
-    })
-    mountedRoot = root
-    mountedContainer = container
+    renderList()
 
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Первая задача')
-    })
+    await screen.findByText('Первая задача')
+    await user.click(screen.getByRole('button', { name: 'Вперёд ›' }))
 
-    act(() => {
-      getButtonByText(container, 'Вперёд ›')?.click()
-    })
-
-    expect(container.textContent).toContain('Первая задача')
-    expect(container.textContent).not.toContain('Загрузка задач…')
+    expect(screen.getByText('Первая задача')).toBeInTheDocument()
+    expect(screen.queryByText('Загрузка задач…')).not.toBeInTheDocument()
     expect(listTasksMock).toHaveBeenCalledWith({ page: 2, pageSize: 6, mine: false })
 
-    await act(async () => {
-      secondPage.resolve(
-        makePage([makeTask({ id: 2, name: 'Вторая задача' })], 2, 2),
-      )
-      await secondPage.promise
-    })
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Вторая задача')
-    })
+    secondPage.resolve(
+      makePage([makeTask({ id: 2, name: 'Вторая задача' })], 2, 2),
+    )
+    await screen.findByText('Вторая задача')
   })
 
   it('завершает ресурсную задачу через updateTask и не удаляет её', async () => {
+    const user = userEvent.setup()
     const task = makeTask({
       id: 7,
       name: 'Собрать ресурсы',
@@ -173,19 +122,19 @@ describe('TasksList', () => {
     })
     listTasksMock.mockResolvedValue(makePage([task], 1, 1))
     updateTaskMock.mockResolvedValueOnce({ ...task, done: true })
-    const container = renderList()
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Собрать ресурсы')
-    })
-    act(() => {
-      getButtonByText(container, 'Завершить')?.click()
-    })
-    await vi.waitFor(() => {
+    renderList()
+
+    await screen.findByText('Собрать ресурсы')
+    await user.click(await screen.findByRole('button', { name: 'Завершить' }))
+    await waitFor(() => {
       expect(updateTaskMock).toHaveBeenCalledWith(7, { done: true })
     })
+    expect(deleteTaskMock).not.toHaveBeenCalled()
+    expect(screen.getByText('Собрать ресурсы')).toBeInTheDocument()
   })
 
   it('снимает выполнение у завершённой ресурсной задачи', async () => {
+    const user = userEvent.setup()
     const task = makeTask({
       id: 8,
       name: 'Готовая задача',
@@ -198,32 +147,29 @@ describe('TasksList', () => {
     })
     listTasksMock.mockResolvedValue(makePage([task], 1, 1))
     updateTaskMock.mockResolvedValueOnce({ ...task, done: false })
-    const container = renderList()
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Готовая задача')
-    })
-    act(() => {
-      getButtonByText(container, 'Снять выполнение')?.click()
-    })
-    await vi.waitFor(() => {
+    renderList()
+
+    await screen.findByText('Готовая задача')
+    await user.click(await screen.findByRole('button', { name: 'Снять выполнение' }))
+    await waitFor(() => {
       expect(updateTaskMock).toHaveBeenCalledWith(8, { done: false })
     })
+    expect(deleteTaskMock).not.toHaveBeenCalled()
   })
 
   it('переключает завершение checkbox-задачи', async () => {
+    const user = userEvent.setup()
     const task = makeTask({ id: 9, name: 'Чекбокс задача' })
     listTasksMock.mockResolvedValue(makePage([task], 1, 1))
     updateTaskMock.mockResolvedValueOnce({ ...task, done: true })
-    const container = renderList()
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Чекбокс задача')
-    })
-    act(() => {
-      getButtonByText(container, 'Завершить')?.click()
-    })
-    await vi.waitFor(() => {
+    renderList()
+
+    await screen.findByText('Чекбокс задача')
+    await user.click(await screen.findByRole('button', { name: 'Завершить' }))
+    await waitFor(() => {
       expect(updateTaskMock).toHaveBeenCalledWith(9, { done: true })
     })
+    expect(deleteTaskMock).not.toHaveBeenCalled()
   })
 
   it('не показывает завершение для ресурсной задачи с недобранным количеством', async () => {
@@ -236,10 +182,9 @@ describe('TasksList', () => {
       target_item_count: 10,
     })
     listTasksMock.mockResolvedValue(makePage([task], 1, 1))
-    const container = renderList()
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Недобрана')
-    })
-    expect(getButtonByText(container, 'Завершить')).toBeUndefined()
+    renderList()
+
+    await screen.findByText('Недобрана')
+    expect(screen.queryByRole('button', { name: 'Завершить' })).not.toBeInTheDocument()
   })
 })

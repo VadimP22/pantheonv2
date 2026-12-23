@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
-
+import '@testing-library/jest-dom/vitest'
 import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getItemCompletions } from '../../../shared/api/itemCompletions.ts'
 import { getItemLocalization } from '../../../shared/api/itemLocalizations.ts'
 import ItemPicker from './ItemPicker.tsx'
 
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+vi.stubGlobal('jest', vi)
 
 class ResizeObserverStub {
   observe() {}
@@ -27,69 +28,65 @@ vi.mock('../../../shared/api/itemLocalizations.ts', () => ({
 const getItemCompletionsMock = vi.mocked(getItemCompletions)
 const getItemLocalizationMock = vi.mocked(getItemLocalization)
 
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
-afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
-})
-
-function renderPicker(onChange = vi.fn()) {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
+function renderItemPicker(
+  onChange: (itemId: string | null) => void = vi.fn(),
+  initialValue: string | null = null,
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <ItemPicker value={null} onChange={onChange} />
-      </QueryClientProvider>,
-    )
-  })
-  mountedRoot = root
-  mountedContainer = container
-  return { container, onChange }
-}
-
-function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-  setter?.call(input, value)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
-function getInput(container: HTMLElement) {
-  const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')
-  if (input == null) throw new Error('Не найдено поле ItemPicker')
-  return input
-}
-
-function getOptions(container: HTMLElement) {
-  return Array.from(container.querySelectorAll<HTMLElement>('[role="option"]'))
-}
-
-async function waitForText(container: HTMLElement, text: string) {
-  await vi.waitFor(
-    () => {
-      expect(container.textContent).toContain(text)
-    },
-    { timeout: 2000 },
+  const buildTree = (value: string | null) => (
+    <QueryClientProvider client={queryClient}>
+      <ItemPicker value={value} onChange={onChange} />
+    </QueryClientProvider>
   )
+  const result = render(buildTree(initialValue))
+  const rerenderWithValue = (value: string | null) => {
+    result.rerender(buildTree(value))
+  }
+  return { onChange, rerender: rerenderWithValue }
+}
+
+async function advanceItemPickerDebounce() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200)
+    await vi.advanceTimersByTimeAsync(0)
+  })
 }
 
 beforeEach(() => {
+  vi.useFakeTimers()
   getItemCompletionsMock.mockResolvedValue({ items: [], count: 0 })
 })
 
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
 describe('ItemPicker', () => {
+  it('отображает переданное снаружи значение при монтировании', () => {
+    renderItemPicker(vi.fn(), 'minecraft:chest')
+    expect(screen.getByRole('combobox')).toHaveValue('minecraft:chest')
+  })
+
+  it('обновляет отображаемое значение при внешнем изменении value', () => {
+    const { rerender } = renderItemPicker(vi.fn(), 'minecraft:chest')
+    expect(screen.getByRole('combobox')).toHaveValue('minecraft:chest')
+    rerender('minecraft:diamond')
+    expect(screen.getByRole('combobox')).toHaveValue('minecraft:diamond')
+  })
+
+  it('не вызывает onChange при вводе текста без выбора варианта', async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderItemPicker(onChange)
+    const input = screen.getByRole('combobox')
+    await user.type(input, 'iron')
+    await advanceItemPickerDebounce()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('показывает имена из item_names и не запрашивает локализацию по строкам', async () => {
     getItemCompletionsMock.mockResolvedValueOnce({
       items: ['minecraft:oak_log', 'minecraft:oak_planks'],
@@ -98,14 +95,14 @@ describe('ItemPicker', () => {
         'minecraft:oak_log': 'Дубовое брёвно',
       },
     })
-    const { container } = renderPicker()
-    const input = getInput(container)
-
-    act(() => {
-      setInputValue(input, 'oak')
-    })
-    await waitForText(container, 'Дубовое брёвно')
-    expect(getOptions(container).map((option) => option.textContent?.trim())).toEqual([
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderItemPicker()
+    const input = screen.getByRole('combobox')
+    await user.type(input, 'oak')
+    await advanceItemPickerDebounce()
+    await screen.findByText('Дубовое брёвно')
+    const options = within(screen.getByRole('listbox')).getAllByRole('option')
+    expect(options.map((option) => option.textContent?.trim())).toEqual([
       'Дубовое брёвно',
       'minecraft:oak_planks',
     ])
@@ -117,39 +114,33 @@ describe('ItemPicker', () => {
       items: ['minecraft:stick'],
       count: 1,
     })
-    const { container, onChange } = renderPicker()
-    const input = getInput(container)
-
-    act(() => {
-      setInputValue(input, 'st')
-    })
-    await waitForText(container, 'minecraft:stick')
-    const option = getOptions(container)[0]
-    expect(option?.textContent?.trim()).toBe('minecraft:stick')
-
-    act(() => {
-      option?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
-    })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { onChange } = renderItemPicker()
+    const input = screen.getByRole('combobox')
+    await user.type(input, 'st')
+    await advanceItemPickerDebounce()
+    await screen.findByText('minecraft:stick')
+    const option = screen.getByRole('option')
+    expect(option).toHaveTextContent('minecraft:stick')
+    fireEvent.pointerDown(option)
     expect(onChange).toHaveBeenCalledWith('minecraft:stick')
-    expect(input.value).toBe('minecraft:stick')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(input).toHaveValue('minecraft:stick')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(getItemLocalizationMock).not.toHaveBeenCalled()
   })
 
   it('показывает ошибку и пустой результат', async () => {
     getItemCompletionsMock.mockRejectedValueOnce(new Error('boom'))
-    const { container } = renderPicker()
-    const input = getInput(container)
-
-    act(() => {
-      setInputValue(input, 'ошибка')
-    })
-    await waitForText(container, 'Не удалось загрузить список')
-
-    act(() => {
-      setInputValue(input, 'пусто')
-    })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    renderItemPicker()
+    const input = screen.getByRole('combobox')
+    await user.type(input, 'ошибка')
+    await advanceItemPickerDebounce()
+    await screen.findByText('Не удалось загрузить список')
     getItemCompletionsMock.mockResolvedValueOnce({ items: [], count: 0 })
-    await waitForText(container, 'Ничего не найдено')
+    await user.clear(input)
+    await user.type(input, 'пусто')
+    await advanceItemPickerDebounce()
+    await screen.findByText('Ничего не найдено')
   })
 })
