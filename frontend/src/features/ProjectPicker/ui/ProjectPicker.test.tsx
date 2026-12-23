@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 
 import { act, useEffect, useState } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   GlobalSearchResponseDTO,
@@ -10,8 +18,6 @@ import type {
 } from '../../../shared/generated/dto.ts'
 import { searchGlobal } from '../../../shared/api/globalSearch.ts'
 import ProjectPicker from './ProjectPicker.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.mock('../../../shared/api/globalSearch.ts', () => ({
   searchGlobal: vi.fn(),
@@ -112,77 +118,51 @@ function ProjectPickerHarness({
 }
 
 function renderPicker(options: HarnessProps = {}) {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <ProjectPickerHarness {...options} />
-      </QueryClientProvider>,
-    )
-  })
-
-  const input = container.querySelector<HTMLInputElement>('input')
-  if (input == null) throw new Error('Не найдено поле ProjectPicker')
-
-  mountedRoot = root
-  mountedContainer = container
-
-  return { container, input, root }
+  const result = render(
+    <QueryClientProvider client={queryClient}>
+      <ProjectPickerHarness {...options} />
+    </QueryClientProvider>,
+  )
+  const input = screen.getByRole('combobox') as HTMLInputElement
+  return { ...result, input, queryClient }
 }
 
-function unmountRendered(root: Root, container: HTMLElement) {
-  act(() => {
-    root.unmount()
-  })
-  container.remove()
-  if (mountedRoot === root) mountedRoot = undefined
-  if (mountedContainer === container) mountedContainer = undefined
+function changeInput(input: HTMLInputElement, value: string) {
+  fireEvent.change(input, { target: { value } })
 }
 
-function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-  setter?.call(input, value)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
+function blurHandlerInput(input: HTMLInputElement) {
+  fireEvent.focusOut(input)
 }
 
-function blurInput(input: HTMLInputElement) {
-  act(() => {
-    input.focus()
-    input.blur()
-  })
+function pressKey(
+  input: HTMLInputElement,
+  key: string,
+  init: { shiftKey?: boolean } = {},
+) {
+  const notPrevented = fireEvent.keyDown(input, { key, ...init })
+  return { defaultPrevented: !notPrevented }
 }
 
-function pressKey(input: HTMLInputElement, key: string, init: KeyboardEventInit = {}) {
-  const event = new KeyboardEvent('keydown', {
-    key,
+function pointerDown(element: Element, button = 0) {
+  const event = new MouseEvent('pointerdown', {
     bubbles: true,
     cancelable: true,
-    ...init,
+    button,
   })
-  act(() => {
-    input.dispatchEvent(event)
-  })
+  fireEvent(element, event)
   return event
 }
 
-function pointerDown(element: HTMLElement) {
-  act(() => {
-    element.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true }))
-  })
+function getOptions() {
+  return screen.queryAllByRole('option')
 }
 
-function getOptions(container: HTMLElement) {
-  return Array.from(container.querySelectorAll<HTMLElement>('[role="option"]'))
-}
-
-function getValue(container: HTMLElement) {
-  return container.querySelector('[data-testid="value"]')?.textContent
+function getValue() {
+  return screen.getByTestId('value').textContent
 }
 
 function getPickerRoot(input: HTMLInputElement) {
@@ -193,9 +173,9 @@ function getPickerRoot(input: HTMLInputElement) {
   return root
 }
 
-function getDropdown(container: HTMLElement) {
-  const dropdown = container.querySelector<HTMLElement>('[data-placement]')
-  if (dropdown == null) {
+function getDropdown() {
+  const dropdown = screen.getByRole('listbox').parentElement
+  if (!(dropdown instanceof HTMLElement)) {
     throw new Error('Не найден dropdown ProjectPicker')
   }
   return dropdown
@@ -263,8 +243,8 @@ function restoreViewport() {
   })
 }
 
-async function waitForCallCount(count: number) {
-  await vi.waitFor(
+function waitForSearchCalls(count: number) {
+  return waitFor(
     () => {
       expect(searchGlobalMock).toHaveBeenCalledTimes(count)
     },
@@ -272,75 +252,60 @@ async function waitForCallCount(count: number) {
   )
 }
 
-async function waitForText(container: HTMLElement, text: string) {
-  await vi.waitFor(
-    () => {
-      expect(container.textContent).toContain(text)
-    },
-    { timeout: 2000 },
-  )
-}
-
-async function waitForDebounce() {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 260))
-  })
+async function advanceFakeTime(ms: number) {
+  await vi.advanceTimersByTimeAsync(ms)
 }
 
 async function flushAnimationFrame() {
-  await act(async () => {
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => resolve())
-    })
-  })
+  vi.advanceTimersToNextFrame()
 }
 
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
 beforeEach(() => {
+  searchGlobalMock.mockReset()
   searchGlobalMock.mockResolvedValue(projectResponse)
 })
 
+afterEach(cleanup)
+
 afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
+  vi.useRealTimers()
 })
 
 describe('ProjectPicker загрузка подсказок', () => {
   it('не отправляет запрос при пустом и пробельном вводе', async () => {
-    const { container, input } = renderPicker({ optional: true })
+    const { input } = renderPicker({ optional: true })
 
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    expect(input.getAttribute('aria-expanded')).toBe('false')
+    expect(input).toHaveAttribute('aria-expanded', 'false')
 
-    act(() => {
-      setInputValue(input, '   ')
-    })
-
-    await waitForDebounce()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      changeInput(input, '   ')
+      await advanceFakeTime(260)
+    } finally {
+      vi.useRealTimers()
+    }
 
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    expect(input.getAttribute('aria-expanded')).toBe('false')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(input).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('отправляет обрезанный запрос с категорией projects только после дебаунса', async () => {
     const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, '  север  ')
-    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      changeInput(input, '  север  ')
+      expect(searchGlobalMock).not.toHaveBeenCalled()
+      await advanceFakeTime(199)
+      expect(searchGlobalMock).not.toHaveBeenCalled()
+      await advanceFakeTime(1)
+    } finally {
+      vi.useRealTimers()
+    }
 
-    expect(searchGlobalMock).not.toHaveBeenCalled()
-
-    await waitForCallCount(1)
+    await waitForSearchCalls(1)
 
     expect(searchGlobalMock).toHaveBeenCalledWith({
       query: 'север',
@@ -351,13 +316,17 @@ describe('ProjectPicker загрузка подсказок', () => {
   it('склеивает быстрый ввод в один запрос по итоговому значению', async () => {
     const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'с')
-      setInputValue(input, 'се')
-      setInputValue(input, 'сев')
-    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      changeInput(input, 'с')
+      changeInput(input, 'се')
+      changeInput(input, 'сев')
+      await advanceFakeTime(260)
+    } finally {
+      vi.useRealTimers()
+    }
 
-    await waitForCallCount(1)
+    await waitForSearchCalls(1)
 
     expect(searchGlobalMock).toHaveBeenCalledWith({
       query: 'сев',
@@ -376,93 +345,76 @@ describe('ProjectPicker загрузка подсказок', () => {
           }),
       )
 
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
-    act(() => {
-      setInputValue(input, 'юг')
-    })
+    changeInput(input, 'юг')
 
-    expect(container.textContent).toContain('Поиск…')
-    expect(container.textContent).not.toContain('Северный аванпост')
+    expect(screen.getByRole('status')).toHaveTextContent('Поиск…')
+    expect(screen.queryByText('Северный аванпост')).not.toBeInTheDocument()
     expect(searchGlobalMock).toHaveBeenCalledTimes(1)
 
-    await waitForCallCount(2)
+    await waitForSearchCalls(2)
     expect(searchGlobalMock).toHaveBeenLastCalledWith({
       query: 'юг',
       categories: ['projects'],
     })
-    expect(container.textContent).toContain('Поиск…')
-    expect(container.textContent).not.toContain('Северный аванпост')
+    expect(screen.getByRole('status')).toHaveTextContent('Поиск…')
+    expect(screen.queryByText('Северный аванпост')).not.toBeInTheDocument()
 
-    await act(async () => {
-      resolveSecond({ sections: [] })
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    })
+    resolveSecond({ sections: [] })
 
-    await waitForText(container, 'Ничего не найдено')
+    await screen.findByText('Ничего не найдено')
   })
 
   it('показывает ошибку загрузки и пустой результат', async () => {
     searchGlobalMock.mockRejectedValueOnce(new Error('boom'))
     const failed = renderPicker()
 
-    act(() => {
-      setInputValue(failed.input, 'ошибка')
-    })
+    changeInput(failed.input, 'ошибка')
 
-    await waitForText(failed.container, 'Не удалось загрузить список')
-    expect(failed.container.querySelector('[role="alert"]')?.textContent).toBe(
-      'Не удалось загрузить список',
-    )
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Не удалось загрузить список')
 
-    unmountRendered(failed.root, failed.container)
+    failed.unmount()
 
     searchGlobalMock.mockResolvedValueOnce({ sections: [] })
     const empty = renderPicker()
 
-    act(() => {
-      setInputValue(empty.input, 'пусто')
-    })
+    changeInput(empty.input, 'пусто')
 
-    await waitForText(empty.container, 'Ничего не найдено')
-    expect(empty.container.querySelector('[role="status"]')?.textContent).toBe(
-      'Ничего не найдено',
-    )
+    const status = await screen.findByText('Ничего не найдено')
+    expect(status).toHaveAttribute('role', 'status')
+    expect(status).toHaveTextContent('Ничего не найдено')
   })
 })
 
 describe('ProjectPicker отображение и optional', () => {
   it('показывает иконку, название, описание и бейдж проекта', async () => {
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
-    const options = getOptions(container)
+    const options = getOptions()
     expect(options).toHaveLength(2)
 
     const first = options[0]
-    expect(first.textContent).toContain('Северный аванпост')
-    expect(first.textContent).toContain('Поселение у горы')
-    expect(first.textContent).toContain('Высокий')
-    const firstIcon = first.querySelector('[data-testid="mc-icon"]')
-    expect(firstIcon?.getAttribute('data-name')).toBe('minecraft:chest')
-    expect(firstIcon?.getAttribute('data-size')).toBe('16')
-    expect((first.children[1] as HTMLElement).children).toHaveLength(2)
+    const firstIcon = within(first).getByTestId('mc-icon')
+    expect(firstIcon).toHaveAttribute('data-name', 'minecraft:chest')
+    expect(firstIcon).toHaveAttribute('data-size', '16')
+    expect(within(first).getByText('Северный аванпост')).toBeInTheDocument()
+    expect(within(first).getByText('Поселение у горы')).toBeInTheDocument()
+    expect(within(first).getByText('Высокий')).toBeInTheDocument()
 
     const second = options[1]
-    expect(second.textContent).toContain('Южный форт')
-    expect(second.textContent).toContain('Низкий')
-    const secondIcon = second.querySelector('[data-testid="mc-icon"]')
-    expect(secondIcon?.getAttribute('data-name')).toBe('minecraft:emerald')
-    expect((second.children[1] as HTMLElement).children).toHaveLength(1)
+    const secondIcon = within(second).getByTestId('mc-icon')
+    expect(secondIcon).toHaveAttribute('data-name', 'minecraft:emerald')
+    expect(within(second).getByText('Южный форт')).toBeInTheDocument()
+    expect(within(second).getByText('Низкий')).toBeInTheDocument()
+    expect(within(second).queryByText('Поселение у горы')).not.toBeInTheDocument()
   })
 
   it('всегда показывает «Без проекта» первым пунктом при optional в загрузке, ошибке и пустом результате', async () => {
@@ -475,55 +427,44 @@ describe('ProjectPicker отображение и optional', () => {
     )
 
     const loading = renderPicker({ optional: true })
-    act(() => {
-      setInputValue(loading.input, 'север')
-    })
+    changeInput(loading.input, 'север')
 
-    expect(getOptions(loading.container)[0]?.textContent).toContain('Без проекта')
-    expect(loading.container.textContent).toContain('Поиск…')
-    await waitForCallCount(1)
-    expect(getOptions(loading.container)[0]?.textContent).toContain('Без проекта')
-    expect(loading.container.textContent).toContain('Поиск…')
+    expect(getOptions()[0]).toHaveTextContent('Без проекта')
+    expect(screen.getByRole('status')).toHaveTextContent('Поиск…')
+    await waitForSearchCalls(1)
+    expect(getOptions()[0]).toHaveTextContent('Без проекта')
+    expect(screen.getByRole('status')).toHaveTextContent('Поиск…')
 
-    await act(async () => {
-      resolveSearch({ sections: [] })
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    })
-    await waitForText(loading.container, 'Ничего не найдено')
-    expect(getOptions(loading.container)[0]?.textContent).toContain('Без проекта')
-    expect(getOptions(loading.container)).toHaveLength(1)
+    resolveSearch({ sections: [] })
+    await screen.findByText('Ничего не найдено')
+    expect(getOptions()[0]).toHaveTextContent('Без проекта')
+    expect(getOptions()).toHaveLength(1)
 
-    unmountRendered(loading.root, loading.container)
+    loading.unmount()
 
     searchGlobalMock.mockRejectedValueOnce(new Error('boom'))
     const failed = renderPicker({ optional: true })
-    act(() => {
-      setInputValue(failed.input, 'ошибка')
-    })
-    await waitForText(failed.container, 'Не удалось загрузить список')
-    expect(getOptions(failed.container)[0]?.textContent).toContain('Без проекта')
+    changeInput(failed.input, 'ошибка')
+    await screen.findByRole('alert')
+    expect(getOptions()[0]).toHaveTextContent('Без проекта')
 
-    unmountRendered(failed.root, failed.container)
+    failed.unmount()
 
     const filled = renderPicker({ optional: true })
-    act(() => {
-      setInputValue(filled.input, 'север')
-    })
-    await waitForText(filled.container, 'Северный аванпост')
-    expect(getOptions(filled.container)[0]?.textContent).toContain('Без проекта')
-    expect(getOptions(filled.container)[1]?.textContent).toContain('Северный аванпост')
+    changeInput(filled.input, 'север')
+    await screen.findByText('Северный аванпост')
+    expect(getOptions()[0]).toHaveTextContent('Без проекта')
+    expect(getOptions()[1]).toHaveTextContent('Северный аванпост')
   })
 
   it('не показывает «Без проекта» при optional=false', async () => {
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
-    expect(container.textContent).not.toContain('Без проекта')
-    expect(getOptions(container)).toHaveLength(2)
+    expect(screen.queryByText('Без проекта')).not.toBeInTheDocument()
+    expect(getOptions()).toHaveLength(2)
   })
 
   it('показывает нейтральный бейдж для неизвестной метки приоритета', async () => {
@@ -541,86 +482,72 @@ describe('ProjectPicker отображение и optional', () => {
         },
       ],
     })
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Срочно')
+    changeInput(input, 'север')
+    await screen.findByText('Срочно')
 
-    expect(getOptions(container)[0]?.textContent).toContain('Срочно')
+    expect(getOptions()[0]).toHaveTextContent('Срочно')
   })
 })
 
 describe('ProjectPicker выбор, blur и внешнее значение', () => {
   it('выбирает проект, сохраняет значение при вводе без выбора и восстанавливает название при blur', async () => {
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({ onChangeSpy })
+    const { input } = renderPicker({ onChangeSpy })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
-    pointerDown(getOptions(container)[0])
+    pointerDown(getOptions()[0])
 
     expect(onChangeSpy).toHaveBeenCalledWith('42')
-    expect(getValue(container)).toBe('42')
-    expect(input.value).toBe('Северный аванпост')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(getValue()).toBe('42')
+    expect(input).toHaveValue('Северный аванпост')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    act(() => {
-      setInputValue(input, 'другой текст')
-    })
-    expect(getValue(container)).toBe('42')
+    changeInput(input, 'другой текст')
+    expect(getValue()).toBe('42')
 
-    act(() => {
-      setInputValue(input, '')
-    })
-    expect(getValue(container)).toBe('42')
+    changeInput(input, '')
+    expect(getValue()).toBe('42')
 
-    blurInput(input)
-    expect(input.value).toBe('Северный аванпост')
-    expect(getValue(container)).toBe('42')
+    blurHandlerInput(input)
+    expect(input).toHaveValue('Северный аванпост')
+    expect(getValue()).toBe('42')
   })
 
   it('оставляет поле пустым после blur, если проект не выбран', async () => {
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
-    blurInput(input)
+    blurHandlerInput(input)
 
-    expect(input.value).toBe('')
-    expect(getValue(container)).toBe('null')
+    expect(input).toHaveValue('')
+    expect(getValue()).toBe('null')
   })
 
   it('выбор «Без проекта» очищает значение и поле', async () => {
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({ optional: true, onChangeSpy })
+    const { input } = renderPicker({ optional: true, onChangeSpy })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
-    pointerDown(getOptions(container)[1])
-    expect(getValue(container)).toBe('42')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
+    pointerDown(getOptions()[1])
+    expect(getValue()).toBe('42')
 
-    act(() => {
-      setInputValue(input, 'се')
-    })
-    await waitForCallCount(2)
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'се')
+    await waitForSearchCalls(2)
+    await screen.findByText('Северный аванпост')
 
-    pointerDown(getOptions(container)[0])
+    pointerDown(getOptions()[0])
 
     expect(onChangeSpy).toHaveBeenLastCalledWith(null)
-    expect(getValue(container)).toBe('null')
-    expect(input.value).toBe('')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(getValue()).toBe('null')
+    expect(input).toHaveValue('')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('сбрасывает локальные метаданные и черновик при внешнем value=null и чужом id', async () => {
@@ -634,78 +561,70 @@ describe('ProjectPicker выбор, blur и внешнее значение', ()
       },
     })
 
-    expect(initial.input.value).toBe('')
+    expect(initial.input).toHaveValue('')
 
-    act(() => {
-      setInputValue(initial.input, 'север')
-    })
-    await waitForText(initial.container, 'Северный аванпост')
+    changeInput(initial.input, 'север')
+    await screen.findByText('Северный аванпост')
 
-    pointerDown(getOptions(initial.container)[1])
-    expect(getValue(initial.container)).toBe('7')
-    expect(initial.input.value).toBe('Южный форт')
+    pointerDown(getOptions()[1])
+    expect(getValue()).toBe('7')
+    expect(initial.input).toHaveValue('Южный форт')
 
     act(() => {
       externalSetValue?.('99')
     })
 
-    expect(getValue(initial.container)).toBe('99')
-    expect(initial.input.value).toBe('')
-    expect(initial.container.querySelector('[role="listbox"]')).toBeNull()
+    expect(getValue()).toBe('99')
+    expect(initial.input).toHaveValue('')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    act(() => {
-      setInputValue(initial.input, 'север')
-    })
-    await waitForText(initial.container, 'Северный аванпост')
+    changeInput(initial.input, 'север')
+    await screen.findByText('Северный аванпост')
 
     act(() => {
       externalSetValue?.(null)
     })
 
-    expect(getValue(initial.container)).toBe('null')
-    expect(initial.input.value).toBe('')
-    expect(initial.container.querySelector('[role="listbox"]')).toBeNull()
+    expect(getValue()).toBe('null')
+    expect(initial.input).toHaveValue('')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('при неизвестном внешнем непустом value показывает пустое поле и позволяет искать', async () => {
-    const { container, input } = renderPicker({ initialValue: '42' })
+    const { input } = renderPicker({ initialValue: '42' })
 
-    expect(input.value).toBe('')
+    expect(input).toHaveValue('')
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
-    blurInput(input)
+    blurHandlerInput(input)
 
-    expect(input.value).toBe('')
-    expect(getValue(container)).toBe('42')
+    expect(input).toHaveValue('')
+    expect(getValue()).toBe('42')
   })
 
   it('показывает valueTitle для внешнего значения и восстанавливает его при blur', async () => {
-    const { container, input } = renderPicker({
+    const { input } = renderPicker({
       initialValue: '42',
       valueTitle: 'Северный аванпост',
     })
 
-    expect(input.value).toBe('Северный аванпост')
+    expect(input).toHaveValue('Северный аванпост')
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Поселение у горы')
+    changeInput(input, 'север')
+    await screen.findByText('Поселение у горы')
 
-    blurInput(input)
+    blurHandlerInput(input)
 
-    expect(input.value).toBe('Северный аванпост')
-    expect(getValue(container)).toBe('42')
+    expect(input).toHaveValue('Северный аванпост')
+    expect(getValue()).toBe('42')
   })
 
   it('синхронизирует внешние value и valueTitle', async () => {
     let externalSetValue: ((value: string | null) => void) | null = null
     let externalSetTitle: ((value: string | undefined) => void) | null = null
-    const { container, input } = renderPicker({
+    const { input } = renderPicker({
       initialValue: '42',
       valueTitle: 'Северный аванпост',
       onValueSetter: (setter) => {
@@ -716,67 +635,63 @@ describe('ProjectPicker выбор, blur и внешнее значение', ()
       },
     })
 
-    expect(input.value).toBe('Северный аванпост')
+    expect(input).toHaveValue('Северный аванпост')
 
     act(() => {
       externalSetValue?.('7')
       externalSetTitle?.('Южный форт')
     })
 
-    expect(getValue(container)).toBe('7')
-    expect(input.value).toBe('Южный форт')
+    expect(getValue()).toBe('7')
+    expect(input).toHaveValue('Южный форт')
 
     act(() => {
       externalSetTitle?.('Новое название')
     })
-    expect(input.value).toBe('Новое название')
+    expect(input).toHaveValue('Новое название')
 
     act(() => {
       externalSetValue?.(null)
       externalSetTitle?.('')
     })
 
-    expect(getValue(container)).toBe('null')
-    expect(input.value).toBe('')
+    expect(getValue()).toBe('null')
+    expect(input).toHaveValue('')
   })
 
   it('отдаёт приоритет внешнему valueTitle после локального выбора даже при blur', async () => {
     let externalSetTitle: ((value: string | undefined) => void) | null = null
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({
+    const { input } = renderPicker({
       onChangeSpy,
       onTitleSetter: (setter) => {
         externalSetTitle = setter
       },
     })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
-    pointerDown(getOptions(container)[0])
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
+    pointerDown(getOptions()[0])
 
-    expect(getValue(container)).toBe('42')
-    expect(input.value).toBe('Северный аванпост')
+    expect(getValue()).toBe('42')
+    expect(input).toHaveValue('Северный аванпост')
 
     act(() => {
       externalSetTitle?.('Обновлённое название')
     })
 
-    expect(input.value).toBe('Обновлённое название')
+    expect(input).toHaveValue('Обновлённое название')
 
-    act(() => {
-      setInputValue(input, 'другой')
-    })
-    blurInput(input)
+    changeInput(input, 'другой')
+    blurHandlerInput(input)
 
-    expect(input.value).toBe('Обновлённое название')
-    expect(getValue(container)).toBe('42')
+    expect(input).toHaveValue('Обновлённое название')
+    expect(getValue()).toBe('42')
   })
 
   it('не перетирает ввод при изменении valueTitle в открытом списке и восстанавливает новый заголовок', async () => {
     let externalSetTitle: ((value: string | undefined) => void) | null = null
-    const { container, input } = renderPicker({
+    const { input } = renderPicker({
       initialValue: '42',
       valueTitle: 'Северный аванпост',
       onTitleSetter: (setter) => {
@@ -784,110 +699,98 @@ describe('ProjectPicker выбор, blur и внешнее значение', ()
       },
     })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Поселение у горы')
+    changeInput(input, 'север')
+    await screen.findByText('Поселение у горы')
 
-    expect(input.value).toBe('север')
+    expect(input).toHaveValue('север')
 
     act(() => {
       externalSetTitle?.('Новое название')
     })
 
-    expect(input.value).toBe('север')
+    expect(input).toHaveValue('север')
 
-    blurInput(input)
+    blurHandlerInput(input)
 
-    expect(input.value).toBe('Новое название')
-    expect(getValue(container)).toBe('42')
+    expect(input).toHaveValue('Новое название')
+    expect(getValue()).toBe('42')
   })
 
   it('выбирает проект по синтетическому click', async () => {
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({ onChangeSpy })
+    const { input } = renderPicker({ onChangeSpy })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
-    act(() => {
-      getOptions(container)[0]?.click()
-    })
+    fireEvent.click(getOptions()[0])
 
     expect(onChangeSpy).toHaveBeenCalledWith('42')
-    expect(getValue(container)).toBe('42')
-    expect(input.value).toBe('Северный аванпост')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(getValue()).toBe('42')
+    expect(input).toHaveValue('Северный аванпост')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 })
 
 describe('ProjectPicker клавиатура и закрытие', () => {
   it('выбирает активный проект стрелками и Enter, Escape закрывает список', async () => {
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({ optional: true, onChangeSpy })
+    const { input } = renderPicker({ optional: true, onChangeSpy })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
-    const options = getOptions(container)
-    expect(options[0]?.getAttribute('aria-selected')).toBe('true')
-    expect(options[1]?.getAttribute('aria-selected')).toBe('false')
-    expect(options[2]?.getAttribute('aria-selected')).toBe('false')
+    const options = getOptions()
+    expect(options[0]).toHaveAttribute('aria-selected', 'true')
+    expect(options[1]).toHaveAttribute('aria-selected', 'false')
+    expect(options[2]).toHaveAttribute('aria-selected', 'false')
 
     pressKey(input, 'ArrowUp')
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[2]?.id)
-    expect(options[2]?.getAttribute('aria-selected')).toBe('false')
+    expect(input).toHaveAttribute('aria-activedescendant', options[2]?.id)
+    expect(options[2]).toHaveAttribute('aria-selected', 'false')
 
     pressKey(input, 'ArrowDown')
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id)
+    expect(input).toHaveAttribute('aria-activedescendant', options[0]?.id)
     pressKey(input, 'ArrowDown')
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[1]?.id)
-    expect(options[1]?.getAttribute('aria-selected')).toBe('false')
+    expect(input).toHaveAttribute('aria-activedescendant', options[1]?.id)
+    expect(options[1]).toHaveAttribute('aria-selected', 'false')
 
     pressKey(input, 'Enter')
 
     expect(onChangeSpy).toHaveBeenCalledWith('42')
-    expect(getValue(container)).toBe('42')
-    expect(input.value).toBe('Северный аванпост')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(getValue()).toBe('42')
+    expect(input).toHaveValue('Северный аванпост')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
-    const reopenedOptions = getOptions(container)
-    expect(reopenedOptions[0]?.getAttribute('aria-selected')).toBe('false')
-    expect(reopenedOptions[1]?.getAttribute('aria-selected')).toBe('true')
+    const reopenedOptions = getOptions()
+    expect(reopenedOptions[0]).toHaveAttribute('aria-selected', 'false')
+    expect(reopenedOptions[1]).toHaveAttribute('aria-selected', 'true')
 
     const escapeEvent = pressKey(input, 'Escape')
 
     expect(escapeEvent.defaultPrevented).toBe(true)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(input.value).toBe('север')
-    expect(getValue(container)).toBe('42')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue('север')
+    expect(getValue()).toBe('42')
   })
 
   it('Enter в открытом списке не отправляет форму, даже без активного пункта', async () => {
     const onSubmitSpy = vi.fn()
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({ onSubmitSpy, onChangeSpy })
+    const { input } = renderPicker({ onSubmitSpy, onChangeSpy })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     const enterEvent = pressKey(input, 'Enter')
 
     expect(enterEvent.defaultPrevented).toBe(true)
     expect(onSubmitSpy).not.toHaveBeenCalled()
     expect(onChangeSpy).not.toHaveBeenCalled()
-    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
+    expect(screen.queryByRole('listbox')).toBeInTheDocument()
 
     pressKey(input, 'ArrowDown')
     pressKey(input, 'Enter')
@@ -898,91 +801,77 @@ describe('ProjectPicker клавиатура и закрытие', () => {
 
   it('Tab выбирает первый реальный проект, а не «Без проекта»', async () => {
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({ optional: true, onChangeSpy })
+    const { input } = renderPicker({ optional: true, onChangeSpy })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     const tabEvent = pressKey(input, 'Tab')
 
     expect(tabEvent.defaultPrevented).toBe(true)
     expect(onChangeSpy).toHaveBeenCalledWith('42')
-    expect(getValue(container)).toBe('42')
-    expect(input.value).toBe('Северный аванпост')
+    expect(getValue()).toBe('42')
+    expect(input).toHaveValue('Северный аванпост')
   })
 
   it('Tab не перехватывается, если реальных проектов нет', async () => {
     searchGlobalMock.mockResolvedValueOnce({ sections: [] })
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({ optional: true, onChangeSpy })
+    const { input } = renderPicker({ optional: true, onChangeSpy })
 
-    act(() => {
-      setInputValue(input, 'пусто')
-    })
-    await waitForText(container, 'Ничего не найдено')
+    changeInput(input, 'пусто')
+    await screen.findByText('Ничего не найдено')
 
     const tabEvent = pressKey(input, 'Tab')
 
     expect(tabEvent.defaultPrevented).toBe(false)
     expect(onChangeSpy).not.toHaveBeenCalled()
-    expect(getValue(container)).toBe('null')
+    expect(getValue()).toBe('null')
   })
 
   it('Shift+Tab не перехватывается и не выбирает проект', async () => {
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({ optional: true, onChangeSpy })
+    const { input } = renderPicker({ optional: true, onChangeSpy })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     const tabEvent = pressKey(input, 'Tab', { shiftKey: true })
 
     expect(tabEvent.defaultPrevented).toBe(false)
     expect(onChangeSpy).not.toHaveBeenCalled()
-    expect(getValue(container)).toBe('null')
-    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
+    expect(getValue()).toBe('null')
+    expect(screen.queryByRole('listbox')).toBeInTheDocument()
   })
 
   it('выбирает «Без проекта» с клавиатуры', async () => {
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({ optional: true, onChangeSpy })
+    const { input } = renderPicker({ optional: true, onChangeSpy })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     pressKey(input, 'ArrowDown')
-    const options = getOptions(container)
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id)
+    const options = getOptions()
+    expect(input).toHaveAttribute('aria-activedescendant', options[0]?.id)
     pressKey(input, 'Enter')
 
     expect(onChangeSpy).toHaveBeenLastCalledWith(null)
-    expect(getValue(container)).toBe('null')
-    expect(input.value).toBe('')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(getValue()).toBe('null')
+    expect(input).toHaveValue('')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('закрывает список по pointerdown вне компонента и поддерживает Enter при закрытом списке', async () => {
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
-    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
+    expect(screen.queryByRole('listbox')).toBeInTheDocument()
 
-    act(() => {
-      document.body.dispatchEvent(
-        new Event('pointerdown', { bubbles: true, cancelable: true }),
-      )
-    })
+    pointerDown(document.body)
 
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
     const enterEvent = pressKey(input, 'Enter')
     expect(enterEvent.defaultPrevented).toBe(false)
@@ -991,19 +880,18 @@ describe('ProjectPicker клавиатура и закрытие', () => {
 
 describe('ProjectPicker доступность и disabled', () => {
   it('связывает доступное имя поля и списка и ARIA-состояния', async () => {
-    const { container, input } = renderPicker({ ariaLabel: 'Проект' })
+    const { input } = renderPicker({ ariaLabel: 'Проект' })
 
-    expect(input.getAttribute('aria-label')).toBe('Проект')
+    expect(input).toHaveAttribute('aria-label', 'Проект')
 
-    act(() => {
-      setInputValue(input, 'север')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
+
+    const listbox = screen.getByRole('listbox', {
+      name: 'Проект: список вариантов',
     })
-    await waitForText(container, 'Северный аванпост')
-
-    const listbox = container.querySelector('[role="listbox"]')
-    expect(listbox?.getAttribute('aria-label')).toBe('Проект: список вариантов')
-    expect(input.getAttribute('aria-expanded')).toBe('true')
-    expect(input.getAttribute('aria-controls')).toBe(listbox?.id)
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+    expect(input).toHaveAttribute('aria-controls', listbox.id)
   })
 
   it('не выставляет aria-expanded=true, пока listbox не отрендерен при optional=false', async () => {
@@ -1014,161 +902,150 @@ describe('ProjectPicker доступность и disabled', () => {
           resolveSearch = resolve
         }),
     )
-    const { container, input } = renderPicker({ ariaLabel: 'Проект' })
+    const { input } = renderPicker({ ariaLabel: 'Проект' })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    expect(container.textContent).toContain('Поиск…')
-    await waitForCallCount(1)
+    changeInput(input, 'север')
+    expect(screen.getByRole('status')).toHaveTextContent('Поиск…')
+    await waitForSearchCalls(1)
 
-    expect(input.getAttribute('aria-expanded')).toBe('false')
-    expect(input.getAttribute('aria-controls')).toBeNull()
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(input).toHaveAttribute('aria-expanded', 'false')
+    expect(input).not.toHaveAttribute('aria-controls')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    await act(async () => {
-      resolveSearch(projectResponse)
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    })
-    await waitForText(container, 'Северный аванпост')
+    resolveSearch(projectResponse)
+    await screen.findByText('Северный аванпост')
 
-    const listbox = container.querySelector('[role="listbox"]')
-    expect(input.getAttribute('aria-expanded')).toBe('true')
-    expect(input.getAttribute('aria-controls')).toBe(listbox?.id)
+    const listbox = screen.getByRole('listbox')
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+    expect(input).toHaveAttribute('aria-controls', listbox.id)
   })
 
   it('использует fallback-имя списка без ariaLabel', async () => {
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    expect(input.hasAttribute('aria-label')).toBe(false)
+    expect(input).not.toHaveAttribute('aria-label')
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     expect(
-      container.querySelector('[role="listbox"]')?.getAttribute('aria-label'),
-    ).toBe('Список проектов')
+      screen.getByRole('listbox', { name: 'Список проектов' }),
+    ).toBeInTheDocument()
   })
 
   it('не открывает список и не отправляет запрос при disabled', async () => {
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({
+    const { input } = renderPicker({
       disabled: true,
       optional: true,
       onChangeSpy,
     })
 
-    expect(input.disabled).toBe(true)
+    expect(input).toBeDisabled()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForDebounce()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      changeInput(input, 'север')
+      await advanceFakeTime(260)
+    } finally {
+      vi.useRealTimers()
+    }
 
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    expect(input.getAttribute('aria-expanded')).toBe('false')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(input).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
     pressKey(input, 'ArrowDown')
     pressKey(input, 'Enter')
     const tabEvent = pressKey(input, 'Tab')
     expect(tabEvent.defaultPrevented).toBe(false)
     expect(onChangeSpy).not.toHaveBeenCalled()
-    expect(getValue(container)).toBe('null')
+    expect(getValue()).toBe('null')
   })
 })
 
 describe('ProjectPicker позиционирование списка', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['requestAnimationFrame', 'cancelAnimationFrame'],
+    })
+  })
+
   afterEach(() => {
+    vi.useRealTimers()
     restoreViewport()
   })
 
   it('переворачивает список вверх при нехватке места снизу и возвращает вниз при появлении места', async () => {
     const onChangeSpy = vi.fn()
-    const { container, input } = renderPicker({ onChangeSpy })
+    const { input } = renderPicker({ onChangeSpy })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     const root = getPickerRoot(input)
-    const dropdown = getDropdown(container)
+    const dropdown = getDropdown()
     setViewportHeight(800)
     mockRect(root, 703, 743)
     setScrollHeight(dropdown, 126)
 
-    act(() => {
-      window.dispatchEvent(new Event('resize'))
-    })
+    fireEvent(window, new Event('resize'))
 
-    expect(dropdown.getAttribute('data-placement')).toBe('above')
-    expect(dropdown.style.maxHeight).toBe('320px')
+    expect(dropdown).toHaveAttribute('data-placement', 'above')
+    expect(dropdown).toHaveStyle({ maxHeight: '320px' })
 
     mockRect(root, 300, 340)
-    act(() => {
-      document.body.dispatchEvent(new Event('scroll'))
-    })
+    fireEvent(document.body, new Event('scroll'))
     await flushAnimationFrame()
-    expect(dropdown.getAttribute('data-placement')).toBe('below')
+    await waitFor(() => {
+      expect(dropdown).toHaveAttribute('data-placement', 'below')
+    })
 
     mockRect(root, 703, 743)
-    act(() => {
-      window.dispatchEvent(new Event('resize'))
-    })
-    expect(dropdown.getAttribute('data-placement')).toBe('above')
+    fireEvent(window, new Event('resize'))
+    expect(dropdown).toHaveAttribute('data-placement', 'above')
 
-    pointerDown(getOptions(container)[0])
+    pointerDown(getOptions()[0])
     expect(onChangeSpy).toHaveBeenCalledWith('42')
-    expect(getValue(container)).toBe('42')
-    expect(input.value).toBe('Северный аванпост')
+    expect(getValue()).toBe('42')
+    expect(input).toHaveValue('Северный аванпост')
   })
 
   it('ограничивает высоту доступным местом при тесном viewport', async () => {
-    const { container, input } = renderPicker({ optional: true })
+    const { input } = renderPicker({ optional: true })
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     const root = getPickerRoot(input)
-    const dropdown = getDropdown(container)
+    const dropdown = getDropdown()
     setViewportHeight(400)
     mockRect(root, 240, 280)
     setScrollHeight(dropdown, 298)
 
-    act(() => {
-      window.dispatchEvent(new Event('resize'))
-    })
+    fireEvent(window, new Event('resize'))
 
-    expect(dropdown.getAttribute('data-placement')).toBe('above')
-    expect(dropdown.style.maxHeight).toBe('232px')
-    expect(dropdown.querySelectorAll('[role="option"]').length).toBeGreaterThan(0)
+    expect(dropdown).toHaveAttribute('data-placement', 'above')
+    expect(dropdown).toHaveStyle({ maxHeight: '232px' })
+    expect(getOptions().length).toBeGreaterThan(0)
   })
 
   it('учитывает высоту visualViewport для мобильного viewport', async () => {
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     const root = getPickerRoot(input)
-    const dropdown = getDropdown(container)
+    const dropdown = getDropdown()
     setViewportHeight(1000, 400)
     mockRect(root, 240, 280)
     setScrollHeight(dropdown, 298)
 
-    act(() => {
-      window.dispatchEvent(new Event('resize'))
-    })
+    fireEvent(window, new Event('resize'))
 
-    expect(dropdown.getAttribute('data-placement')).toBe('above')
-    expect(dropdown.style.maxHeight).toBe('232px')
+    expect(dropdown).toHaveAttribute('data-placement', 'above')
+    expect(dropdown).toHaveStyle({ maxHeight: '232px' })
   })
 
   it('пересчитывает положение при изменении количества результатов', async () => {
@@ -1183,36 +1060,30 @@ describe('ProjectPicker позиционирование списка', () => {
     }
     searchGlobalMock.mockResolvedValueOnce(singleProjectResponse)
 
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     const root = getPickerRoot(input)
-    const dropdown = getDropdown(container)
+    const dropdown = getDropdown()
     setViewportHeight(800)
     mockRect(root, 703, 743)
     Object.defineProperty(dropdown, 'scrollHeight', {
       configurable: true,
-      get: () => getOptions(container).length * 44,
+      get: () => getOptions().length * 44,
     })
 
-    act(() => {
-      window.dispatchEvent(new Event('resize'))
-    })
-    expect(dropdown.getAttribute('data-placement')).toBe('below')
+    fireEvent(window, new Event('resize'))
+    expect(dropdown).toHaveAttribute('data-placement', 'below')
 
-    act(() => {
-      setInputValue(input, 'южный')
-    })
-    await waitForCallCount(2)
-    await waitForText(container, 'Южный форт')
+    changeInput(input, 'южный')
+    await waitForSearchCalls(2)
+    await screen.findByText('Южный форт')
 
-    expect(getOptions(container)).toHaveLength(2)
-    await vi.waitFor(() => {
-      expect(dropdown.getAttribute('data-placement')).toBe('above')
+    expect(getOptions()).toHaveLength(2)
+    await waitFor(() => {
+      expect(dropdown).toHaveAttribute('data-placement', 'above')
     })
   })
 
@@ -1235,27 +1106,23 @@ describe('ProjectPicker позиционирование списка', () => {
       ],
     })
 
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'проект')
-    })
-    await waitForText(container, 'Проект 1')
+    changeInput(input, 'проект')
+    await screen.findByText('Проект 1')
 
     const root = getPickerRoot(input)
-    const dropdown = getDropdown(container)
+    const dropdown = getDropdown()
     setViewportHeight(800)
     mockRect(root, 703, 743)
     setScrollHeight(dropdown, 12 * 44)
 
-    act(() => {
-      window.dispatchEvent(new Event('resize'))
-    })
+    fireEvent(window, new Event('resize'))
 
-    expect(dropdown.getAttribute('data-placement')).toBe('above')
-    expect(dropdown.style.maxHeight).toBe('320px')
+    expect(dropdown).toHaveAttribute('data-placement', 'above')
+    expect(dropdown).toHaveStyle({ maxHeight: '320px' })
 
-    const options = getOptions(container)
+    const options = getOptions()
     expect(options).toHaveLength(12)
     const scrollSpies = options.map((option) => {
       const spy = vi.fn()
@@ -1299,27 +1166,23 @@ describe('ProjectPicker позиционирование списка', () => {
       ],
     })
 
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'проект')
-    })
-    await waitForText(container, 'Проект 1')
+    changeInput(input, 'проект')
+    await screen.findByText('Проект 1')
 
     const root = getPickerRoot(input)
-    const dropdown = getDropdown(container)
+    const dropdown = getDropdown()
     setViewportHeight(800)
     mockRect(root, 703, 743)
     setScrollHeight(dropdown, 8 * 44)
 
-    act(() => {
-      window.dispatchEvent(new Event('resize'))
-    })
+    fireEvent(window, new Event('resize'))
 
-    expect(dropdown.getAttribute('data-placement')).toBe('above')
-    expect(dropdown.style.maxHeight).toBe('320px')
+    expect(dropdown).toHaveAttribute('data-placement', 'above')
+    expect(dropdown).toHaveStyle({ maxHeight: '320px' })
 
-    const options = getOptions(container)
+    const options = getOptions()
     const scrollSpies = options.map((option) => {
       const spy = vi.fn()
       Object.defineProperty(option, 'scrollIntoView', {
@@ -1338,26 +1201,24 @@ describe('ProjectPicker позиционирование списка', () => {
 
     setViewportHeight(400)
     mockRect(root, 240, 280)
-    act(() => {
-      window.dispatchEvent(new Event('resize'))
-    })
+    fireEvent(window, new Event('resize'))
     await flushAnimationFrame()
 
-    expect(dropdown.getAttribute('data-placement')).toBe('above')
-    expect(dropdown.style.maxHeight).toBe('232px')
-    expect(scrollSpies[0]).toHaveBeenCalledTimes(2)
+    await waitFor(() => {
+      expect(dropdown).toHaveStyle({ maxHeight: '232px' })
+      expect(scrollSpies[0]).toHaveBeenCalledTimes(2)
+    })
+    expect(dropdown).toHaveAttribute('data-placement', 'above')
   })
 
   it('коалесцирует несколько scroll в один trailing-замер в пределах кадра', async () => {
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     const root = getPickerRoot(input)
-    const dropdown = getDropdown(container)
+    const dropdown = getDropdown()
     setViewportHeight(800)
     setScrollHeight(dropdown, 126)
     let rectTop = 703
@@ -1375,38 +1236,34 @@ describe('ProjectPicker позиционирование списка', () => {
     const rectSpy = vi.spyOn(root, 'getBoundingClientRect')
     rectSpy.mockClear()
 
-    act(() => {
-      document.body.dispatchEvent(new Event('scroll'))
-      document.body.dispatchEvent(new Event('scroll'))
-      document.body.dispatchEvent(new Event('scroll'))
-    })
+    fireEvent(document.body, new Event('scroll'))
+    fireEvent(document.body, new Event('scroll'))
+    fireEvent(document.body, new Event('scroll'))
 
     expect(rectSpy).toHaveBeenCalledTimes(1)
-    expect(dropdown.getAttribute('data-placement')).toBe('above')
+    expect(dropdown).toHaveAttribute('data-placement', 'above')
 
     rectTop = 300
-    act(() => {
-      document.body.dispatchEvent(new Event('scroll'))
-    })
+    fireEvent(document.body, new Event('scroll'))
     expect(rectSpy).toHaveBeenCalledTimes(1)
 
     await flushAnimationFrame()
 
+    await waitFor(() => {
+      expect(dropdown).toHaveAttribute('data-placement', 'below')
+    })
     expect(rectSpy).toHaveBeenCalledTimes(2)
-    expect(dropdown.getAttribute('data-placement')).toBe('below')
     rectSpy.mockRestore()
   })
 
   it('не пересобирает клиппирующих предков через getComputedStyle при scroll', async () => {
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     const root = getPickerRoot(input)
-    const dropdown = getDropdown(container)
+    const dropdown = getDropdown()
     setViewportHeight(800)
     setScrollHeight(dropdown, 126)
     mockRect(root, 703, 743)
@@ -1416,35 +1273,31 @@ describe('ProjectPicker позиционирование списка', () => {
       .spyOn(window, 'getComputedStyle')
       .mockImplementation((element) => originalGetComputedStyle(element))
     try {
-      act(() => {
-        document.body.dispatchEvent(new Event('scroll'))
-      })
-      expect(dropdown.getAttribute('data-placement')).toBe('above')
+      fireEvent(document.body, new Event('scroll'))
+      expect(dropdown).toHaveAttribute('data-placement', 'above')
 
       mockRect(root, 300, 340)
       styleSpy.mockClear()
-      act(() => {
-        document.body.dispatchEvent(new Event('scroll'))
-      })
+      fireEvent(document.body, new Event('scroll'))
       await flushAnimationFrame()
 
+      await waitFor(() => {
+        expect(dropdown).toHaveAttribute('data-placement', 'below')
+      })
       expect(styleSpy).not.toHaveBeenCalled()
-      expect(dropdown.getAttribute('data-placement')).toBe('below')
     } finally {
       styleSpy.mockRestore()
     }
   })
 
   it('учитывает границы клиппирующего scroll-предка при расчёте места', async () => {
-    const { container, input } = renderPicker()
+    const { input } = renderPicker()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный аванпост')
+    changeInput(input, 'север')
+    await screen.findByText('Северный аванпост')
 
     const root = getPickerRoot(input)
-    const dropdown = getDropdown(container)
+    const dropdown = getDropdown()
     const form = input.closest('form')
     if (!(form instanceof HTMLElement)) {
       throw new Error('Не найдена форма ProjectPicker')
@@ -1466,14 +1319,12 @@ describe('ProjectPicker позиционирование списка', () => {
       })
 
     try {
-      act(() => {
-        window.dispatchEvent(new Event('resize'))
-      })
+      fireEvent(window, new Event('resize'))
     } finally {
       styleSpy.mockRestore()
     }
 
-    expect(dropdown.getAttribute('data-placement')).toBe('above')
-    expect(dropdown.style.maxHeight).toBe('320px')
+    expect(dropdown).toHaveAttribute('data-placement', 'above')
+    expect(dropdown).toHaveStyle({ maxHeight: '320px' })
   })
 })
