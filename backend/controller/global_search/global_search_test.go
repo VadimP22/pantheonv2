@@ -260,7 +260,7 @@ func TestGlobalSearchBadRequest(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusBadRequest, rec.Body.String())
 			}
-			assertErrorBody(t, rec, globalSearchInvalidMessage)
+			assertErrorBody(t, rec, "некорректный запрос поиска")
 		})
 	}
 }
@@ -281,7 +281,7 @@ func TestGlobalSearchInternalError(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusInternalServerError, rec.Body.String())
 	}
-	assertErrorBody(t, rec, internalErrorMessage)
+	assertErrorBody(t, rec, "internal error")
 }
 
 func TestGlobalSearchSectionLimit(t *testing.T) {

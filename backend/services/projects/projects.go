@@ -64,7 +64,7 @@ func (s *ProjectsService) GetByIDWithVersion(id int64) (model.Project, string, e
 			return model.Project{}, "", ErrNotFound
 		}
 		if errors.Is(err, repo.ErrVersionConflict) || errors.Is(err, repo.ErrConcurrentUpdate) {
-			return model.Project{}, "", fmt.Errorf("%w: %v", ErrConflict, err)
+			return model.Project{}, "", fmt.Errorf("%w: %w", ErrConflict, err)
 		}
 		return model.Project{}, "", fmt.Errorf("get project by id %d with version: %w", id, err)
 	}
@@ -105,7 +105,7 @@ func (s *ProjectsService) Update(id int64, in model.UpdateProjectInput) (model.P
 	case errors.Is(err, repo.ErrNoUpdateFields):
 		return model.Project{}, fmt.Errorf("%w: no fields to update", ErrInvalidInput)
 	case errors.Is(err, repo.ErrVersionConflict), errors.Is(err, repo.ErrConcurrentUpdate):
-		return model.Project{}, fmt.Errorf("%w: %v", ErrConflict, err)
+		return model.Project{}, fmt.Errorf("%w: %w", ErrConflict, err)
 	case err != nil:
 		return model.Project{}, err
 	case !updated:
@@ -166,10 +166,10 @@ func (s *ProjectsService) Save(id int64, fields model.UpdateProjectInput, taskID
 		case errors.Is(err, repo.ErrTaskNotFound),
 			errors.Is(err, repo.ErrTaskInAnotherProject),
 			errors.Is(err, repo.ErrNoUpdateFields):
-			return model.Project{}, "", fmt.Errorf("%w: %v", ErrInvalidInput, err)
+			return model.Project{}, "", fmt.Errorf("%w: %w", ErrInvalidInput, err)
 		case errors.Is(err, repo.ErrVersionConflict),
 			errors.Is(err, repo.ErrConcurrentUpdate):
-			return model.Project{}, "", fmt.Errorf("%w: %v", ErrConflict, err)
+			return model.Project{}, "", fmt.Errorf("%w: %w", ErrConflict, err)
 		default:
 			return model.Project{}, "", err
 		}
@@ -188,9 +188,9 @@ func (s *ProjectsService) ReplaceTasks(projectID int64, taskIDs []int64) (model.
 		case errors.Is(err, repo.ErrProjectNotFound):
 			return model.Project{}, ErrNotFound
 		case errors.Is(err, repo.ErrTaskNotFound), errors.Is(err, repo.ErrTaskInAnotherProject):
-			return model.Project{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+			return model.Project{}, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 		case errors.Is(err, repo.ErrVersionConflict), errors.Is(err, repo.ErrConcurrentUpdate):
-			return model.Project{}, fmt.Errorf("%w: %v", ErrConflict, err)
+			return model.Project{}, fmt.Errorf("%w: %w", ErrConflict, err)
 		default:
 			return model.Project{}, err
 		}
@@ -223,10 +223,10 @@ func (s *ProjectsService) LinkTask(projectID, taskID int64) error {
 	case errors.Is(err, repo.ErrTaskNotFound),
 		errors.Is(err, repo.ErrTaskInAnotherProject),
 		errors.Is(err, repo.ErrTaskAlreadyLinked):
-		return fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	case errors.Is(err, repo.ErrVersionConflict),
 		errors.Is(err, repo.ErrConcurrentUpdate):
-		return fmt.Errorf("%w: %v", ErrConflict, err)
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	default:
 		return fmt.Errorf("link task: %w", err)
 	}

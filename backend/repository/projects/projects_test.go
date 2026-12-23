@@ -53,15 +53,16 @@ func applyTestMigrations(t *testing.T, db *sql.DB) {
 	}
 }
 
-func newFileRepo(t *testing.T) (*ProjectsRepository, *sql.DB) {
+func newFileRepoWithBusyTimeout(t *testing.T, timeoutMS int) (*ProjectsRepository, *sql.DB) {
 	t.Helper()
 
 	dbPath := filepath.Join(t.TempDir(), "projects.db")
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := sql.Open("sqlite", busyDSN(dbPath, timeoutMS))
 	if err != nil {
 		t.Fatalf("открыть файловую sqlite: %v", err)
 	}
 	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(4)
 	t.Cleanup(func() {
 		_ = db.Close()
 	})
@@ -687,7 +688,7 @@ func TestProjectsSearchNoLimit(t *testing.T) {
 	}
 }
 
-func TestQueriesReturnErrorOnClosedDB(t *testing.T) {
+func TestListPagedAndSearchReturnErrorOnClosedDB(t *testing.T) {
 	t.Run("ListPaged", func(t *testing.T) {
 		db := testdb.New(t)
 		r := New(db)
@@ -1147,7 +1148,7 @@ func TestLinkTaskTouchesUpdatedAt(t *testing.T) {
 }
 
 func TestConcurrentBusyMapsToConflict(t *testing.T) {
-	r, db := newFileRepo(t)
+	r, db := newFileRepoWithBusyTimeout(t, 50)
 	projectID := createProject(t, r, "проект")
 	taskID := seedTask(t, db, 0, 0, false)
 
@@ -1254,7 +1255,7 @@ func TestShortDSNBusyTimeoutMapsToConflict(t *testing.T) {
 }
 
 func TestConcurrentDetachDoesNotResurrectTask(t *testing.T) {
-	r, db := newFileRepo(t)
+	r, db := newFileRepoWithBusyTimeout(t, 5000)
 	projectID := createProject(t, r, "проект")
 	a := seedTask(t, db, 0, 0, false)
 	b := seedTask(t, db, 0, 0, false)

@@ -64,6 +64,20 @@ func assertErrorBody(t *testing.T, rec *httptest.ResponseRecorder, want string) 
 	}
 }
 
+func decodeErrorMessage(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+
+	body := decode[map[string]string](t, rec)
+	if len(body) != 1 {
+		t.Fatalf("тело ошибки = %v, ожидается одно поле error", body)
+	}
+	msg, ok := body["error"]
+	if !ok {
+		t.Fatalf("в теле нет ключа error: %v", body)
+	}
+	return msg
+}
+
 func getProjectVersion(t *testing.T, h http.Handler, id int64) string {
 	t.Helper()
 
@@ -140,7 +154,7 @@ func TestProjectsListBadQuery(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 	}
-	assertErrorBody(t, rec, projectsInvalidQueryMessage)
+	assertErrorBody(t, rec, "некорректные параметры запроса")
 }
 
 func TestProjectsCreate(t *testing.T) {
@@ -182,7 +196,7 @@ func TestProjectsCreate(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 			}
-			assertErrorBody(t, rec, projectsInvalidInputMessage)
+			assertErrorBody(t, rec, "некорректные данные проекта")
 		})
 	}
 
@@ -192,7 +206,7 @@ func TestProjectsCreate(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
-		assertErrorBody(t, rec, projectsInvalidBodyMessage)
+		assertErrorBody(t, rec, "некорректное тело запроса")
 	})
 }
 
@@ -216,7 +230,10 @@ func TestProjectsGetByID(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
-		assertErrorBody(t, rec, projectsNotFoundMessage)
+		msg := decodeErrorMessage(t, rec)
+		if msg != "проект не найден" || !strings.Contains(msg, "не найден") {
+			t.Fatalf("error = %q, ожидается %q с подстрокой %q", msg, "проект не найден", "не найден")
+		}
 	})
 }
 
@@ -346,7 +363,7 @@ func TestProjectsUpdate(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
-		assertErrorBody(t, rec, projectsInvalidIDMessage)
+		assertErrorBody(t, rec, "некорректный идентификатор проекта")
 	})
 
 	t.Run("не найден", func(t *testing.T) {
@@ -355,7 +372,10 @@ func TestProjectsUpdate(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
-		assertErrorBody(t, rec, projectsNotFoundMessage)
+		msg := decodeErrorMessage(t, rec)
+		if msg != "проект не найден" || !strings.Contains(msg, "не найден") {
+			t.Fatalf("error = %q, ожидается %q с подстрокой %q", msg, "проект не найден", "не найден")
+		}
 	})
 }
 
@@ -370,7 +390,7 @@ func TestProjectsInternalErrorBody(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
 	}
-	assertErrorBody(t, rec, internalErrorMessage)
+	assertErrorBody(t, rec, "internal error")
 }
 
 func TestProjectsReplaceTasks(t *testing.T) {
@@ -577,7 +597,7 @@ func TestProjectsReplaceTasks(t *testing.T) {
 		if body := rec.Body.String(); strings.Contains(body, "SQLITE") || strings.Contains(body, "UNIQUE") || strings.Contains(body, "projects: conflict") {
 			t.Fatalf("неожиданное тело конфликта: %s", body)
 		}
-		assertErrorBody(t, rec, projectsConflictMessage)
+		assertErrorBody(t, rec, "конфликт версий проекта")
 		if countProjectTaskLinks(t, db, id) != 2 {
 			t.Fatalf("связей = %d, ожидается 2", countProjectTaskLinks(t, db, id))
 		}
@@ -682,7 +702,7 @@ func TestProjectsCombinedUpdate(t *testing.T) {
 		if body := rec.Body.String(); strings.Contains(body, "SQLITE") || strings.Contains(body, "UNIQUE") || strings.Contains(body, "projects: conflict") {
 			t.Fatalf("неожиданное тело конфликта: %s", body)
 		}
-		assertErrorBody(t, rec, projectsConflictMessage)
+		assertErrorBody(t, rec, "конфликт версий проекта")
 		var name, description string
 		if err := db.QueryRow("SELECT name, description FROM projects WHERE id = ?", id).Scan(&name, &description); err != nil {
 			t.Fatalf("прочитать проект: %v", err)
@@ -721,7 +741,7 @@ func TestProjectsCombinedUpdate(t *testing.T) {
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
 		}
-		assertErrorBody(t, rec, projectsConflictMessage)
+		assertErrorBody(t, rec, "конфликт версий проекта")
 		var name string
 		if err := db.QueryRow("SELECT name FROM projects WHERE id = ?", id).Scan(&name); err != nil {
 			t.Fatalf("прочитать имя: %v", err)
