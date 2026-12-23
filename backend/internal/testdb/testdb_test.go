@@ -135,3 +135,40 @@ func TestMigrationsDirResolves(t *testing.T) {
 	}
 	maxMigrationVersion(t, dir)
 }
+
+func TestApplyMigrationsIsIdempotent(t *testing.T) {
+	db := New(t)
+
+	var versionBefore int
+	var dirtyBefore bool
+	if err := db.QueryRow("SELECT version, dirty FROM schema_migrations LIMIT 1").Scan(&versionBefore, &dirtyBefore); err != nil {
+		t.Fatalf("прочитать версию до повтора: %v", err)
+	}
+	if dirtyBefore {
+		t.Fatal("схема миграций помечена dirty до повтора")
+	}
+
+	if err := applyMigrations(db); err != nil {
+		t.Fatalf("повторное применение миграций: %v", err)
+	}
+
+	var versionAfter int
+	var dirtyAfter bool
+	if err := db.QueryRow("SELECT version, dirty FROM schema_migrations LIMIT 1").Scan(&versionAfter, &dirtyAfter); err != nil {
+		t.Fatalf("прочитать версию после повтора: %v", err)
+	}
+	if dirtyAfter {
+		t.Fatal("схема миграций помечена dirty после повтора")
+	}
+	if versionAfter != versionBefore {
+		t.Fatalf("версия миграций изменилась: %d -> %d", versionBefore, versionAfter)
+	}
+
+	dir, err := migrationsDir()
+	if err != nil {
+		t.Fatalf("получить каталог миграций: %v", err)
+	}
+	if want := maxMigrationVersion(t, dir); versionAfter != want {
+		t.Fatalf("версия миграций = %d, ожидается %d", versionAfter, want)
+	}
+}

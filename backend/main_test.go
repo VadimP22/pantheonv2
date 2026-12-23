@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-migrate/migrate/v4"
 	"golang.org/x/crypto/bcrypt"
 
 	"backend/internal/testdb"
@@ -46,6 +50,8 @@ func apiRoutes() []apiRoute {
 		{http.MethodGet, "/api/projects", true, ""},
 		{http.MethodPost, "/api/projects", true, "{}"},
 		{http.MethodGet, "/api/projects/1", true, ""},
+		{http.MethodPut, "/api/projects/1", true, "{}"},
+		{http.MethodPut, "/api/projects/1/tasks", true, "{}"},
 		{http.MethodPost, "/api/itemcompletions", true, "{}"},
 		{http.MethodGet, "/api/loc/ru/minecraft:stick", true, ""},
 		{http.MethodGet, "/api/tasks", true, ""},
@@ -67,6 +73,7 @@ func apiRoutes() []apiRoute {
 		{http.MethodGet, "/api/announcements/1", true, ""},
 		{http.MethodPut, "/api/announcements/1", true, "{}"},
 		{http.MethodDelete, "/api/announcements/1", true, ""},
+		{http.MethodPost, "/api/globalsearch", true, "{}"},
 
 		{http.MethodPost, "/api/auth/login", false, "{}"},
 		{http.MethodPost, "/api/auth/logout", false, ""},
@@ -812,4 +819,74 @@ func TestAdminseedRunConcurrent(t *testing.T) {
 			t.Fatal("данные администратора изменились после повторного запуска")
 		}
 	})
+}
+
+func TestBuildHandlerUsesDataDirForMarkdownFiles(t *testing.T) {
+	db := testdb.New(t)
+	dir := t.TempDir()
+	h := buildHandler(db, dir)
+	seedAdmin(t, db)
+	cookie := loginCookie(t, h)
+
+	const content = "# data dir"
+	body, err := json.Marshal(map[string]string{"content": content})
+	if err != nil {
+		t.Fatalf("сериализовать тело запроса: %v", err)
+	}
+
+	rec := doReq(t, h, http.MethodPost, "/api/markdownfiles", string(body), cookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("статус = %d, ожидается %d: %s", rec.Code, http.StatusCreated, rec.Body.String())
+	}
+
+	sum := sha256.Sum256([]byte(content))
+	hash := hex.EncodeToString(sum[:])
+	path := filepath.Join(dir, hash+".md")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("прочитать файл %q: %v", path, err)
+	}
+	if string(data) != content {
+		t.Fatalf("содержимое файла = %q, ожидается %q", string(data), content)
+	}
+}
+
+func TestMigrateDatabaseRejectsDirtySchema(t *testing.T) {
+	db := newProductionFixture(t)
+
+	var version int
+	var dirty bool
+	if err := db.QueryRow("SELECT version, dirty FROM schema_migrations LIMIT 1").Scan(&version, &dirty); err != nil {
+		t.Fatalf("прочитать версию миграций: %v", err)
+	}
+	if dirty {
+		t.Fatal("схема миграций помечена dirty до проверки")
+	}
+	if _, err := db.Exec("UPDATE schema_migrations SET dirty = 1"); err != nil {
+		t.Fatalf("выставить dirty=1: %v", err)
+	}
+
+	_, _, err := migrateDatabase(db)
+	if err == nil {
+		t.Fatal("migrateDatabase: ожидалась ошибка dirty-схемы")
+	}
+	var dirtyErr migrate.ErrDirty
+	if !errors.As(err, &dirtyErr) {
+		t.Fatalf("ошибка = %v, ожидается migrate.ErrDirty", err)
+	}
+	if dirtyErr.Version != version {
+		t.Fatalf("версия в ErrDirty = %d, ожидается %d", dirtyErr.Version, version)
+	}
+
+	var afterVersion int
+	var afterDirty bool
+	if err := db.QueryRow("SELECT version, dirty FROM schema_migrations LIMIT 1").Scan(&afterVersion, &afterDirty); err != nil {
+		t.Fatalf("прочитать состояние после ошибки: %v", err)
+	}
+	if afterVersion != version {
+		t.Fatalf("версия изменилась: %d -> %d", version, afterVersion)
+	}
+	if !afterDirty {
+		t.Fatal("флаг dirty сброшен после ошибки")
+	}
 }
