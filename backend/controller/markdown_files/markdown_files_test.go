@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -223,13 +224,18 @@ func TestMarkdownGetRepairsLegacyRow(t *testing.T) {
 
 func TestWriteServiceError(t *testing.T) {
 	tests := []struct {
-		name string
-		err  error
-		want int
+		name        string
+		err         error
+		wantStatus  int
+		wantMessage string
 	}{
-		{"не найдено", svc.ErrNotFound, http.StatusNotFound},
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
-		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
+		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "markdown-файл не найден"},
+		{"обёрнутое не найдено", fmt.Errorf("wrap: %w", svc.ErrNotFound), http.StatusNotFound, "markdown-файл не найден"},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "некорректные данные"},
+		{"обёрнутый невалидный ввод", fmt.Errorf("%w: detail", svc.ErrInvalidInput), http.StatusBadRequest, "некорректные данные"},
+		{"конфликт", svc.ErrConflict, http.StatusConflict, "конфликт изменений, повторите попытку"},
+		{"обёрнутый конфликт", fmt.Errorf("wrap: %w", svc.ErrConflict), http.StatusConflict, "конфликт изменений, повторите попытку"},
+		{"непредвиденная", errors.New("boom: markdown_files: secret sql"), http.StatusInternalServerError, "internal error"},
 	}
 
 	for _, tc := range tests {
@@ -237,12 +243,15 @@ func TestWriteServiceError(t *testing.T) {
 			rec := httptest.NewRecorder()
 			writeServiceError(rec, tc.err)
 
-			if rec.Code != tc.want {
-				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.wantStatus)
 			}
 			body := decode[map[string]string](t, rec)
-			if _, ok := body["error"]; !ok {
-				t.Fatalf("в теле нет ключа error: %v", body)
+			if len(body) != 1 || body["error"] != tc.wantMessage {
+				t.Fatalf("тело = %v, ожидается error=%q", body, tc.wantMessage)
+			}
+			if strings.Contains(body["error"], "boom") || strings.Contains(body["error"], "markdown_files:") || strings.Contains(body["error"], "secret") {
+				t.Fatalf("в ответе утечка внутренних деталей: %q", body["error"])
 			}
 		})
 	}

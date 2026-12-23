@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	model "backend/model/announcements"
+	markmodel "backend/model/markdown_files"
 	repo "backend/repository/announcements"
 	markrepo "backend/repository/markdown_files"
 )
@@ -16,6 +18,7 @@ import (
 var (
 	ErrNotFound     = errors.New("announcements: not found")
 	ErrInvalidInput = errors.New("announcements: invalid input")
+	ErrConflict     = errors.New("announcements: conflict")
 )
 
 type AnnouncementService struct {
@@ -28,7 +31,11 @@ func New(r *repo.AnnouncementRepository, markdown *markrepo.MarkdownFileReposito
 }
 
 func (s *AnnouncementService) List() ([]model.Announcement, error) {
-	return s.repo.List()
+	items, err := s.repo.List()
+	if err != nil {
+		return nil, mapConflict(err)
+	}
+	return items, nil
 }
 
 type AnnouncementWithContent struct {
@@ -39,7 +46,7 @@ type AnnouncementWithContent struct {
 func (s *AnnouncementService) ListWithContent() ([]AnnouncementWithContent, error) {
 	items, err := s.repo.List()
 	if err != nil {
-		return nil, err
+		return nil, mapConflict(err)
 	}
 	out := make([]AnnouncementWithContent, len(items))
 	if len(items) == 0 {
@@ -51,7 +58,7 @@ func (s *AnnouncementService) ListWithContent() ([]AnnouncementWithContent, erro
 	}
 	contents, err := s.markdown.GetContentsByIDs(ids)
 	if err != nil {
-		return nil, fmt.Errorf("list announcement contents: %w", err)
+		return nil, fmt.Errorf("list announcement contents: %w", mapConflict(err))
 	}
 	for i, item := range items {
 		var content *string
@@ -70,7 +77,7 @@ func (s *AnnouncementService) GetByID(id int64) (model.Announcement, error) {
 		if errors.Is(err, sql.ErrNoRows) {
 			return model.Announcement{}, ErrNotFound
 		}
-		return model.Announcement{}, fmt.Errorf("get announcement by id %d: %w", id, err)
+		return model.Announcement{}, fmt.Errorf("get announcement by id %d: %w", id, mapConflict(err))
 	}
 	return *a, nil
 }
@@ -99,7 +106,7 @@ func (s *AnnouncementService) Create(in model.CreateAnnouncementInput) (model.An
 		})
 	})
 	if err != nil {
-		return model.Announcement{}, err
+		return model.Announcement{}, mapConflict(err)
 	}
 	return result, nil
 }
@@ -107,6 +114,9 @@ func (s *AnnouncementService) Create(in model.CreateAnnouncementInput) (model.An
 func (s *AnnouncementService) CreateWithMarkdownContent(title, description, content string) (model.Announcement, error) {
 	if strings.TrimSpace(title) == "" {
 		return model.Announcement{}, fmt.Errorf("%w: title is required", ErrInvalidInput)
+	}
+	if err := validateContent(content); err != nil {
+		return model.Announcement{}, err
 	}
 
 	hash := sha256Hex(content)
@@ -158,7 +168,7 @@ func (s *AnnouncementService) CreateWithMarkdownContent(title, description, cont
 		return nil
 	})
 	if err != nil {
-		return model.Announcement{}, err
+		return model.Announcement{}, mapConflict(err)
 	}
 	return result, nil
 }
@@ -167,11 +177,17 @@ func (s *AnnouncementService) Update(id int64, in model.UpdateAnnouncementInput)
 	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
 		return model.Announcement{}, fmt.Errorf("%w: title is required", ErrInvalidInput)
 	}
+	if in.Title == nil && in.Description == nil && in.MarkdownFileID == nil {
+		return model.Announcement{}, ErrInvalidInput
+	}
 
 	var result model.Announcement
 	err := s.markdown.WithWriteLock(func(lm *markrepo.LockedMarkdownFileRepository) error {
-		return s.repo.WithTx(func(tx *sql.Tx) error {
-			updated, err := s.repo.UpdateTx(tx, id, in)
+		var cleanupHash string
+		err := s.repo.WithTx(func(tx *sql.Tx) error {
+			cleanupHash = ""
+			updated, hash, err := s.repo.UpdateTx(tx, id, in)
+			cleanupHash = hash
 			switch {
 			case errors.Is(err, repo.ErrNoUpdateFields):
 				return ErrInvalidInput
@@ -193,22 +209,70 @@ func (s *AnnouncementService) Update(id int64, in model.UpdateAnnouncementInput)
 			result = *a
 			return nil
 		})
+		if err != nil {
+			return err
+		}
+		if cleanupHash != "" {
+			if cleanupErr := lm.RemoveFileIfUnreferenced(cleanupHash); cleanupErr != nil {
+				log.Printf("cleanup announcement %d old markdown file %q: %v", id, cleanupHash, cleanupErr)
+			}
+		}
+		return nil
 	})
 	if err != nil {
-		return model.Announcement{}, err
+		return model.Announcement{}, mapConflict(err)
 	}
 	return result, nil
 }
 
 func (s *AnnouncementService) Delete(id int64) error {
-	ok, err := s.repo.Delete(id)
+	var deleted bool
+	var cleanupHash string
+	err := s.markdown.WithWriteLock(func(lm *markrepo.LockedMarkdownFileRepository) error {
+		deleted = false
+		cleanupHash = ""
+		err := s.repo.WithTx(func(tx *sql.Tx) error {
+			deleted = false
+			cleanupHash = ""
+			ok, hash, err := s.repo.DeleteTx(tx, id)
+			if err != nil {
+				return err
+			}
+			deleted = ok
+			cleanupHash = hash
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if deleted && cleanupHash != "" {
+			if cleanupErr := lm.RemoveFileIfUnreferenced(cleanupHash); cleanupErr != nil {
+				log.Printf("cleanup announcement %d markdown file %q: %v", id, cleanupHash, cleanupErr)
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("delete announcement %d: %w", id, err)
+		return mapConflict(fmt.Errorf("delete announcement %d: %w", id, err))
 	}
-	if !ok {
+	if !deleted {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func validateContent(content string) error {
+	if len(content) > markmodel.MaxContentBytes {
+		return fmt.Errorf("%w: содержимое превышает допустимый размер %d байт", ErrInvalidInput, markmodel.MaxContentBytes)
+	}
+	return nil
+}
+
+func mapConflict(err error) error {
+	if errors.Is(err, repo.ErrConflict) || errors.Is(err, markrepo.ErrConflict) {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	return err
 }
 
 func sha256Hex(s string) string {

@@ -269,7 +269,7 @@ func TestGetByIDNotFound(t *testing.T) {
 }
 
 func TestDelete(t *testing.T) {
-	svc, mrepo := newEnv(t)
+	svc, mrepo, db, dir := newEnvWithDB(t)
 	mdID := seedMarkdown(t, mrepo)
 
 	created, err := svc.Create(model.CreateAnnouncementInput{Title: "t", MarkdownFileID: mdID})
@@ -282,6 +282,16 @@ func TestDelete(t *testing.T) {
 	}
 	if _, err := svc.GetByID(created.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("после Delete GetByID: ожидалась ErrNotFound, получено %v", err)
+	}
+	var markdownCount int
+	if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", mdID).Scan(&markdownCount); err != nil {
+		t.Fatalf("посчитать markdown_files: %v", err)
+	}
+	if markdownCount != 0 {
+		t.Fatalf("строк markdown_files = %d, ожидается 0", markdownCount)
+	}
+	if entries := dirEntries(t, dir); len(entries) != 0 {
+		t.Fatalf("остались файлы после Delete: %v", entries)
 	}
 	if err := svc.Delete(999); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Delete отсутствующего: ожидалась ErrNotFound, получено %v", err)

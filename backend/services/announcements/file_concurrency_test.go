@@ -23,7 +23,7 @@ func openFileBackedEnv(t *testing.T) (*sql.DB, *markrepo.MarkdownFileRepository,
 	dbPath := filepath.Join(baseDir, "concurrency.db")
 	dataDir := filepath.Join(baseDir, "data")
 
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate")
 	if err != nil {
 		t.Fatalf("открыть файловую БД: %v", err)
 	}
@@ -327,17 +327,24 @@ func TestFileBackedConcurrentReadWrite(t *testing.T) {
 	}
 
 	expectedFiles := make(map[string]struct{})
-	addExpectedFile := func(content string) {
-		expectedFiles[sha256Hex(content)+".md"] = struct{}{}
+	hashRows, err := db.Query("SELECT DISTINCT file_hash FROM markdown_files")
+	if err != nil {
+		t.Fatalf("прочитать хэши markdown_files: %v", err)
 	}
-	for _, content := range versions {
-		addExpectedFile(content)
+	for hashRows.Next() {
+		var fileHash string
+		if err := hashRows.Scan(&fileHash); err != nil {
+			_ = hashRows.Close()
+			t.Fatalf("scan file_hash: %v", err)
+		}
+		expectedFiles[fileHash+".md"] = struct{}{}
 	}
-	for _, content := range createdContents {
-		addExpectedFile(content)
+	if err := hashRows.Err(); err != nil {
+		_ = hashRows.Close()
+		t.Fatalf("итерация file_hash: %v", err)
 	}
-	for _, content := range atomicContents {
-		addExpectedFile(content)
+	if err := hashRows.Close(); err != nil {
+		t.Fatalf("закрыть file_hash rows: %v", err)
 	}
 
 	entries, err := os.ReadDir(dataDir)
@@ -633,17 +640,24 @@ func TestFileBackedConcurrentUnrelatedWriter(t *testing.T) {
 	}
 
 	expectedFiles := make(map[string]struct{})
-	addExpectedFile := func(content string) {
-		expectedFiles[sha256Hex(content)+".md"] = struct{}{}
+	hashRows, err := db.Query("SELECT DISTINCT file_hash FROM markdown_files")
+	if err != nil {
+		t.Fatalf("прочитать хэши markdown_files: %v", err)
 	}
-	for _, content := range versions {
-		addExpectedFile(content)
+	for hashRows.Next() {
+		var fileHash string
+		if err := hashRows.Scan(&fileHash); err != nil {
+			_ = hashRows.Close()
+			t.Fatalf("scan file_hash: %v", err)
+		}
+		expectedFiles[fileHash+".md"] = struct{}{}
 	}
-	for _, content := range createdContents {
-		addExpectedFile(content)
+	if err := hashRows.Err(); err != nil {
+		_ = hashRows.Close()
+		t.Fatalf("итерация file_hash: %v", err)
 	}
-	for _, content := range atomicContents {
-		addExpectedFile(content)
+	if err := hashRows.Close(); err != nil {
+		t.Fatalf("закрыть file_hash rows: %v", err)
 	}
 	entries, err := os.ReadDir(dataDir)
 	if err != nil {

@@ -27,10 +27,10 @@ func hashHex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func seedMarkdownFile(t *testing.T, db *sql.DB, content string) int64 {
+func seedMarkdownFileByHash(t *testing.T, db *sql.DB, fileHash string) int64 {
 	t.Helper()
 
-	res, err := db.Exec("INSERT INTO markdown_files (file_hash) VALUES (?)", hashHex(content))
+	res, err := db.Exec("INSERT INTO markdown_files (file_hash) VALUES (?)", fileHash)
 	if err != nil {
 		t.Fatalf("вставить markdown-файл: %v", err)
 	}
@@ -39,6 +39,12 @@ func seedMarkdownFile(t *testing.T, db *sql.DB, content string) int64 {
 		t.Fatalf("получить id markdown-файла: %v", err)
 	}
 	return id
+}
+
+func seedMarkdownFile(t *testing.T, db *sql.DB, content string) int64 {
+	t.Helper()
+
+	return seedMarkdownFileByHash(t, db, hashHex(content))
 }
 
 func TestCreateAndGetByID(t *testing.T) {
@@ -171,33 +177,275 @@ func TestUpdate(t *testing.T) {
 }
 
 func TestDelete(t *testing.T) {
-	r, db := newRepo(t)
-	markdownID := seedMarkdownFile(t, db, "содержимое")
+	t.Run("удаляет объявление и неиспользуемый markdown", func(t *testing.T) {
+		r, db := newRepo(t)
+		markdownID := seedMarkdownFile(t, db, "содержимое")
 
-	id, err := r.Create(model.CreateAnnouncementInput{Title: "объявление", MarkdownFileID: markdownID})
+		id, err := r.Create(model.CreateAnnouncementInput{Title: "объявление", MarkdownFileID: markdownID})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+
+		ok, err := r.Delete(id)
+		if err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		if !ok {
+			t.Fatal("Delete вернул false")
+		}
+		if _, err := r.GetByID(id); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("после удаления: err = %v, ожидается sql.ErrNoRows", err)
+		}
+		var markdownCount int
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", markdownID).Scan(&markdownCount); err != nil {
+			t.Fatalf("посчитать markdown_files: %v", err)
+		}
+		if markdownCount != 0 {
+			t.Fatalf("строк markdown_files = %d, ожидается 0", markdownCount)
+		}
+
+		ok, err = r.Delete(id)
+		if err != nil {
+			t.Fatalf("повторный Delete: %v", err)
+		}
+		if ok {
+			t.Fatal("повторный Delete вернул true")
+		}
+	})
+
+	t.Run("общая ссылка сохраняет markdown", func(t *testing.T) {
+		r, db := newRepo(t)
+		markdownID := seedMarkdownFile(t, db, "общая ссылка")
+		first, err := r.Create(model.CreateAnnouncementInput{Title: "первое", MarkdownFileID: markdownID})
+		if err != nil {
+			t.Fatalf("Create первого: %v", err)
+		}
+		second, err := r.Create(model.CreateAnnouncementInput{Title: "второе", MarkdownFileID: markdownID})
+		if err != nil {
+			t.Fatalf("Create второго: %v", err)
+		}
+
+		if ok, err := r.Delete(first); err != nil || !ok {
+			t.Fatalf("Delete первого: ok=%v err=%v", ok, err)
+		}
+		var markdownCount int
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", markdownID).Scan(&markdownCount); err != nil {
+			t.Fatalf("посчитать markdown_files: %v", err)
+		}
+		if markdownCount != 1 {
+			t.Fatalf("строк markdown_files = %d, ожидается 1", markdownCount)
+		}
+
+		if ok, err := r.Delete(second); err != nil || !ok {
+			t.Fatalf("Delete второго: ok=%v err=%v", ok, err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", markdownID).Scan(&markdownCount); err != nil {
+			t.Fatalf("посчитать markdown_files после второго удаления: %v", err)
+		}
+		if markdownCount != 0 {
+			t.Fatalf("строк markdown_files после второго удаления = %d, ожидается 0", markdownCount)
+		}
+	})
+
+	t.Run("общий хэш сохраняет строку-соседа", func(t *testing.T) {
+		r, db := newRepo(t)
+		sharedHash := hashHex("общее содержимое")
+		firstMarkdown := seedMarkdownFileByHash(t, db, sharedHash)
+		secondMarkdown := seedMarkdownFileByHash(t, db, sharedHash)
+		first, err := r.Create(model.CreateAnnouncementInput{Title: "первое", MarkdownFileID: firstMarkdown})
+		if err != nil {
+			t.Fatalf("Create первого: %v", err)
+		}
+		second, err := r.Create(model.CreateAnnouncementInput{Title: "второе", MarkdownFileID: secondMarkdown})
+		if err != nil {
+			t.Fatalf("Create второго: %v", err)
+		}
+
+		if ok, err := r.Delete(first); err != nil || !ok {
+			t.Fatalf("Delete первого: ok=%v err=%v", ok, err)
+		}
+		var firstCount, secondCount int
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", firstMarkdown).Scan(&firstCount); err != nil {
+			t.Fatalf("посчитать первую строку: %v", err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", secondMarkdown).Scan(&secondCount); err != nil {
+			t.Fatalf("посчитать вторую строку: %v", err)
+		}
+		if firstCount != 0 || secondCount != 1 {
+			t.Fatalf("markdown_files: first=%d second=%d, ожидается 0 и 1", firstCount, secondCount)
+		}
+
+		if ok, err := r.Delete(second); err != nil || !ok {
+			t.Fatalf("Delete второго: ok=%v err=%v", ok, err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", secondMarkdown).Scan(&secondCount); err != nil {
+			t.Fatalf("посчитать вторую строку после удаления: %v", err)
+		}
+		if secondCount != 0 {
+			t.Fatalf("вторая строка markdown_files осталась: %d", secondCount)
+		}
+	})
+}
+
+func TestDeleteTxReturnsCleanupHash(t *testing.T) {
+	r, db := newRepo(t)
+	markdownID := seedMarkdownFile(t, db, "удаляемый")
+	announcementID, err := r.Create(model.CreateAnnouncementInput{Title: "объявление", MarkdownFileID: markdownID})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 
-	ok, err := r.Delete(id)
-	if err != nil {
-		t.Fatalf("Delete: %v", err)
+	var (
+		deleted     bool
+		cleanupHash string
+	)
+	if err := r.WithTx(func(tx *sql.Tx) error {
+		var txErr error
+		deleted, cleanupHash, txErr = r.DeleteTx(tx, announcementID)
+		return txErr
+	}); err != nil {
+		t.Fatalf("WithTx DeleteTx: %v", err)
 	}
-	if !ok {
-		t.Fatal("Delete вернул false")
+	if !deleted {
+		t.Fatal("DeleteTx вернул deleted=false")
 	}
+	if cleanupHash != hashHex("удаляемый") {
+		t.Fatalf("cleanupHash = %q, ожидается %q", cleanupHash, hashHex("удаляемый"))
+	}
+}
 
-	if _, err := r.GetByID(id); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("после удаления: err = %v, ожидается sql.ErrNoRows", err)
-	}
+func TestUpdateMarkdownCleanup(t *testing.T) {
+	t.Run("смена markdown удаляет старую строку", func(t *testing.T) {
+		r, db := newRepo(t)
+		firstMarkdown := seedMarkdownFile(t, db, "первый")
+		secondMarkdown := seedMarkdownFile(t, db, "второй")
+		id, err := r.Create(model.CreateAnnouncementInput{Title: "t", MarkdownFileID: firstMarkdown})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
 
-	ok, err = r.Delete(id)
-	if err != nil {
-		t.Fatalf("повторный Delete: %v", err)
-	}
-	if ok {
-		t.Fatal("повторный Delete вернул true")
-	}
+		ok, err := r.Update(id, model.UpdateAnnouncementInput{MarkdownFileID: ptr(secondMarkdown)})
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if !ok {
+			t.Fatal("Update вернул false")
+		}
+		got, err := r.GetByID(id)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.MarkdownFileID != secondMarkdown {
+			t.Fatalf("MarkdownFileID = %d, ожидается %d", got.MarkdownFileID, secondMarkdown)
+		}
+		var firstCount, secondCount int
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", firstMarkdown).Scan(&firstCount); err != nil {
+			t.Fatalf("посчитать первый markdown: %v", err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", secondMarkdown).Scan(&secondCount); err != nil {
+			t.Fatalf("посчитать второй markdown: %v", err)
+		}
+		if firstCount != 0 || secondCount != 1 {
+			t.Fatalf("markdown_files: first=%d second=%d, ожидается 0 и 1", firstCount, secondCount)
+		}
+	})
+
+	t.Run("общая ссылка сохраняет старую строку", func(t *testing.T) {
+		r, db := newRepo(t)
+		firstMarkdown := seedMarkdownFile(t, db, "первый")
+		secondMarkdown := seedMarkdownFile(t, db, "второй")
+		first, err := r.Create(model.CreateAnnouncementInput{Title: "первое", MarkdownFileID: firstMarkdown})
+		if err != nil {
+			t.Fatalf("Create первого: %v", err)
+		}
+		if _, err := r.Create(model.CreateAnnouncementInput{Title: "второе", MarkdownFileID: firstMarkdown}); err != nil {
+			t.Fatalf("Create второго: %v", err)
+		}
+
+		ok, err := r.Update(first, model.UpdateAnnouncementInput{MarkdownFileID: ptr(secondMarkdown)})
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if !ok {
+			t.Fatal("Update вернул false")
+		}
+		var firstCount int
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", firstMarkdown).Scan(&firstCount); err != nil {
+			t.Fatalf("посчитать старый markdown: %v", err)
+		}
+		if firstCount != 1 {
+			t.Fatalf("старая строка markdown_files удалена при общей ссылке: %d", firstCount)
+		}
+	})
+
+	t.Run("общий хэш сохраняет строку-соседа", func(t *testing.T) {
+		r, db := newRepo(t)
+		sharedHash := hashHex("общий")
+		firstMarkdown := seedMarkdownFileByHash(t, db, sharedHash)
+		neighborMarkdown := seedMarkdownFileByHash(t, db, sharedHash)
+		secondMarkdown := seedMarkdownFile(t, db, "второй")
+		id, err := r.Create(model.CreateAnnouncementInput{Title: "t", MarkdownFileID: firstMarkdown})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+
+		ok, err := r.Update(id, model.UpdateAnnouncementInput{MarkdownFileID: ptr(secondMarkdown)})
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if !ok {
+			t.Fatal("Update вернул false")
+		}
+		var firstCount, neighborCount int
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", firstMarkdown).Scan(&firstCount); err != nil {
+			t.Fatalf("посчитать первую строку: %v", err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", neighborMarkdown).Scan(&neighborCount); err != nil {
+			t.Fatalf("посчитать строку-соседа: %v", err)
+		}
+		if firstCount != 0 || neighborCount != 1 {
+			t.Fatalf("markdown_files: first=%d neighbor=%d, ожидается 0 и 1", firstCount, neighborCount)
+		}
+	})
+
+	t.Run("UpdateTx возвращает cleanup hash", func(t *testing.T) {
+		r, db := newRepo(t)
+		firstMarkdown := seedMarkdownFile(t, db, "первый")
+		secondMarkdown := seedMarkdownFile(t, db, "второй")
+		id, err := r.Create(model.CreateAnnouncementInput{Title: "t", MarkdownFileID: firstMarkdown})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+
+		var (
+			updated     bool
+			cleanupHash string
+		)
+		if err := r.WithTx(func(tx *sql.Tx) error {
+			var txErr error
+			updated, cleanupHash, txErr = r.UpdateTx(tx, id, model.UpdateAnnouncementInput{MarkdownFileID: ptr(secondMarkdown)})
+			return txErr
+		}); err != nil {
+			t.Fatalf("WithTx UpdateTx: %v", err)
+		}
+		if !updated {
+			t.Fatal("UpdateTx вернул false")
+		}
+		if cleanupHash != hashHex("первый") {
+			t.Fatalf("cleanupHash = %q, ожидается %q", cleanupHash, hashHex("первый"))
+		}
+
+		if err := r.WithTx(func(tx *sql.Tx) error {
+			var txErr error
+			updated, cleanupHash, txErr = r.UpdateTx(tx, id, model.UpdateAnnouncementInput{MarkdownFileID: ptr(secondMarkdown)})
+			return txErr
+		}); err != nil {
+			t.Fatalf("WithTx UpdateTx без смены: %v", err)
+		}
+		if !updated || cleanupHash != "" {
+			t.Fatalf("UpdateTx без смены: updated=%v cleanupHash=%q", updated, cleanupHash)
+		}
+	})
 }
 
 func TestCreateMissingMarkdown(t *testing.T) {
