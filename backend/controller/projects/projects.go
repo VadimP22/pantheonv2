@@ -27,8 +27,16 @@ const (
 	internalErrorMessage        = "internal error"
 )
 
+type projectsService interface {
+	ListPaged(limit, offset int, query string) ([]*model.Project, error)
+	Count(query string) (int64, error)
+	CreateWithVersion(in model.CreateProjectInput) (model.Project, string, error)
+	GetByIDWithVersion(id int64) (model.Project, string, error)
+	Save(id int64, fields model.UpdateProjectInput, taskIDs *[]int64, expectedVersion *string) (model.Project, string, error)
+}
+
 type ProjectsController struct {
-	svc *svcprojects.ProjectsService
+	svc projectsService
 }
 
 func New(s *svcprojects.ProjectsService) *ProjectsController {

@@ -1,5 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { listTasks } from './tasks.ts'
+import { listTasks, updateTask } from './tasks.ts'
+
+const taskResponse = {
+  id: 5,
+  name: 'Задача',
+  description: '',
+  icon_item_name: 'minecraft:stick',
+  is_checkbox: true,
+  done: true,
+  deleted: false,
+  item_id: '',
+  item_count: 0,
+  target_item_count: 0,
+}
 
 const emptyPage = {
   items: [],
@@ -39,5 +52,29 @@ describe('listTasks', () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(emptyPage), { status: 200 }))
     await listTasks({ page: 3, pageSize: 10, mine: false })
     expect(fetch).toHaveBeenCalledWith('/api/tasks?page=3&page_size=10', undefined)
+  })
+})
+
+describe('updateTask', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('отправляет PUT с JSON-телом', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify(taskResponse), { status: 200 }),
+    )
+    const input = { done: true, project_id: 0 }
+    const result = await updateTask(5, input)
+    expect(fetch).toHaveBeenCalledWith('/api/tasks/5', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+    expect(result).toEqual(taskResponse)
   })
 })

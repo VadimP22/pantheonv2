@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 	"backend/dto"
 	"backend/internal/testdb"
+	model "backend/model/projects"
 	repo "backend/repository/projects"
 	svc "backend/services/projects"
 )
@@ -235,6 +237,108 @@ func TestProjectsGetByID(t *testing.T) {
 			t.Fatalf("error = %q, ожидается %q с подстрокой %q", msg, "проект не найден", "не найден")
 		}
 	})
+
+	t.Run("некорректный id", func(t *testing.T) {
+		mux, _ := newTestMux(t)
+		rec := do(t, mux, http.MethodGet, "/api/projects/abc", "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+}
+
+type fakeProjectsService struct {
+	projects       []*model.Project
+	countErr       error
+	listPagedCalls int
+	countCalls     int
+}
+
+func (f *fakeProjectsService) ListPaged(int, int, string) ([]*model.Project, error) {
+	f.listPagedCalls++
+	return f.projects, nil
+}
+
+func (f *fakeProjectsService) Count(string) (int64, error) {
+	f.countCalls++
+	return 0, f.countErr
+}
+
+func (f *fakeProjectsService) CreateWithVersion(model.CreateProjectInput) (model.Project, string, error) {
+	return model.Project{}, "", errors.New("unexpected create")
+}
+
+func (f *fakeProjectsService) GetByIDWithVersion(int64) (model.Project, string, error) {
+	return model.Project{}, "", errors.New("unexpected get")
+}
+
+func (f *fakeProjectsService) Save(int64, model.UpdateProjectInput, *[]int64, *string) (model.Project, string, error) {
+	return model.Project{}, "", errors.New("unexpected save")
+}
+
+func TestProjectsCountError(t *testing.T) {
+	fake := &fakeProjectsService{
+		projects: []*model.Project{{ID: 1, Name: "Проект"}},
+		countErr: errors.New("SQLITE error: boom"),
+	}
+	ctrl := &ProjectsController{svc: fake}
+	mux := http.NewServeMux()
+	ctrl.Register(mux)
+
+	rec := do(t, mux, http.MethodGet, "/api/projects", "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+	}
+	raw := rec.Body.String()
+	body := decode[map[string]string](t, rec)
+	if len(body) != 1 || body["error"] != "internal error" {
+		t.Fatalf("тело = %v, ожидается только internal error", body)
+	}
+	for _, forbidden := range []string{"SQLITE", "boom", "items"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("в теле найдено %q: %q", forbidden, raw)
+		}
+	}
+	if fake.listPagedCalls != 1 || fake.countCalls != 1 {
+		t.Fatalf("ListPaged=%d Count=%d, ожидается 1 и 1", fake.listPagedCalls, fake.countCalls)
+	}
+}
+
+func TestProjectsDatabaseErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		target string
+		body   string
+	}{
+		{"список", http.MethodGet, "/api/projects", ""},
+		{"создание", http.MethodPost, "/api/projects", `{"name":"Проект","priority":1}`},
+		{"получение", http.MethodGet, "/api/projects/1", ""},
+		{"обновление", http.MethodPut, "/api/projects/1", `{"description":"новое"}`},
+		{"замена задач", http.MethodPut, "/api/projects/1/tasks", `{"task_ids":[],"expected_version":"v"}`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, db := newTestMux(t)
+			if err := db.Close(); err != nil {
+				t.Fatalf("закрыть БД: %v", err)
+			}
+			rec := do(t, mux, tc.method, tc.target, tc.body)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+			}
+			raw := rec.Body.String()
+			body := decode[map[string]string](t, rec)
+			if len(body) != 1 || body["error"] != "internal error" {
+				t.Fatalf("тело = %v, ожидается только internal error", body)
+			}
+			lower := strings.ToLower(raw)
+			if strings.Contains(lower, "sql") || strings.Contains(lower, "closed") {
+				t.Fatalf("в теле утечка внутренней ошибки: %q", raw)
+			}
+		})
+	}
 }
 
 func TestWriteServiceError(t *testing.T) {
@@ -243,24 +347,31 @@ func TestWriteServiceError(t *testing.T) {
 		err         error
 		want        int
 		wantMessage string
+		forbidden   []string
 	}{
-		{"не найдено", svc.ErrNotFound, http.StatusNotFound, projectsNotFoundMessage},
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, projectsInvalidInputMessage},
-		{"конфликт", svc.ErrConflict, http.StatusConflict, projectsConflictMessage},
-		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, internalErrorMessage},
+		{"не найдено", svc.ErrNotFound, http.StatusNotFound, "проект не найден", nil},
+		{"обёрнутое не найдено", fmt.Errorf("%w: detail", svc.ErrNotFound), http.StatusNotFound, "проект не найден", []string{"detail", "projects:"}},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "некорректные данные проекта", nil},
+		{"обёрнутый невалидный ввод", fmt.Errorf("%w: detail", svc.ErrInvalidInput), http.StatusBadRequest, "некорректные данные проекта", []string{"detail", "projects:"}},
+		{"конфликт", svc.ErrConflict, http.StatusConflict, "конфликт версий проекта", nil},
+		{"обёрнутый конфликт", fmt.Errorf("%w: detail", svc.ErrConflict), http.StatusConflict, "конфликт версий проекта", []string{"detail", "projects:"}},
+		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, "internal error", []string{"boom"}},
+		{"sql-подобная", errors.New("SQLITE_ERROR: no such table: projects"), http.StatusInternalServerError, "internal error", []string{"SQLITE", "SQL", "no such table"}},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			writeServiceError(rec, tc.err)
-
 			if rec.Code != tc.want {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
 			}
+			raw := rec.Body.String()
 			assertErrorBody(t, rec, tc.wantMessage)
-			if tc.want == http.StatusInternalServerError && strings.Contains(rec.Body.String(), "boom") {
-				t.Fatalf("тело содержит исходную ошибку: %s", rec.Body.String())
+			for _, forbidden := range tc.forbidden {
+				if strings.Contains(raw, forbidden) {
+					t.Fatalf("в теле найдено %q: %q", forbidden, raw)
+				}
 			}
 		})
 	}

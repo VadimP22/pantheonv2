@@ -1,4 +1,5 @@
 import { AppCard } from '../../../shared/AppCard/ui/AppCard.tsx'
+import { AppMarkdown } from '../../../shared/AppMarkdown/ui/AppMarkdown.tsx'
 import { AppOverflowTitle } from '../../../shared/AppOverflowTitle/ui/AppOverflowTitle.tsx'
 import { AppText } from '../../../shared/AppText/ui/AppText.tsx'
 import type { AnnouncementDTO } from '../../../shared/generated/dto.ts'
@@ -10,24 +11,21 @@ export interface AnnouncementCardProps {
 }
 
 export function AnnouncementCard({ item }: AnnouncementCardProps) {
-  const needsContent = item.description.trim() === ''
+  const hasDescription = item.description.trim() !== ''
   const hasProvidedContent = item.content !== undefined
-  const { data } = useAnnouncementMarkdown(
-    item.markdown_file_id,
-    needsContent && !hasProvidedContent,
-  )
-  const preview = !needsContent
-    ? item.description
-    : hasProvidedContent
-      ? (item.content ?? '')
-      : (data?.content ?? '')
+  const { data } = useAnnouncementMarkdown(item.markdown_file_id, !hasProvidedContent)
+  const content = hasProvidedContent ? item.content : data?.content
+  const body = content !== undefined && content.trim() !== '' ? content : undefined
 
   return (
     <AppCard className={styles.root}>
       <AppOverflowTitle level={2} className={styles.title}>
         {item.title}
       </AppOverflowTitle>
-      <AppText className={styles.preview}>{preview}</AppText>
+      {hasDescription ? (
+        <AppText className={styles.description}>{item.description}</AppText>
+      ) : null}
+      {body !== undefined ? <AppMarkdown className={styles.body} content={body} /> : null}
     </AppCard>
   )
 }

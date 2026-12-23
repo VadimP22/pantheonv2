@@ -5,8 +5,8 @@ import TaskCard from '../../../entities/TaskComponents/ui/TaskCard.tsx'
 import AppPaginator from '../../../shared/AppPaginator/ui/AppPaginator.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import { useTasksViewStore } from '../../../features/Task/store/tasksViewStore.ts'
+import { useUpdateTask } from '../../../features/Task/hooks/useUpdateTask.ts'
 import { TASKS_PAGE_SIZE, useTasks } from '../hooks/useTasks.ts'
-import { useDeleteTask } from '../hooks/useDeleteTask.ts'
 import styles from './TasksList.module.css'
 
 export interface TasksListProps {
@@ -16,7 +16,7 @@ export interface TasksListProps {
 interface TaskCardItemProps {
   task: TaskDTO
   onDeposit: (taskId: number) => void
-  onComplete: (taskId: number) => void
+  onComplete: (task: TaskDTO) => void
 }
 
 const TaskCardItem = memo(function TaskCardItem({
@@ -25,8 +25,12 @@ const TaskCardItem = memo(function TaskCardItem({
   onComplete,
 }: TaskCardItemProps) {
   const handleDeposit = useCallback(() => onDeposit(task.id), [onDeposit, task.id])
-  const handleComplete = useCallback(() => onComplete(task.id), [onComplete, task.id])
+  const handleComplete = useCallback(() => onComplete(task), [onComplete, task])
   const hasStockpile = !task.is_checkbox && task.stockpile_id != null
+  const canToggleDone =
+    task.is_checkbox ||
+    (task.stockpile_id != null &&
+      (task.done || task.item_count >= task.target_item_count))
 
   return (
     <TaskCard
@@ -41,11 +45,7 @@ const TaskCardItem = memo(function TaskCardItem({
       stockpileName={task.stockpile_name}
       taskId={task.id}
       onDepositClick={hasStockpile ? handleDeposit : undefined}
-      onCompleteClick={
-        hasStockpile && task.item_count >= task.target_item_count
-          ? handleComplete
-          : undefined
-      }
+      onCompleteClick={canToggleDone ? handleComplete : undefined}
     />
   )
 })
@@ -53,14 +53,20 @@ const TaskCardItem = memo(function TaskCardItem({
 export function TasksList({ className }: TasksListProps) {
   const { tab, page, setPage } = useTasksViewStore()
   const navigate = useNavigate()
-  const { mutate: deleteTask } = useDeleteTask()
+  const { mutate: updateTask } = useUpdateTask()
   const handleDeposit = useCallback(
     (taskId: number) => navigate('/tasks/' + taskId + '/deposit'),
     [navigate],
   )
   const handleComplete = useCallback(
-    (taskId: number) => deleteTask(taskId),
-    [deleteTask],
+    (task: TaskDTO) => {
+      updateTask({
+        id: task.id,
+        input: { done: !task.done },
+        previousProjectId: task.project_id ?? null,
+      })
+    },
+    [updateTask],
   )
   const { data, isPending, isError, error } = useTasks({
     page,

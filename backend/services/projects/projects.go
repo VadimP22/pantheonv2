@@ -17,8 +17,20 @@ var (
 	ErrConflict     = errors.New("projects: conflict")
 )
 
+type projectsRepository interface {
+	CreateWithVersion(*model.CreateProjectInput) (string, error)
+	GetByIDWithVersion(int64) (*model.Project, string, error)
+	ListPaged(int, int, string) ([]*model.Project, error)
+	Count(string) (int64, error)
+	Search(string) ([]*model.Project, error)
+	Update(int64, model.UpdateProjectInput) (bool, error)
+	Save(int64, model.UpdateProjectInput, *[]int64, string) (*model.Project, string, error)
+	ReplaceTasks(int64, []int64) error
+	LinkTask(int64, int64) error
+}
+
 type ProjectsService struct {
-	repo *repo.ProjectsRepository
+	repo projectsRepository
 }
 
 func New(r *repo.ProjectsRepository) *ProjectsService {
@@ -214,20 +226,19 @@ func dedupeTaskIDs(taskIDs []int64) []int64 {
 
 func (s *ProjectsService) LinkTask(projectID, taskID int64) error {
 	err := s.repo.LinkTask(projectID, taskID)
-	if err == nil {
-		return nil
-	}
-	switch {
-	case errors.Is(err, repo.ErrProjectNotFound):
-		return ErrNotFound
-	case errors.Is(err, repo.ErrTaskNotFound),
-		errors.Is(err, repo.ErrTaskInAnotherProject),
-		errors.Is(err, repo.ErrTaskAlreadyLinked):
-		return fmt.Errorf("%w: %w", ErrInvalidInput, err)
-	case errors.Is(err, repo.ErrVersionConflict),
-		errors.Is(err, repo.ErrConcurrentUpdate):
-		return fmt.Errorf("%w: %w", ErrConflict, err)
-	default:
+	if err != nil {
+		if errors.Is(err, repo.ErrProjectNotFound) {
+			return ErrNotFound
+		}
+		if errors.Is(err, repo.ErrTaskNotFound) ||
+			errors.Is(err, repo.ErrTaskInAnotherProject) ||
+			errors.Is(err, repo.ErrTaskAlreadyLinked) {
+			return fmt.Errorf("%w: %w", ErrInvalidInput, err)
+		}
+		if errors.Is(err, repo.ErrVersionConflict) || errors.Is(err, repo.ErrConcurrentUpdate) {
+			return fmt.Errorf("%w: %w", ErrConflict, err)
+		}
 		return fmt.Errorf("link task: %w", err)
 	}
+	return nil
 }

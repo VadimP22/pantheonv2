@@ -1,12 +1,15 @@
 package auth
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -17,7 +20,7 @@ import (
 	svc "backend/services/auth"
 )
 
-func newTestMux(t *testing.T) (*http.ServeMux, *repo.AuthRepository) {
+func newTestMux(t *testing.T) (*http.ServeMux, *repo.AuthRepository, *sql.DB) {
 	t.Helper()
 
 	db := testdb.New(t)
@@ -25,7 +28,7 @@ func newTestMux(t *testing.T) (*http.ServeMux, *repo.AuthRepository) {
 	ctrl := New(svc.New(r))
 	mux := http.NewServeMux()
 	ctrl.Register(mux)
-	return mux, r
+	return mux, r, db
 }
 
 func do(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
@@ -95,7 +98,7 @@ func login(t *testing.T, h http.Handler) *http.Cookie {
 
 func TestAuthLogin(t *testing.T) {
 	t.Run("успешный вход", func(t *testing.T) {
-		mux, r := newTestMux(t)
+		mux, r, _ := newTestMux(t)
 		createUser(t, r)
 
 		rec := do(t, mux, http.MethodPost, "/api/auth/login", `{"nickname":"admin","password":"s3cret"}`)
@@ -115,7 +118,7 @@ func TestAuthLogin(t *testing.T) {
 	})
 
 	t.Run("неверный пароль", func(t *testing.T) {
-		mux, r := newTestMux(t)
+		mux, r, _ := newTestMux(t)
 		createUser(t, r)
 
 		rec := do(t, mux, http.MethodPost, "/api/auth/login", `{"nickname":"admin","password":"wrong"}`)
@@ -125,7 +128,7 @@ func TestAuthLogin(t *testing.T) {
 	})
 
 	t.Run("пустые учётные данные", func(t *testing.T) {
-		mux, _ := newTestMux(t)
+		mux, _, _ := newTestMux(t)
 
 		rec := do(t, mux, http.MethodPost, "/api/auth/login", `{"nickname":"","password":""}`)
 		if rec.Code != http.StatusBadRequest {
@@ -134,7 +137,7 @@ func TestAuthLogin(t *testing.T) {
 	})
 
 	t.Run("битый json", func(t *testing.T) {
-		mux, _ := newTestMux(t)
+		mux, _, _ := newTestMux(t)
 
 		rec := do(t, mux, http.MethodPost, "/api/auth/login", `{`)
 		if rec.Code != http.StatusBadRequest {
@@ -144,7 +147,7 @@ func TestAuthLogin(t *testing.T) {
 }
 
 func TestAuthLogout(t *testing.T) {
-	mux, r := newTestMux(t)
+	mux, r, _ := newTestMux(t)
 	createUser(t, r)
 
 	t.Run("без cookie идемпотентно", func(t *testing.T) {
@@ -170,7 +173,7 @@ func TestAuthLogout(t *testing.T) {
 }
 
 func TestAuthMe(t *testing.T) {
-	mux, r := newTestMux(t)
+	mux, r, _ := newTestMux(t)
 	createUser(t, r)
 
 	t.Run("без cookie", func(t *testing.T) {
@@ -194,29 +197,150 @@ func TestAuthMe(t *testing.T) {
 	})
 }
 
+func TestAuthLoginServiceError(t *testing.T) {
+	mux, _, db := newTestMux(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+
+	rec := do(t, mux, http.MethodPost, "/api/auth/login", `{"nickname":"admin","password":"s3cret"}`)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+	}
+	raw := rec.Body.String()
+	body := decode[map[string]string](t, rec)
+	if len(body) != 1 || body["error"] != "internal error" {
+		t.Fatalf("тело = %v, ожидается только internal error", body)
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("неожиданная cookie: %v", rec.Result().Cookies())
+	}
+	lower := strings.ToLower(raw)
+	if strings.Contains(lower, "sql") || strings.Contains(lower, "closed") {
+		t.Fatalf("в теле утечка внутренней ошибки: %q", raw)
+	}
+}
+
+func TestAuthLogoutServiceError(t *testing.T) {
+	mux, r, db := newTestMux(t)
+	createUser(t, r)
+	cookie := login(t, mux)
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+
+	rec := doWithCookie(t, mux, http.MethodPost, "/api/auth/logout", cookie)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+	}
+	raw := rec.Body.String()
+	body := decode[map[string]string](t, rec)
+	if len(body) != 1 || body["error"] != "internal error" {
+		t.Fatalf("тело = %v, ожидается только internal error", body)
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("неожиданная cookie: %v", rec.Result().Cookies())
+	}
+	lower := strings.ToLower(raw)
+	if strings.Contains(lower, "sql") || strings.Contains(lower, "closed") {
+		t.Fatalf("в теле утечка внутренней ошибки: %q", raw)
+	}
+}
+
+func TestAuthMeServiceError(t *testing.T) {
+	mux, _, db := newTestMux(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+	cookie := &http.Cookie{Name: lib.SessionCookieName, Value: "bogus"}
+
+	rec := doWithCookie(t, mux, http.MethodGet, "/api/auth/me", cookie)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+	}
+	raw := rec.Body.String()
+	body := decode[map[string]string](t, rec)
+	if len(body) != 1 || body["error"] != "internal error" {
+		t.Fatalf("тело = %v, ожидается только internal error", body)
+	}
+	lower := strings.ToLower(raw)
+	if strings.Contains(lower, "sql") || strings.Contains(lower, "closed") {
+		t.Fatalf("в теле утечка внутренней ошибки: %q", raw)
+	}
+}
+
+func TestAuthMeCookies(t *testing.T) {
+	t.Run("неизвестная cookie", func(t *testing.T) {
+		mux, _, _ := newTestMux(t)
+		cookie := &http.Cookie{Name: lib.SessionCookieName, Value: "bogus"}
+		rec := doWithCookie(t, mux, http.MethodGet, "/api/auth/me", cookie)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusUnauthorized)
+		}
+		body := decode[map[string]string](t, rec)
+		if len(body) != 1 || body["error"] != "auth: unauthorized" {
+			t.Fatalf("тело = %v, ожидается auth: unauthorized", body)
+		}
+	})
+
+	t.Run("истёкшая cookie", func(t *testing.T) {
+		mux, r, db := newTestMux(t)
+		createUser(t, r)
+		cookie := login(t, mux)
+		past := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+		if _, err := db.Exec("UPDATE sessions SET expires_at = ?", past); err != nil {
+			t.Fatalf("просрочить сессию: %v", err)
+		}
+
+		rec := doWithCookie(t, mux, http.MethodGet, "/api/auth/me", cookie)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusUnauthorized)
+		}
+		body := decode[map[string]string](t, rec)
+		if len(body) != 1 || body["error"] != "auth: unauthorized" {
+			t.Fatalf("тело = %v, ожидается auth: unauthorized", body)
+		}
+		var n int
+		if err := db.QueryRow("SELECT COUNT(*) FROM sessions").Scan(&n); err != nil {
+			t.Fatalf("посчитать сессии: %v", err)
+		}
+		if n != 0 {
+			t.Fatalf("сессий = %d, ожидается 0", n)
+		}
+	})
+}
+
 func TestWriteServiceError(t *testing.T) {
 	tests := []struct {
-		name string
-		err  error
-		want int
+		name      string
+		err       error
+		want      int
+		wantError string
+		forbidden string
 	}{
-		{"неверные учётные данные", svc.ErrInvalidCredentials, http.StatusUnauthorized},
-		{"неавторизован", svc.ErrUnauthorized, http.StatusUnauthorized},
-		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest},
-		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError},
+		{"неверные учётные данные", svc.ErrInvalidCredentials, http.StatusUnauthorized, "Неверный никнейм или пароль", ""},
+		{"обёрнутые неверные учётные данные", fmt.Errorf("wrap: %w", svc.ErrInvalidCredentials), http.StatusUnauthorized, "Неверный никнейм или пароль", ""},
+		{"неавторизован", svc.ErrUnauthorized, http.StatusUnauthorized, "auth: unauthorized", ""},
+		{"обёрнутый неавторизован", fmt.Errorf("wrap: %w", svc.ErrUnauthorized), http.StatusUnauthorized, "auth: unauthorized", ""},
+		{"невалидный ввод", svc.ErrInvalidInput, http.StatusBadRequest, "auth: invalid input", ""},
+		{"обёрнутый невалидный ввод", fmt.Errorf("wrap: %w", svc.ErrInvalidInput), http.StatusBadRequest, "auth: invalid input", ""},
+		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, "internal error", "boom"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			writeServiceError(rec, tc.err)
-
 			if rec.Code != tc.want {
 				t.Fatalf("статус = %d, ожидается %d", rec.Code, tc.want)
 			}
+			raw := rec.Body.String()
 			body := decode[map[string]string](t, rec)
-			if _, ok := body["error"]; !ok {
-				t.Fatalf("в теле нет ключа error: %v", body)
+			if len(body) != 1 || body["error"] != tc.wantError {
+				t.Fatalf("тело = %v, ожидается error=%q", body, tc.wantError)
+			}
+			if tc.forbidden != "" && strings.Contains(raw, tc.forbidden) {
+				t.Fatalf("в теле найдено %q: %q", tc.forbidden, raw)
 			}
 		})
 	}
