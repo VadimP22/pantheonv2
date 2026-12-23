@@ -1,38 +1,13 @@
 // @vitest-environment jsdom
 
-import { act, type ReactElement } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import '@testing-library/jest-dom/vitest'
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
 import AppMarkdownDefault, { AppMarkdown } from './AppMarkdown.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-
-const mounted: Array<{ root: Root; container: HTMLDivElement }> = []
-
-function mount(element: ReactElement): HTMLDivElement {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
-  mounted.push({ root, container })
-  act(() => {
-    root.render(element)
-  })
-  return container
-}
-
-afterEach(() => {
-  for (const { root, container } of mounted) {
-    act(() => {
-      root.unmount()
-    })
-    container.remove()
-  }
-  mounted.length = 0
-})
 
 describe('AppMarkdown', () => {
   it('рендерит заголовки, абзацы, списки, выделение, ссылки, код и цитаты', () => {
-    const container = mount(
+    render(
       <AppMarkdown
         content={[
           '# Заголовок',
@@ -58,27 +33,32 @@ describe('AppMarkdown', () => {
       />,
     )
 
-    expect(container.querySelector('h1')?.textContent).toBe('Заголовок')
-    expect(container.querySelector('h2')?.textContent).toBe('Подзаголовок')
-    expect(container.querySelector('strong')?.textContent).toBe('жирным')
-    expect(container.querySelector('em')?.textContent).toBe('курсивом')
-    const unorderedItems = container.querySelectorAll('ul li')
-    expect(unorderedItems.length).toBe(2)
-    expect(unorderedItems[0]?.textContent).toBe('первый')
-    const orderedItems = container.querySelectorAll('ol li')
-    expect(orderedItems.length).toBe(2)
-    expect(orderedItems[1]?.textContent).toBe('два')
-    const link = container.querySelector('a')
-    expect(link?.getAttribute('href')).toBe('https://example.com')
-    expect(link?.textContent).toBe('ссылкой')
-    expect(container.querySelector('p code')?.textContent).toBe('код')
-    expect(container.querySelector('pre code')?.textContent).toContain('const x = 1')
-    expect(container.querySelector('blockquote')?.textContent).toContain('цитата')
+    expect(screen.getByRole('heading', { level: 1, name: 'Заголовок' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Подзаголовок' })).toBeInTheDocument()
+    expect(screen.getByText('жирным').tagName).toBe('STRONG')
+    expect(screen.getByText('курсивом').tagName).toBe('EM')
+    const lists = screen.getAllByRole('list')
+    expect(lists).toHaveLength(2)
+    expect(lists[0]?.tagName).toBe('UL')
+    expect(lists[1]?.tagName).toBe('OL')
+    const listItems = screen.getAllByRole('listitem')
+    expect(listItems.map((item) => item.textContent)).toEqual(['первый', 'второй', 'один', 'два'])
+    const link = screen.getByRole('link', { name: 'ссылкой' })
+    expect(link).toHaveAttribute('href', 'https://example.com')
+    const inlineCode = screen.getByText('код')
+    expect(inlineCode.tagName).toBe('CODE')
+    expect(inlineCode.closest('pre')).toBeNull()
+    const codeBlock = screen.getByText(/const x = 1/)
+    expect(codeBlock.tagName).toBe('CODE')
+    expect(codeBlock.closest('pre')).not.toBeNull()
+    const quote = screen.getByText('цитата')
+    expect(quote.closest('blockquote')).not.toBeNull()
   })
 
   it('не создаёт DOM-элементы и не исполняет сырой HTML', () => {
-    ;(window as unknown as { __appMarkdownXss?: boolean }).__appMarkdownXss = false
-    const container = mount(
+    const xssWindow = window as unknown as { __appMarkdownXss?: boolean }
+    xssWindow.__appMarkdownXss = false
+    const { container } = render(
       <AppMarkdown
         content={[
           'До',
@@ -97,16 +77,18 @@ describe('AppMarkdown', () => {
     expect(container.querySelector('script')).toBeNull()
     expect(container.querySelector('img')).toBeNull()
     expect(container.querySelector('b')).toBeNull()
-    expect((window as unknown as { __appMarkdownXss?: boolean }).__appMarkdownXss).toBe(false)
-    expect(container.textContent).toContain('До')
-    expect(container.textContent).toContain('После')
-    delete (window as unknown as { __appMarkdownXss?: boolean }).__appMarkdownXss
+    expect(xssWindow.__appMarkdownXss).toBe(false)
+    expect(screen.getByText('До')).toBeInTheDocument()
+    expect(screen.getByText('После')).toBeInTheDocument()
+    delete xssWindow.__appMarkdownXss
   })
 
   it('применяет className к корневому контейнеру и экспортируется по умолчанию', () => {
-    const container = mount(
+    const { container } = render(
       <AppMarkdownDefault content="Текст" className="custom-markdown" />,
     )
-    expect(container.querySelector('.custom-markdown')?.textContent).toBe('Текст')
+    const root = container.querySelector('.custom-markdown')
+    expect(root).not.toBeNull()
+    expect(root).toHaveTextContent('Текст')
   })
 })

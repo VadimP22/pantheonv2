@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import '@testing-library/jest-dom/vitest'
+import {
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -25,7 +34,7 @@ import { projectKeys, taskKeys } from '../../../shared/api/keys.ts'
 import { ApiError } from '../../../shared/api/http.ts'
 import TaskOverviewPage from './TaskOverviewPage.tsx'
 
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+configure({ asyncUtilTimeout: 3000 })
 
 vi.mock('../../../shared/api/tasks.ts', () => ({
   getTask: vi.fn(),
@@ -142,152 +151,65 @@ function createDeferred<T>() {
 let pageTask: TaskDTO
 
 function renderPage(path = '/tasks/3') {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
+  const user = userEvent.setup()
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="tasks/:id" element={<TaskOverviewPage />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-  })
-
-  mountedRoot = root
-  mountedContainer = container
-  return { container, root, queryClient }
-}
-
-function getButtonByText(container: HTMLElement, text: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.trim() === text,
+  const result = render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="tasks/:id" element={<TaskOverviewPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
+  return { ...result, queryClient, user }
 }
 
-async function waitForButton(container: HTMLElement, text: string) {
-  let button: HTMLButtonElement | undefined
-  await vi.waitFor(
-    () => {
-      button = getButtonByText(container, text)
-      expect(button).toBeDefined()
-    },
+type TestUser = ReturnType<typeof userEvent.setup>
+
+function stubOffsetParent(element: HTMLElement) {
+  Object.defineProperty(element, 'offsetParent', {
+    configurable: true,
+    value: document.body,
+  })
+}
+
+async function selectProject(dialog: HTMLElement, user: TestUser) {
+  const input = within(dialog).getByRole('combobox', { name: 'Проект' })
+  await user.type(input, 'север')
+  const option = await within(dialog).findByRole(
+    'option',
+    { name: /Северный аванпост/ },
     { timeout: 3000 },
   )
-  return button as HTMLButtonElement
-}
-
-async function waitForText(container: HTMLElement, text: string) {
-  await vi.waitFor(
-    () => {
-      expect(container.textContent).toContain(text)
-    },
-    { timeout: 3000 },
-  )
-}
-
-async function waitForDialog(container: HTMLElement) {
-  let dialog: HTMLElement | null = null
-  await vi.waitFor(
-    () => {
-      dialog = container.querySelector<HTMLElement>('[role="dialog"]')
-      expect(dialog).not.toBeNull()
-    },
-    { timeout: 3000 },
-  )
-  return dialog as unknown as HTMLElement
-}
-
-function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-  setter?.call(input, value)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
-function pressKey(target: EventTarget, key: string, init: KeyboardEventInit = {}) {
-  const event = new KeyboardEvent('keydown', {
-    key,
-    bubbles: true,
-    cancelable: true,
-    ...init,
-  })
-  act(() => {
-    target.dispatchEvent(event)
-  })
-  return event
-}
-
-function getProjectPickerInput(container: ParentNode) {
-  return container.querySelector<HTMLInputElement>('input[placeholder="Выберите проект…"]')
-}
-
-async function selectProject(container: HTMLElement) {
-  const dialog = await waitForDialog(container)
-  const input = getProjectPickerInput(dialog)
-  expect(input).not.toBeNull()
-  act(() => {
-    if (input != null) setInputValue(input, 'север')
-  })
-  let option: HTMLElement | null = null
-  await vi.waitFor(
-    () => {
-      option =
-        Array.from(dialog.querySelectorAll<HTMLElement>('[role="option"]')).find((item) =>
-          item.textContent?.includes('Северный аванпост'),
-        ) ?? null
-      expect(option).not.toBeNull()
-    },
-    { timeout: 3000 },
-  )
-  act(() => {
-    option?.click()
-  })
+  fireEvent.click(option)
   return dialog
-}
-
-async function waitForEnabled(button: HTMLButtonElement | undefined) {
-  await vi.waitFor(
-    () => {
-      expect(button).toBeDefined()
-      expect(button?.disabled).toBe(false)
-    },
-    { timeout: 3000 },
-  )
 }
 
 async function expectDetachMutationError(error: Error, expectedMessage: string) {
   pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
   replaceProjectTasksMock.mockRejectedValueOnce(error)
   const rendered = renderPage()
-  const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-  const invalidateSpy = vi.spyOn(rendered.queryClient, 'invalidateQueries')
-  act(() => {
-    trigger.click()
-  })
-  const dialog = await waitForDialog(rendered.container)
-  const confirmButton = getButtonByText(dialog, 'Подтвердить')
-  await waitForEnabled(confirmButton)
+  const { user, queryClient } = rendered
+  const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+  const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  await user.click(trigger)
+  const dialog = await screen.findByRole('dialog')
+  const confirmButton = within(dialog).getByRole('button', { name: 'Подтвердить' })
+  await waitFor(() => expect(confirmButton).toBeEnabled())
   const projectCallsBefore = getProjectMock.mock.calls.length
   const taskCallsBefore = listTasksMock.mock.calls.length
-  act(() => {
-    confirmButton?.click()
-  })
-
-  await vi.waitFor(
+  await user.click(confirmButton)
+  await waitFor(
     () => {
-      expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(expectedMessage)
+      expect(within(dialog).getByRole('alert').textContent).toBe(expectedMessage)
     },
     { timeout: 3000 },
   )
-  expect(rendered.container.querySelector('[role="dialog"]')).not.toBeNull()
-  expect(dialog.textContent).not.toContain(error.message)
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(dialog).not.toHaveTextContent(error.message)
   const isConflict = error instanceof ApiError && error.status === 409
   expect(invalidateSpy).not.toHaveBeenCalled()
   if (isConflict) {
@@ -301,17 +223,14 @@ async function expectDetachMutationError(error: Error, expectedMessage: string) 
     expect(getProjectMock.mock.calls.length).toBe(projectCallsBefore)
     expect(listTasksMock.mock.calls.length).toBe(taskCallsBefore)
   }
-  await vi.waitFor(
+  await waitFor(
     () => {
-      expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(false)
-      expect(getButtonByText(dialog, 'Отмена')?.disabled).toBe(false)
+      expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeEnabled()
+      expect(within(dialog).getByRole('button', { name: 'Отмена' })).toBeEnabled()
     },
     { timeout: 3000 },
   )
 }
-
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -332,54 +251,43 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
+  cleanup()
 })
 
 describe('TaskOverviewPage привязка и отвязка задачи', () => {
   it('показывает кнопку привязки без проекта и кнопку отвязки с проектом в действиях шапки', async () => {
     pageTask = makeTask({ id: 3, name: 'Без проекта' })
     const withoutProject = renderPage()
-    const attachButton = await waitForButton(withoutProject.container, 'Привязать к проекту')
-    expect(getButtonByText(withoutProject.container, 'Отвязать от проекта')).toBeUndefined()
-    expect(attachButton.parentElement?.textContent).toContain('Участвовать')
-    expect(attachButton.parentElement?.textContent).toContain('К задачам')
+    const attachButton = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    expect(screen.queryByRole('button', { name: 'Отвязать от проекта' })).not.toBeInTheDocument()
+    const parent = attachButton.parentElement
+    expect(parent).not.toBeNull()
+    if (parent == null) throw new Error('Не найден контейнер действий')
+    expect(within(parent).getByRole('button', { name: 'Участвовать' })).toBeInTheDocument()
+    expect(within(parent).getByRole('button', { name: 'К задачам' })).toBeInTheDocument()
 
-    act(() => {
-      withoutProject.root.unmount()
-    })
-    withoutProject.container.remove()
-    mountedRoot = undefined
-    mountedContainer = undefined
+    withoutProject.unmount()
 
     pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
-    const withProject = renderPage()
-    await waitForButton(withProject.container, 'Отвязать от проекта')
-    expect(getButtonByText(withProject.container, 'Привязать к проекту')).toBeUndefined()
+    renderPage()
+    await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    expect(screen.queryByRole('button', { name: 'Привязать к проекту' })).not.toBeInTheDocument()
   })
 
   it('не показывает кнопку до загрузки задачи', async () => {
     const deferred = createDeferred<TaskDTO>()
     getTaskMock.mockReturnValueOnce(deferred.promise)
-    const rendered = renderPage()
+    renderPage()
 
-    await act(async () => {
-      await Promise.resolve()
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0)
     })
-    expect(getButtonByText(rendered.container, 'Привязать к проекту')).toBeUndefined()
-    expect(getButtonByText(rendered.container, 'Отвязать от проекта')).toBeUndefined()
+    expect(screen.queryByRole('button', { name: 'Привязать к проекту' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Отвязать от проекта' })).not.toBeInTheDocument()
 
-    await act(async () => {
-      deferred.resolve(pageTask)
-      await deferred.promise
-    })
-    await waitForButton(rendered.container, 'Привязать к проекту')
+    deferred.resolve(pageTask)
+    await deferred.promise
+    await screen.findByRole('button', { name: 'Привязать к проекту' })
   })
 
   it('привязывает задачу к выбранному проекту со всеми страницами задач и инвалидирует кэш', async () => {
@@ -408,15 +316,15 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     })
 
     const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
+    const { user, queryClient } = rendered
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
     expect(listTasksMock).not.toHaveBeenCalled()
-    const invalidateSpy = vi.spyOn(rendered.queryClient, 'invalidateQueries')
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await selectProject(rendered.container)
-    await vi.waitFor(
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await selectProject(dialog, user)
+    await waitFor(
       () => {
         expect(listTasksMock).toHaveBeenCalledWith({ page: 1, pageSize: 100 })
         expect(listTasksMock).toHaveBeenCalledWith({ page: 2, pageSize: 100 })
@@ -424,13 +332,11 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       { timeout: 3000 },
     )
 
-    const confirmButton = getButtonByText(dialog, 'Привязать')
-    await waitForEnabled(confirmButton)
-    act(() => {
-      confirmButton?.click()
-    })
+    const confirmButton = within(dialog).getByRole('button', { name: 'Привязать' })
+    await waitFor(() => expect(confirmButton).toBeEnabled(), { timeout: 3000 })
+    await user.click(confirmButton)
 
-    await vi.waitFor(
+    await waitFor(
       () => {
         expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
           task_ids: [1, 3, 5],
@@ -439,9 +345,9 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       },
       { timeout: 3000 },
     )
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       },
       { timeout: 3000 },
     )
@@ -460,19 +366,15 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
         makeTask({ id: 9, name: 'Чужая', project_id: 99 }),
       ]),
     )
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    const invalidateSpy = vi.spyOn(rendered.queryClient, 'invalidateQueries')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    const confirmButton = getButtonByText(dialog, 'Подтвердить')
-    await waitForEnabled(confirmButton)
-    act(() => {
-      confirmButton?.click()
-    })
-    await vi.waitFor(
+    const { user, queryClient } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    const confirmButton = within(dialog).getByRole('button', { name: 'Подтвердить' })
+    await waitFor(() => expect(confirmButton).toBeEnabled(), { timeout: 3000 })
+    await user.click(confirmButton)
+    await waitFor(
       () => {
         expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
           task_ids: [2, 7],
@@ -481,8 +383,8 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       },
       { timeout: 3000 },
     )
-    await vi.waitFor(() => {
-      expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: taskKeys.details() })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectKeys.detail(42) })
@@ -491,18 +393,14 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
   it('отвязывает единственную задачу проекта с пустым списком task_ids', async () => {
     pageTask = makeTask({ id: 3, name: 'Единственная в проекте', project_id: 42 })
     listTasksMock.mockResolvedValue(makeTaskPage([pageTask]))
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    const confirmButton = getButtonByText(dialog, 'Подтвердить')
-    await waitForEnabled(confirmButton)
-    act(() => {
-      confirmButton?.click()
-    })
-    await vi.waitFor(
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    const confirmButton = within(dialog).getByRole('button', { name: 'Подтвердить' })
+    await waitFor(() => expect(confirmButton).toBeEnabled(), { timeout: 3000 })
+    await user.click(confirmButton)
+    await waitFor(
       () => {
         expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
           task_ids: [],
@@ -514,166 +412,118 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
   })
 
   it('закрывает диалог привязки по Отмене без запроса и сбрасывает состояние при повторном открытии', async () => {
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await selectProject(rendered.container)
-    act(() => {
-      getButtonByText(dialog, 'Отмена')?.click()
-    })
-    expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await selectProject(dialog, user)
+    await user.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
 
-    act(() => {
-      trigger.click()
-    })
-    const reopened = await waitForDialog(rendered.container)
-    expect(getProjectPickerInput(reopened)?.value).toBe('')
-    expect(getButtonByText(reopened, 'Привязать')?.disabled).toBe(true)
+    await user.click(trigger)
+    const reopened = await screen.findByRole('dialog')
+    const input = within(reopened).getByRole('combobox', { name: 'Проект' })
+    expect(input).toHaveValue('')
+    expect(within(reopened).getByRole('button', { name: 'Привязать' })).toBeDisabled()
   })
 
   it('закрывает диалог отвязки по Отмене без запроса', async () => {
     pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    act(() => {
-      getButtonByText(dialog, 'Отмена')?.click()
-    })
-    expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
   })
 
   it('Escape сначала закрывает только открытый список ProjectPicker, затем диалог', async () => {
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    const input = getProjectPickerInput(dialog)
-    expect(input).not.toBeNull()
-    act(() => {
-      if (input != null) setInputValue(input, 'север')
-    })
-    await vi.waitFor(
-      () => {
-        expect(dialog.querySelector('[role="listbox"]')).not.toBeNull()
-      },
-      { timeout: 3000 },
-    )
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    const input = within(dialog).getByRole('combobox', { name: 'Проект' })
+    await user.type(input, 'север')
+    await within(dialog).findByRole('listbox', {}, { timeout: 3000 })
 
-    if (input != null) pressKey(input, 'Escape')
-    expect(dialog.querySelector('[role="listbox"]')).toBeNull()
-    expect(rendered.container.querySelector('[role="dialog"]')).not.toBeNull()
+    await user.keyboard('{Escape}')
+    expect(within(dialog).queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
 
-    if (input != null) pressKey(input, 'Escape')
-    expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
   })
 
   it('закрывает диалог по клику на оверлей, но не по клику внутри диалога', async () => {
     pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    act(() => {
-      dialog.click()
-    })
-    expect(rendered.container.querySelector('[role="dialog"]')).not.toBeNull()
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(dialog)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
 
     const backdrop = dialog.parentElement
     expect(backdrop).not.toBeNull()
-    act(() => {
-      backdrop?.click()
-    })
-    expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+    if (backdrop == null) throw new Error('Не найден оверлей диалога')
+    fireEvent.click(backdrop)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
   })
 
   it('блокирует подтверждение, отмену, ProjectPicker, Escape и оверлей во время мутации', async () => {
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
-    act(() => {
-      trigger.click()
-    })
-    await selectProject(rendered.container)
-    const dialog = await waitForDialog(rendered.container)
-    const confirmButton = getButtonByText(dialog, 'Привязать')
-    await waitForEnabled(confirmButton)
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await selectProject(dialog, user)
+    const confirmButton = within(dialog).getByRole('button', { name: 'Привязать' })
+    await waitFor(() => expect(confirmButton).toBeEnabled(), { timeout: 3000 })
 
     const deferred = createDeferred<ProjectDTO>()
     replaceProjectTasksMock.mockReturnValueOnce(deferred.promise)
-    act(() => {
-      confirmButton?.click()
-    })
+    await user.click(confirmButton)
 
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(true)
-        expect(getButtonByText(dialog, 'Отмена')?.disabled).toBe(true)
-        expect(getProjectPickerInput(dialog)?.disabled).toBe(true)
-        expect(dialog.getAttribute('aria-busy')).toBe('true')
-        expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Привязка…')
+        expect(within(dialog).getByRole('button', { name: 'Привязать' })).toBeDisabled()
+        expect(within(dialog).getByRole('button', { name: 'Отмена' })).toBeDisabled()
+        expect(within(dialog).getByRole('combobox', { name: 'Проект' })).toBeDisabled()
+        expect(dialog).toHaveAttribute('aria-busy', 'true')
+        expect(within(dialog).getByRole('status').textContent).toBe('Привязка…')
       },
       { timeout: 3000 },
     )
-    expect(document.activeElement).toBe(dialog)
+    expect(dialog).toHaveFocus()
     expect(replaceProjectTasksMock).toHaveBeenCalledTimes(1)
 
-    act(() => {
-      getButtonByText(dialog, 'Привязать')?.click()
-    })
+    await user.click(confirmButton)
     expect(replaceProjectTasksMock).toHaveBeenCalledTimes(1)
 
-    pressKey(window, 'Escape')
+    fireEvent.keyDown(window, { key: 'Escape' })
     const backdrop = dialog.parentElement
-    const mouseDownEvent = new MouseEvent('mousedown', {
-      bubbles: true,
-      cancelable: true,
-    })
-    act(() => {
-      backdrop?.dispatchEvent(mouseDownEvent)
-    })
-    expect(mouseDownEvent.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(dialog)
+    expect(backdrop).not.toBeNull()
+    if (backdrop == null) throw new Error('Не найден оверлей диалога')
+    expect(fireEvent.mouseDown(backdrop)).toBe(false)
+    expect(dialog).toHaveFocus()
 
-    act(() => {
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur()
-      }
-    })
-    const tabEvent = new KeyboardEvent('keydown', {
-      key: 'Tab',
-      bubbles: true,
-      cancelable: true,
-    })
-    act(() => {
-      document.body.dispatchEvent(tabEvent)
-    })
-    expect(tabEvent.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(dialog)
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+    expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(false)
+    expect(dialog).toHaveFocus()
 
-    act(() => {
-      backdrop?.click()
-    })
-    expect(rendered.container.querySelector('[role="dialog"]')).not.toBeNull()
+    fireEvent.click(backdrop)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
 
-    await act(async () => {
-      deferred.resolve(makeProject())
-      await deferred.promise
-    })
-    await vi.waitFor(
+    deferred.resolve(makeProject())
+    await deferred.promise
+    await waitFor(
       () => {
-        expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       },
       { timeout: 3000 },
     )
@@ -684,93 +534,70 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
     const deferred = createDeferred<ProjectDTO>()
     replaceProjectTasksMock.mockReturnValueOnce(deferred.promise)
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    const confirmButton = getButtonByText(dialog, 'Подтвердить')
-    await waitForEnabled(confirmButton)
-    act(() => {
-      confirmButton?.click()
-    })
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    const confirmButton = within(dialog).getByRole('button', { name: 'Подтвердить' })
+    await waitFor(() => expect(confirmButton).toBeEnabled(), { timeout: 3000 })
+    await user.click(confirmButton)
 
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(dialog.getAttribute('aria-busy')).toBe('true')
-        expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Отвязка…')
-        expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(true)
-        expect(getButtonByText(dialog, 'Отмена')?.disabled).toBe(true)
+        expect(dialog).toHaveAttribute('aria-busy', 'true')
+        expect(within(dialog).getByRole('status').textContent).toBe('Отвязка…')
+        expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
+        expect(within(dialog).getByRole('button', { name: 'Отмена' })).toBeDisabled()
       },
       { timeout: 3000 },
     )
-    pressKey(window, 'Escape')
+    fireEvent.keyDown(window, { key: 'Escape' })
     const backdrop = dialog.parentElement
-    act(() => {
-      backdrop?.click()
-    })
-    expect(rendered.container.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(backdrop).not.toBeNull()
+    if (backdrop == null) throw new Error('Не найден оверлей диалога')
+    fireEvent.click(backdrop)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
 
-    await act(async () => {
-      deferred.resolve(makeProject())
-      await deferred.promise
-    })
-    await vi.waitFor(
+    deferred.resolve(makeProject())
+    await deferred.promise
+    await waitFor(
       () => {
-        expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       },
       { timeout: 3000 },
     )
   })
 
   it('показывает ошибку загрузки задач, блокирует подтверждение и повторяет запрос', async () => {
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
     listTasksMock.mockRejectedValueOnce(new Error('boom'))
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
 
-    const input = getProjectPickerInput(dialog)
-    act(() => {
-      if (input != null) setInputValue(input, 'север')
-    })
-    let option: HTMLElement | null = null
-    await vi.waitFor(
-      () => {
-        option = dialog.querySelector<HTMLElement>('[role="option"]')
-        expect(option).not.toBeNull()
-      },
-      { timeout: 3000 },
-    )
-    act(() => {
-      option?.click()
-    })
-    await waitForText(dialog, 'Не удалось загрузить задачи. Попробуйте ещё раз.')
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
+    const input = within(dialog).getByRole('combobox', { name: 'Проект' })
+    await user.type(input, 'север')
+    const option = await within(dialog).findByRole('option', {}, { timeout: 3000 })
+    fireEvent.click(option)
+    await within(dialog).findByText('Не удалось загрузить задачи. Попробуйте ещё раз.')
+    expect(within(dialog).getByRole('alert').textContent).toBe(
       'Не удалось загрузить задачи. Попробуйте ещё раз.',
     )
-    expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Привязать' })).toBeDisabled()
 
     listTasksMock.mockResolvedValue(
       makeTaskPage([makeTask({ id: 1, name: 'Задача проекта', project_id: 42 }), pageTask]),
     )
-    act(() => {
-      getButtonByText(dialog, 'Повторить')?.click()
-    })
-    await vi.waitFor(
+    await user.click(within(dialog).getByRole('button', { name: 'Повторить' }))
+    await waitFor(
       () => {
-        expect(dialog.textContent).not.toContain('Не удалось загрузить задачи')
-        expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(false)
+        expect(dialog).not.toHaveTextContent('Не удалось загрузить задачи')
+        expect(within(dialog).getByRole('button', { name: 'Привязать' })).toBeEnabled()
       },
       { timeout: 3000 },
     )
-    act(() => {
-      getButtonByText(dialog, 'Привязать')?.click()
-    })
-    await vi.waitFor(
+    await user.click(within(dialog).getByRole('button', { name: 'Привязать' }))
+    await waitFor(
       () => {
         expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
           task_ids: [1, 3],
@@ -824,32 +651,29 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
   )
 
   it('показывает конфликт при привязке, обновляет кэш и оставляет диалог открытым', async () => {
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
-    const invalidateSpy = vi.spyOn(rendered.queryClient, 'invalidateQueries')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await selectProject(rendered.container)
-    const confirmButton = getButtonByText(dialog, 'Привязать')
-    await waitForEnabled(confirmButton)
+    const { user, queryClient } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await selectProject(dialog, user)
+    const confirmButton = within(dialog).getByRole('button', { name: 'Привязать' })
+    await waitFor(() => expect(confirmButton).toBeEnabled(), { timeout: 3000 })
     const projectCallsBefore = getProjectMock.mock.calls.length
     const taskCallsBefore = listTasksMock.mock.calls.length
     replaceProjectTasksMock.mockRejectedValueOnce(new ApiError('projects: conflict', 409))
-    act(() => {
-      confirmButton?.click()
-    })
+    await user.click(confirmButton)
 
     const expectedMessage =
       'Проект был изменён другим пользователем. Данные обновлены — проверьте привязку задач и попробуйте ещё раз.'
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(expectedMessage)
+        expect(within(dialog).getByRole('alert').textContent).toBe(expectedMessage)
       },
       { timeout: 3000 },
     )
-    expect(rendered.container.querySelector('[role="dialog"]')).not.toBeNull()
-    expect(dialog.textContent).not.toContain('projects:')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent('projects:')
     expect(invalidateSpy).not.toHaveBeenCalled()
     expect(getProjectMock.mock.calls.length).toBeGreaterThan(projectCallsBefore)
     expect(listTasksMock.mock.calls.length).toBeGreaterThan(taskCallsBefore)
@@ -863,45 +687,28 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     const projectDeferred = createDeferred<ProjectDTO>()
     getProjectMock.mockReset()
     getProjectMock.mockReturnValue(projectDeferred.promise)
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    const input = getProjectPickerInput(dialog)
-    act(() => {
-      if (input != null) setInputValue(input, 'север')
-    })
-    let option: HTMLElement | null = null
-    await vi.waitFor(
-      () => {
-        option = dialog.querySelector<HTMLElement>('[role="option"]')
-        expect(option).not.toBeNull()
-      },
-      { timeout: 3000 },
-    )
-    act(() => {
-      option?.click()
-    })
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    const input = within(dialog).getByRole('combobox', { name: 'Проект' })
+    await user.type(input, 'север')
+    const option = await within(dialog).findByRole('option', {}, { timeout: 3000 })
+    fireEvent.click(option)
     expect(listTasksMock).not.toHaveBeenCalled()
-    expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Привязать' })).toBeDisabled()
 
-    await act(async () => {
-      projectDeferred.resolve(makeProject())
-      await projectDeferred.promise
-    })
-    await vi.waitFor(
+    projectDeferred.resolve(makeProject())
+    await projectDeferred.promise
+    await waitFor(
       () => {
         expect(listTasksMock).toHaveBeenCalled()
-        expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(false)
+        expect(within(dialog).getByRole('button', { name: 'Привязать' })).toBeEnabled()
       },
       { timeout: 3000 },
     )
-    act(() => {
-      getButtonByText(dialog, 'Привязать')?.click()
-    })
-    await vi.waitFor(
+    await user.click(within(dialog).getByRole('button', { name: 'Привязать' }))
+    await waitFor(
       () => {
         expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
           task_ids: [3],
@@ -917,23 +724,19 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     const projectDeferred = createDeferred<ProjectDTO>()
     getProjectMock.mockReset()
     getProjectMock.mockReturnValue(projectDeferred.promise)
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
     expect(listTasksMock).not.toHaveBeenCalled()
-    expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
 
-    await act(async () => {
-      projectDeferred.resolve(makeProject())
-      await projectDeferred.promise
-    })
-    await vi.waitFor(
+    projectDeferred.resolve(makeProject())
+    await projectDeferred.promise
+    await waitFor(
       () => {
         expect(listTasksMock).toHaveBeenCalled()
-        expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(false)
+        expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeEnabled()
       },
       { timeout: 3000 },
     )
@@ -942,14 +745,12 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
   it('после 409 в диалоге отвязки сначала ждёт проект, затем задачи, и отправляет свежие данные', async () => {
     pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
     const otherTask = makeTask({ id: 5, name: 'Другая задача', project_id: 42 })
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    const confirmButton = getButtonByText(dialog, 'Подтвердить')
-    await waitForEnabled(confirmButton)
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    const confirmButton = within(dialog).getByRole('button', { name: 'Подтвердить' })
+    await waitFor(() => expect(confirmButton).toBeEnabled(), { timeout: 3000 })
     expect(listTasksMock).toHaveBeenCalledTimes(1)
 
     const projectDeferred = createDeferred<ProjectDTO>()
@@ -960,47 +761,39 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
     listTasksMock.mockImplementation(async () => tasksDeferred.promise)
     replaceProjectTasksMock.mockRejectedValueOnce(new ApiError('projects: conflict', 409))
 
-    act(() => {
-      confirmButton?.click()
-    })
-    await vi.waitFor(
+    await user.click(confirmButton)
+    await waitFor(
       () => {
         expect(getProjectMock).toHaveBeenCalled()
       },
       { timeout: 3000 },
     )
     expect(listTasksMock).not.toHaveBeenCalled()
-    expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
 
-    await act(async () => {
-      projectDeferred.resolve(makeProject({ version: 'v2' }))
-      await projectDeferred.promise
-    })
-    await vi.waitFor(
+    projectDeferred.resolve(makeProject({ version: 'v2' }))
+    await projectDeferred.promise
+    await waitFor(
       () => {
         expect(listTasksMock).toHaveBeenCalled()
       },
       { timeout: 3000 },
     )
-    expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
 
-    await act(async () => {
-      tasksDeferred.resolve(makeTaskPage([pageTask, otherTask]))
-      await tasksDeferred.promise
-    })
+    tasksDeferred.resolve(makeTaskPage([pageTask, otherTask]))
+    await tasksDeferred.promise
     const expectedMessage =
       'Проект был изменён другим пользователем. Данные обновлены — проверьте привязку задач и попробуйте ещё раз.'
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(expectedMessage)
-        expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(false)
+        expect(within(dialog).getByRole('alert').textContent).toBe(expectedMessage)
+        expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeEnabled()
       },
       { timeout: 3000 },
     )
-    act(() => {
-      getButtonByText(dialog, 'Подтвердить')?.click()
-    })
-    await vi.waitFor(
+    await user.click(within(dialog).getByRole('button', { name: 'Подтвердить' }))
+    await waitFor(
       () => {
         expect(replaceProjectTasksMock).toHaveBeenLastCalledWith(42, {
           task_ids: [5],
@@ -1012,57 +805,38 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
   })
 
   it('обеспечивает доступность диалога, начальный фокус, focus trap и возврат фокуса', async () => {
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    expect(dialog.getAttribute('role')).toBe('dialog')
-    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveAttribute('role', 'dialog')
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
     const labelledBy = dialog.getAttribute('aria-labelledby')
     expect(labelledBy).not.toBeNull()
     const heading = labelledBy == null ? null : document.getElementById(labelledBy)
+    expect(heading).not.toBeNull()
     expect(heading?.textContent).toBe('Привязать к проекту')
+    expect(heading).toBe(within(dialog).getByRole('heading', { name: 'Привязать к проекту' }))
+    expect(dialog).toHaveAccessibleName('Привязать к проекту')
 
-    const input = getProjectPickerInput(dialog)
-    await vi.waitFor(
+    const input = within(dialog).getByRole('combobox', { name: 'Проект' })
+    await waitFor(() => expect(input).toHaveFocus(), { timeout: 3000 })
+
+    const cancelButton = within(dialog).getByRole('button', { name: 'Отмена' })
+    stubOffsetParent(input)
+    stubOffsetParent(cancelButton)
+    cancelButton.focus()
+    expect(fireEvent.keyDown(cancelButton, { key: 'Tab' })).toBe(false)
+    expect(input).toHaveFocus()
+    input.focus()
+    expect(fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })).toBe(false)
+    expect(cancelButton).toHaveFocus()
+
+    await user.click(cancelButton)
+    await waitFor(
       () => {
-        expect(document.activeElement).toBe(input)
-      },
-      { timeout: 3000 },
-    )
-
-    const cancelButton = getButtonByText(dialog, 'Отмена')
-    expect(cancelButton).toBeDefined()
-    if (input != null && cancelButton != null) {
-      Object.defineProperty(input, 'offsetParent', {
-        configurable: true,
-        value: document.body,
-      })
-      Object.defineProperty(cancelButton, 'offsetParent', {
-        configurable: true,
-        value: document.body,
-      })
-      act(() => {
-        cancelButton.focus()
-      })
-      pressKey(cancelButton, 'Tab')
-      expect(document.activeElement).toBe(input)
-      act(() => {
-        input.focus()
-      })
-      pressKey(input, 'Tab', { shiftKey: true })
-      expect(document.activeElement).toBe(cancelButton)
-    }
-
-    act(() => {
-      cancelButton?.click()
-    })
-    await vi.waitFor(
-      () => {
-        expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
-        expect(document.activeElement).toBe(trigger)
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        expect(trigger).toHaveFocus()
       },
       { timeout: 3000 },
     )
@@ -1070,74 +844,53 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
 
   it('фокусирует кнопку Отмена при открытии диалога отвязки', async () => {
     pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    await vi.waitFor(
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    const cancelButton = within(dialog).getByRole('button', { name: 'Отмена' })
+    await waitFor(
       () => {
-        expect(document.activeElement).toBe(getButtonByText(dialog, 'Отмена'))
+        expect(cancelButton).toHaveFocus()
       },
       { timeout: 3000 },
     )
   })
 
   it('удерживает фокус в диалоге при Tab, если активный элемент вне диалога', async () => {
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    const input = getProjectPickerInput(dialog)
-    const cancelButton = getButtonByText(dialog, 'Отмена')
-    expect(input).not.toBeNull()
-    expect(cancelButton).toBeDefined()
-    if (input == null || cancelButton == null) return
-    for (const element of [input, cancelButton]) {
-      Object.defineProperty(element, 'offsetParent', {
-        configurable: true,
-        value: document.body,
-      })
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    const input = within(dialog).getByRole('combobox', { name: 'Проект' })
+    const cancelButton = within(dialog).getByRole('button', { name: 'Отмена' })
+    stubOffsetParent(input)
+    stubOffsetParent(cancelButton)
+
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
     }
+    expect(fireEvent.keyDown(document.body, { key: 'Tab' })).toBe(false)
+    expect(input).toHaveFocus()
 
-    act(() => {
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur()
-      }
-    })
-    const tabFromBody = pressKey(document.body, 'Tab')
-    expect(tabFromBody.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(input)
+    trigger.focus()
+    expect(fireEvent.keyDown(trigger, { key: 'Tab' })).toBe(false)
+    expect(input).toHaveFocus()
 
-    act(() => {
-      trigger.focus()
-    })
-    const tabFromTrigger = pressKey(trigger, 'Tab')
-    expect(tabFromTrigger.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(input)
-
-    act(() => {
-      trigger.focus()
-    })
-    const shiftTabFromTrigger = pressKey(trigger, 'Tab', { shiftKey: true })
-    expect(shiftTabFromTrigger.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(cancelButton)
+    trigger.focus()
+    expect(fireEvent.keyDown(trigger, { key: 'Tab', shiftKey: true })).toBe(false)
+    expect(cancelButton).toHaveFocus()
   })
 
   it('показывает ошибку загрузки задач в диалоге отвязки и повторяет запрос', async () => {
     pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
     listTasksMock.mockRejectedValueOnce(new Error('boom'))
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    await waitForText(dialog, 'Не удалось загрузить задачи. Попробуйте ещё раз.')
-    expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(true)
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('Не удалось загрузить задачи. Попробуйте ещё раз.')
+    expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
 
     listTasksMock.mockResolvedValue(
       makeTaskPage([
@@ -1145,20 +898,16 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
         makeTask({ id: 5, name: 'Другая задача', project_id: 42 }),
       ]),
     )
-    act(() => {
-      getButtonByText(dialog, 'Повторить')?.click()
-    })
-    await vi.waitFor(
+    await user.click(within(dialog).getByRole('button', { name: 'Повторить' }))
+    await waitFor(
       () => {
-        expect(dialog.textContent).not.toContain('Не удалось загрузить задачи')
-        expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(false)
+        expect(dialog).not.toHaveTextContent('Не удалось загрузить задачи')
+        expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeEnabled()
       },
       { timeout: 3000 },
     )
-    act(() => {
-      getButtonByText(dialog, 'Подтвердить')?.click()
-    })
-    await vi.waitFor(
+    await user.click(within(dialog).getByRole('button', { name: 'Подтвердить' }))
+    await waitFor(
       () => {
         expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
           task_ids: [5],
@@ -1184,45 +933,40 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
       }
       return deferredPage.promise
     })
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await selectProject(rendered.container)
-    await vi.waitFor(
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await selectProject(dialog, user)
+    await waitFor(
       () => {
         expect(listTasksMock).toHaveBeenCalledWith({ page: 2, pageSize: 100 })
       },
       { timeout: 3000 },
     )
-    expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Привязать' })).toBeDisabled()
 
-    await act(async () => {
-      deferredPage.resolve(
-        makeTaskPage(
-          [makeTask({ id: 5, name: 'Задача 5', project_id: 42 })],
-          {
-            page: 2,
-            total: 3,
-            total_all: 3,
-            total_mine: 3,
-            total_pages: 2,
-          },
-        ),
-      )
-      await deferredPage.promise
-    })
-    await vi.waitFor(
+    deferredPage.resolve(
+      makeTaskPage(
+        [makeTask({ id: 5, name: 'Задача 5', project_id: 42 })],
+        {
+          page: 2,
+          total: 3,
+          total_all: 3,
+          total_mine: 3,
+          total_pages: 2,
+        },
+      ),
+    )
+    await deferredPage.promise
+    await waitFor(
       () => {
-        expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(false)
+        expect(within(dialog).getByRole('button', { name: 'Привязать' })).toBeEnabled()
       },
       { timeout: 3000 },
     )
-    act(() => {
-      getButtonByText(dialog, 'Привязать')?.click()
-    })
-    await vi.waitFor(
+    await user.click(within(dialog).getByRole('button', { name: 'Привязать' }))
+    await waitFor(
       () => {
         expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
           task_ids: [1, 3, 5],
@@ -1234,25 +978,23 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
   })
 
   it('переключает кнопку на «Отвязать от проекта» после привязки и обновления задачи', async () => {
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
-    act(() => {
-      trigger.click()
-    })
-    await selectProject(rendered.container)
-    const dialog = await waitForDialog(rendered.container)
-    const confirmButton = getButtonByText(dialog, 'Привязать')
-    await waitForEnabled(confirmButton)
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await selectProject(dialog, user)
+    const confirmButton = within(dialog).getByRole('button', { name: 'Привязать' })
+    await waitFor(() => expect(confirmButton).toBeEnabled(), { timeout: 3000 })
     pageTask = makeTask({ id: 3, name: pageTask.name, project_id: 42 })
-    act(() => {
-      confirmButton?.click()
-    })
-    await vi.waitFor(
+    await user.click(confirmButton)
+    await waitFor(
       () => {
-        expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
         expect(trigger.textContent?.trim()).toBe('Отвязать от проекта')
-        expect(getButtonByText(rendered.container, 'Привязать к проекту')).toBeUndefined()
-        expect(document.activeElement).toBe(trigger)
+        expect(
+          screen.queryByRole('button', { name: 'Привязать к проекту' }),
+        ).not.toBeInTheDocument()
+        expect(trigger).toHaveFocus()
       },
       { timeout: 3000 },
     )
@@ -1260,24 +1002,22 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
 
   it('переключает кнопку на «Привязать к проекту» после отвязки и обновления задачи', async () => {
     pageTask = makeTask({ id: 3, name: 'В проекте', project_id: 42 })
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    const confirmButton = getButtonByText(dialog, 'Подтвердить')
-    await waitForEnabled(confirmButton)
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    const confirmButton = within(dialog).getByRole('button', { name: 'Подтвердить' })
+    await waitFor(() => expect(confirmButton).toBeEnabled(), { timeout: 3000 })
     pageTask = makeTask({ id: 3, name: 'В проекте', project_id: undefined })
-    act(() => {
-      confirmButton?.click()
-    })
-    await vi.waitFor(
+    await user.click(confirmButton)
+    await waitFor(
       () => {
-        expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
         expect(trigger.textContent?.trim()).toBe('Привязать к проекту')
-        expect(getButtonByText(rendered.container, 'Отвязать от проекта')).toBeUndefined()
-        expect(document.activeElement).toBe(trigger)
+        expect(
+          screen.queryByRole('button', { name: 'Отвязать от проекта' }),
+        ).not.toBeInTheDocument()
+        expect(trigger).toHaveFocus()
       },
       { timeout: 3000 },
     )
@@ -1291,54 +1031,44 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
         makeTask({ id: 5, name: 'Задача 5', project_id: 42 }),
       ]),
     )
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Отвязать от проекта')
-    act(() => {
-      trigger.click()
-    })
-    const firstDialog = await waitForDialog(rendered.container)
-    const firstConfirm = getButtonByText(firstDialog, 'Подтвердить')
-    await waitForEnabled(firstConfirm)
-    act(() => {
-      getButtonByText(firstDialog, 'Отмена')?.click()
-    })
-    expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Отвязать от проекта' })
+    await user.click(trigger)
+    const firstDialog = await screen.findByRole('dialog')
+    const firstConfirm = within(firstDialog).getByRole('button', { name: 'Подтвердить' })
+    await waitFor(() => expect(firstConfirm).toBeEnabled(), { timeout: 3000 })
+    await user.click(within(firstDialog).getByRole('button', { name: 'Отмена' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
     const deferred = createDeferred<TaskPageDTO>()
     listTasksMock.mockReturnValueOnce(deferred.promise)
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await waitForDialog(rendered.container)
-    await vi.waitFor(
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(
       () => {
-        expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Загрузка задач…')
-        expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(true)
+        expect(within(dialog).getByRole('status').textContent).toBe('Загрузка задач…')
+        expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
       },
       { timeout: 3000 },
     )
 
-    await act(async () => {
-      deferred.resolve(
-        makeTaskPage([
-          pageTask,
-          makeTask({ id: 5, name: 'Задача 5', project_id: 42 }),
-          makeTask({ id: 6, name: 'Задача 6', project_id: 42 }),
-        ]),
-      )
-      await deferred.promise
-    })
-    await vi.waitFor(
+    deferred.resolve(
+      makeTaskPage([
+        pageTask,
+        makeTask({ id: 5, name: 'Задача 5', project_id: 42 }),
+        makeTask({ id: 6, name: 'Задача 6', project_id: 42 }),
+      ]),
+    )
+    await deferred.promise
+    await waitFor(
       () => {
-        expect(dialog.querySelector('[role="status"]')).toBeNull()
-        expect(getButtonByText(dialog, 'Подтвердить')?.disabled).toBe(false)
+        expect(within(dialog).queryByRole('status')).not.toBeInTheDocument()
+        expect(within(dialog).getByRole('button', { name: 'Подтвердить' })).toBeEnabled()
       },
       { timeout: 3000 },
     )
-    act(() => {
-      getButtonByText(dialog, 'Подтвердить')?.click()
-    })
-    await vi.waitFor(
+    await user.click(within(dialog).getByRole('button', { name: 'Подтвердить' }))
+    await waitFor(
       () => {
         expect(replaceProjectTasksMock).toHaveBeenCalledWith(42, {
           task_ids: [5, 6],
@@ -1356,49 +1086,46 @@ describe('TaskOverviewPage привязка и отвязка задачи', () 
         pageTask,
       ]),
     )
-    const rendered = renderPage()
-    const trigger = await waitForButton(rendered.container, 'Привязать к проекту')
-    act(() => {
-      trigger.click()
-    })
-    const dialog = await selectProject(rendered.container)
-    const confirmButton = getButtonByText(dialog, 'Привязать')
-    await waitForEnabled(confirmButton)
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Привязать к проекту' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await selectProject(dialog, user)
+    const confirmButton = within(dialog).getByRole('button', { name: 'Привязать' })
+    await waitFor(() => expect(confirmButton).toBeEnabled(), { timeout: 3000 })
     replaceProjectTasksMock.mockRejectedValueOnce(
       new Error('projects: invalid input: projects: task not found: 3'),
     )
-    act(() => {
-      confirmButton?.click()
-    })
+    await user.click(confirmButton)
     const expectedMessage =
       'Не удалось изменить привязку задачи к проекту: возможно, задача уже привязана к другому проекту или удалена. Обновите страницу и попробуйте ещё раз.'
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(expectedMessage)
+        expect(within(dialog).getByRole('alert').textContent).toBe(expectedMessage)
       },
       { timeout: 3000 },
     )
-    expect(rendered.container.querySelector('[role="dialog"]')).not.toBeNull()
-    expect(dialog.textContent).not.toContain('projects:')
-    expect(getProjectPickerInput(dialog)?.value).toBe('Северный аванпост')
-    await vi.waitFor(
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent('projects:')
+    expect(within(dialog).getByRole('combobox', { name: 'Проект' })).toHaveValue(
+      'Северный аванпост',
+    )
+    await waitFor(
       () => {
-        expect(getButtonByText(dialog, 'Привязать')?.disabled).toBe(false)
-        expect(getButtonByText(dialog, 'Отмена')?.disabled).toBe(false)
-        expect(getProjectPickerInput(dialog)?.disabled).toBe(false)
+        expect(within(dialog).getByRole('button', { name: 'Привязать' })).toBeEnabled()
+        expect(within(dialog).getByRole('button', { name: 'Отмена' })).toBeEnabled()
+        expect(within(dialog).getByRole('combobox', { name: 'Проект' })).toBeEnabled()
       },
       { timeout: 3000 },
     )
-    act(() => {
-      getButtonByText(dialog, 'Привязать')?.click()
-    })
-    await vi.waitFor(
+    await user.click(within(dialog).getByRole('button', { name: 'Привязать' }))
+    await waitFor(
       () => {
         expect(replaceProjectTasksMock).toHaveBeenLastCalledWith(42, {
           task_ids: [1, 3],
           expected_version: 'v1',
         })
-        expect(rendered.container.querySelector('[role="dialog"]')).toBeNull()
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       },
       { timeout: 3000 },
     )

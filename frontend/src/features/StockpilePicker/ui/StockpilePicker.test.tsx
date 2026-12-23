@@ -1,16 +1,24 @@
 // @vitest-environment jsdom
 
-import { act, useState } from 'react'
+import { useState } from 'react'
 import type { ReactElement } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GlobalSearchResponseDTO } from '../../../shared/generated/dto.ts'
 import { searchGlobal } from '../../../shared/api/globalSearch.ts'
 import StockpilePicker from './StockpilePicker.tsx'
 import type { StockpilePickerProps } from './StockpilePicker.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.mock('../../../shared/api/globalSearch.ts', () => ({
   searchGlobal: vi.fn(),
@@ -131,171 +139,132 @@ function ControlledPicker({
   )
 }
 
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
-function mount(element: ReactElement) {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
+function renderPicker(element: ReactElement) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>{element}</QueryClientProvider>,
-    )
-  })
-  mountedRoot = root
-  mountedContainer = container
-  return { container, root, queryClient }
-}
-
-function getInput(container: HTMLElement) {
-  const input = container.querySelector<HTMLInputElement>('input[role="combobox"]')
-  if (input == null) throw new Error('Не найден combobox')
-  return input
-}
-
-function getOptions(container: HTMLElement) {
-  return Array.from(container.querySelectorAll<HTMLElement>('[role="option"]'))
-}
-
-function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-  setter?.call(input, value)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
-function typeReplacingSelection(input: HTMLInputElement, text: string) {
-  const start = input.selectionStart ?? input.value.length
-  const end = input.selectionEnd ?? input.value.length
-  const next = `${input.value.slice(0, start)}${text}${input.value.slice(end)}`
-  setInputValue(input, next)
-}
-
-async function wait(ms: number) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms))
-  })
-}
-
-async function flushAct(delay = 10) {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, delay))
-  })
-}
-
-async function waitUntil(check: () => void, timeout = 2000) {
-  const deadline = Date.now() + timeout
-  let lastError: unknown
-  while (true) {
-    try {
-      await flushAct()
-      check()
-      return
-    } catch (error) {
-      lastError = error
-      if (Date.now() >= deadline) throw lastError
-    }
+  const wrap = (node: ReactElement) => (
+    <QueryClientProvider client={queryClient}>{node}</QueryClientProvider>
+  )
+  const result = render(wrap(element))
+  const input = screen.getByRole('combobox') as HTMLInputElement
+  return {
+    ...result,
+    input,
+    queryClient,
+    rerenderPicker: (node: ReactElement) => result.rerender(wrap(node)),
   }
 }
 
-async function waitForSearchCalls(count: number) {
-  await waitUntil(() => {
-    expect(searchGlobalMock).toHaveBeenCalledTimes(count)
-  })
+function getOptions() {
+  return screen.queryAllByRole('option')
 }
 
-async function waitForText(container: HTMLElement, text: string) {
-  await waitUntil(() => {
-    expect(container.textContent).toContain(text)
-  })
+function getOptionTexts() {
+  return getOptions().map((option) => option.textContent?.trim())
 }
 
-function pressKey(key: string) {
-  return new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+function changeInput(input: HTMLInputElement, value: string) {
+  fireEvent.change(input, { target: { value } })
 }
 
-function pointerDown(element: EventTarget, button = 0) {
-  const event = new MouseEvent('pointerdown', {
-    bubbles: true,
-    cancelable: true,
-    button,
-  })
-  element.dispatchEvent(event)
-  return event
+function pressKey(
+  input: HTMLInputElement,
+  key: string,
+  init: { shiftKey?: boolean } = {},
+) {
+  const notPrevented = fireEvent.keyDown(input, { key, ...init })
+  return { defaultPrevented: !notPrevented }
 }
 
-function click(element: EventTarget) {
-  element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+function pointerDown(element: Element, button = 0) {
+  const notPrevented = fireEvent.pointerDown(element, { button })
+  return { defaultPrevented: !notPrevented }
 }
 
-function pressMouseAt(input: HTMLInputElement, position: number, button = 0) {
-  const downEvent = new MouseEvent('mousedown', {
-    bubbles: true,
-    cancelable: true,
-    button,
-  })
-  act(() => {
-    input.dispatchEvent(downEvent)
-    if (!downEvent.defaultPrevented) {
+function pressMouseAt(
+  input: HTMLInputElement,
+  position: number,
+  button = 0,
+) {
+  const notPrevented = fireEvent.mouseDown(input, { button })
+  if (notPrevented) {
+    act(() => {
       input.focus()
       input.setSelectionRange(position, position)
-    }
-  })
-  return downEvent
+    })
+  }
+  return { defaultPrevented: !notPrevented }
 }
 
-function releaseMouseAndClick(element: HTMLElement) {
+function releaseMouseAndClick(element: Element) {
+  fireEvent.mouseUp(element)
+  fireEvent.click(element)
+}
+
+function blurWithFocusLoss(input: HTMLInputElement) {
   act(() => {
-    element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }))
-    element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    input.blur()
+  })
+}
+
+function focusInput(input: HTMLInputElement) {
+  act(() => {
+    input.focus()
+  })
+}
+
+function waitForSearchCalls(count: number) {
+  return waitFor(
+    () => {
+      expect(searchGlobalMock).toHaveBeenCalledTimes(count)
+    },
+    { timeout: 2000 },
+  )
+}
+
+async function advanceFakeTime(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms)
   })
 }
 
 beforeEach(() => {
+  searchGlobalMock.mockReset()
   searchGlobalMock.mockResolvedValue({ sections: [] })
 })
 
+afterEach(cleanup)
+
 afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
+  vi.useRealTimers()
 })
 
 describe('StockpilePicker', () => {
   it('не отправляет запрос при пустом и пробельном запросе и не открывается по фокусу без optional', async () => {
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const user = userEvent.setup()
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      input.focus()
-    })
+    await user.tab()
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    act(() => {
-      setInputValue(input, '   ')
-    })
-    await wait(250)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      changeInput(input, '   ')
+      await advanceFakeTime(250)
+    } finally {
+      vi.useRealTimers()
+    }
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('отправляет обрезанный запрос с категорией stockpiles после debounce и показывает только склады', async () => {
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      setInputValue(input, '  север  ')
-    })
+    changeInput(input, '  север  ')
     expect(searchGlobalMock).not.toHaveBeenCalled()
 
     await waitForSearchCalls(1)
@@ -303,12 +272,9 @@ describe('StockpilePicker', () => {
       query: 'север',
       categories: ['stockpiles'],
     })
-    await waitForText(container, 'Северный склад')
-    expect(container.textContent).not.toContain('Проект-обманка')
-    expect(getOptions(container).map((option) => option.textContent?.trim())).toEqual([
-      'Северный склад',
-      'Южный склад',
-    ])
+    await screen.findByText('Северный склад')
+    expect(screen.queryByText('Проект-обманка')).not.toBeInTheDocument()
+    expect(getOptionTexts()).toEqual(['Северный склад', 'Южный склад'])
   })
 
   it('показывает загрузку и скрывает устаревшие результаты, пока второй запрос в полёте', async () => {
@@ -320,37 +286,28 @@ describe('StockpilePicker', () => {
           resolveSecond = resolve
         }),
     )
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
 
-    act(() => {
-      setInputValue(input, 'южный')
-    })
-    expect(container.textContent).toContain('Поиск…')
-    expect(container.textContent).not.toContain('Северный склад')
+    changeInput(input, 'южный')
+    expect(screen.getByRole('status')).toHaveTextContent('Поиск…')
+    expect(screen.queryByText('Северный склад')).not.toBeInTheDocument()
     expect(searchGlobalMock).toHaveBeenCalledTimes(1)
 
     await waitForSearchCalls(2)
-    await flushAct()
     expect(searchGlobalMock).toHaveBeenLastCalledWith({
       query: 'южный',
       categories: ['stockpiles'],
     })
-    expect(container.textContent).toContain('Поиск…')
-    expect(container.textContent).not.toContain('Северный склад')
-    expect(getOptions(container)).toHaveLength(0)
+    expect(screen.getByRole('status')).toHaveTextContent('Поиск…')
+    expect(screen.queryByText('Северный склад')).not.toBeInTheDocument()
+    expect(getOptions()).toHaveLength(0)
 
-    await act(async () => {
-      resolveSecond(southOnlyResponse)
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    await waitForText(container, 'Южный склад')
-    expect(container.textContent).not.toContain('Поиск…')
+    resolveSecond(southOnlyResponse)
+    await screen.findByText('Южный склад')
+    expect(screen.queryByText('Поиск…')).not.toBeInTheDocument()
   })
 
   it('держит статус загрузки до получения ответа', async () => {
@@ -361,412 +318,293 @@ describe('StockpilePicker', () => {
           resolveSearch = resolve
         }),
     )
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await wait(250)
-    expect(container.textContent).toContain('Поиск…')
+    changeInput(input, 'север')
+    expect(screen.getByRole('status')).toHaveTextContent('Поиск…')
+    await waitForSearchCalls(1)
+    expect(screen.getByRole('status')).toHaveTextContent('Поиск…')
 
-    await act(async () => {
-      resolveSearch(stockpileResponse)
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    })
-    expect(container.textContent).not.toContain('Поиск…')
-    expect(container.textContent).toContain('Северный склад')
+    resolveSearch(stockpileResponse)
+    await screen.findByText('Северный склад')
+    expect(screen.queryByText('Поиск…')).not.toBeInTheDocument()
   })
 
   it('показывает ошибку и сохраняет «Без склада» в optional-режиме', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockRejectedValueOnce(new Error('boom'))
-    const { container } = mount(<ControlledPicker optional onChange={vi.fn()} />)
-    const input = getInput(container)
+    renderPicker(<ControlledPicker optional onChange={vi.fn()} />)
 
-    act(() => {
-      input.focus()
-    })
-    expect(container.textContent).toContain('Без склада')
+    await user.tab()
+    const input = screen.getByRole('combobox') as HTMLInputElement
+    expect(screen.getByText('Без склада')).toBeInTheDocument()
 
-    act(() => {
-      setInputValue(input, 'ошибка')
-    })
-    await waitForText(container, 'Не удалось загрузить список')
-    expect(getOptions(container).map((option) => option.textContent?.trim())).toEqual([
-      'Без склада',
-    ])
-    expect(container.textContent).not.toContain('Поиск…')
+    changeInput(input, 'ошибка')
+    await screen.findByText('Не удалось загрузить список')
+    expect(getOptionTexts()).toEqual(['Без склада'])
+    expect(screen.queryByText('Поиск…')).not.toBeInTheDocument()
   })
 
   it('показывает «Ничего не найдено» и сохраняет «Без склада» в optional-режиме', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValueOnce({ sections: [] })
-    const { container } = mount(<ControlledPicker optional onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(
+      <ControlledPicker optional onChange={vi.fn()} />,
+    )
 
-    act(() => {
-      input.focus()
-    })
-
-    act(() => {
-      setInputValue(input, 'нет')
-    })
-    await waitForText(container, 'Ничего не найдено')
-    expect(getOptions(container).map((option) => option.textContent?.trim())).toEqual([
-      'Без склада',
-    ])
+    await user.tab()
+    changeInput(input, 'нет')
+    await screen.findByText('Ничего не найдено')
+    expect(getOptionTexts()).toEqual(['Без склада'])
   })
 
   it('выбирает склад, показывает название и восстанавливает его после редактирования и blur', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
     const onChange = vi.fn()
-    const { container } = mount(
-      <ControlledPicker onChange={onChange} />,
-    )
-    const input = getInput(container)
-    act(() => {
-      input.focus()
-    })
+    const { input } = renderPicker(<ControlledPicker onChange={onChange} />)
+    await user.tab()
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    expect(option).toBeDefined()
-
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
     expect(onChange).toHaveBeenCalledWith('7')
-    expect(input.value).toBe('Северный склад')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(input).toHaveValue('Северный склад')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    act(() => {
-      setInputValue(input, 'южный')
-    })
-    expect(input.value).toBe('южный')
-    act(() => {
-      input.blur()
-    })
-    expect(input.value).toBe('Северный склад')
+    changeInput(input, 'южный')
+    expect(input).toHaveValue('южный')
+    blurWithFocusLoss(input)
+    expect(input).toHaveValue('Северный склад')
   })
 
-  it('в optional-режиме открывает «Без склада» по фокусу без запроса и очищает значение', () => {
+  it('в optional-режиме открывает «Без склада» по фокусу без запроса и очищает значение', async () => {
+    const user = userEvent.setup()
     const onChange = vi.fn()
-    const { container } = mount(
+    renderPicker(
       <ControlledPicker initialValue="7" optional onChange={onChange} />,
     )
-    const input = getInput(container)
-    expect(input.value).toBe('7')
+    const input = screen.getByRole('combobox') as HTMLInputElement
+    expect(input).toHaveValue('7')
 
-    act(() => {
-      input.focus()
-    })
+    await user.tab()
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    const options = getOptions(container)
-    expect(options.map((option) => option.textContent?.trim())).toEqual(['Без склада'])
+    expect(getOptions()).toHaveLength(1)
+    expect(getOptionTexts()).toEqual(['Без склада'])
 
-    act(() => {
-      const noneOption = options[0]
-      if (noneOption != null) pointerDown(noneOption)
-    })
+    const noneOption = screen.getByRole('option', { name: 'Без склада' })
+    pointerDown(noneOption)
     expect(onChange).toHaveBeenCalledWith(null)
-    expect(input.value).toBe('')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(input).toHaveValue('')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('в optional-режиме сохраняет выбранное название при фокусе и ищет только после ввода', async () => {
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
     searchGlobalMock.mockResolvedValueOnce(southOnlyResponse)
     const onChange = vi.fn()
-    const { container } = mount(
+    const { input } = renderPicker(
       <ControlledPicker optional onChange={onChange} />,
     )
-    const input = getInput(container)
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    expect(input.value).toBe('Северный склад')
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    expect(input).toHaveValue('Северный склад')
     searchGlobalMock.mockClear()
 
-    act(() => {
-      input.blur()
-    })
-    act(() => {
-      input.focus()
-    })
-    expect(input.value).toBe('Северный склад')
-    expect(getOptions(container).map((item) => item.textContent?.trim())).toEqual([
-      'Без склада',
-    ])
-    await wait(250)
+    focusInput(input)
+    blurWithFocusLoss(input)
+    focusInput(input)
+    expect(input).toHaveValue('Северный склад')
+    expect(getOptionTexts()).toEqual(['Без склада'])
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await advanceFakeTime(250)
+    } finally {
+      vi.useRealTimers()
+    }
     expect(searchGlobalMock).not.toHaveBeenCalled()
 
-    act(() => {
-      setInputValue(input, 'южный')
-    })
+    changeInput(input, 'южный')
     await waitForSearchCalls(1)
     expect(searchGlobalMock).toHaveBeenCalledWith({
       query: 'южный',
       categories: ['stockpiles'],
     })
-    await waitForText(container, 'Южный склад')
-    expect(getOptions(container).map((item) => item.textContent?.trim())).toEqual([
-      'Без склада',
-      'Южный склад',
-    ])
+    await screen.findByText('Южный склад')
+    expect(getOptionTexts()).toEqual(['Без склада', 'Южный склад'])
   })
 
   it('показывает внешнее неизвестное значение как есть и очищает поле при null', () => {
     const onChange = vi.fn()
-    const { container, root, queryClient } = mount(
+    const view = renderPicker(
       <StockpilePicker value="999" onChange={onChange} />,
     )
-    const input = getInput(container)
-    expect(input.value).toBe('999')
+    expect(view.input).toHaveValue('999')
 
-    act(() => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <StockpilePicker value={null} onChange={onChange} />
-        </QueryClientProvider>,
-      )
-    })
-    expect(input.value).toBe('')
+    view.rerenderPicker(<StockpilePicker value={null} onChange={onChange} />)
+    expect(view.input).toHaveValue('')
   })
 
   it('навигирует стрелками по результатам и выбирает активную опцию по Enter', async () => {
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
     const onChange = vi.fn()
-    const { container } = mount(
-      <ControlledPicker onChange={onChange} />,
-    )
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={onChange} />)
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const options = getOptions(container)
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const options = getOptions()
     expect(options).toHaveLength(2)
 
-    act(() => {
-      input.dispatchEvent(pressKey('ArrowDown'))
-    })
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id)
-    act(() => {
-      input.dispatchEvent(pressKey('ArrowDown'))
-    })
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[1]?.id)
-    act(() => {
-      input.dispatchEvent(pressKey('ArrowDown'))
-    })
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id)
-    act(() => {
-      input.dispatchEvent(pressKey('ArrowUp'))
-    })
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[1]?.id)
+    pressKey(input, 'ArrowDown')
+    expect(input).toHaveAttribute('aria-activedescendant', options[0]?.id)
+    pressKey(input, 'ArrowDown')
+    expect(input).toHaveAttribute('aria-activedescendant', options[1]?.id)
+    pressKey(input, 'ArrowDown')
+    expect(input).toHaveAttribute('aria-activedescendant', options[0]?.id)
+    pressKey(input, 'ArrowUp')
+    expect(input).toHaveAttribute('aria-activedescendant', options[1]?.id)
 
-    act(() => {
-      input.dispatchEvent(pressKey('Enter'))
-    })
+    pressKey(input, 'Enter')
     expect(onChange).toHaveBeenCalledWith('9')
-    expect(input.value).toBe('Южный склад')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(input).toHaveValue('Южный склад')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('Tab выбирает первый результат поиска, если активная опция не выбрана', async () => {
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
     const onChange = vi.fn()
-    const { container } = mount(
-      <ControlledPicker onChange={onChange} />,
-    )
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={onChange} />)
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const tabEvent = pressKey('Tab')
-    act(() => {
-      input.dispatchEvent(tabEvent)
-    })
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const tabEvent = pressKey(input, 'Tab')
     expect(tabEvent.defaultPrevented).toBe(true)
     expect(onChange).toHaveBeenCalledWith('7')
-    expect(input.value).toBe('Северный склад')
+    expect(input).toHaveValue('Северный склад')
   })
 
-  it('Tab в optional-режиме без активной опции закрывает список и не выбирает «Без склада», а с активной — выбирает', () => {
+  it('Tab в optional-режиме без активной опции закрывает список и не выбирает «Без склада», а с активной — выбирает', async () => {
+    const user = userEvent.setup()
     const onChange = vi.fn()
-    const { container } = mount(
+    const { input } = renderPicker(
       <ControlledPicker initialValue="7" optional onChange={onChange} />,
     )
-    const input = getInput(container)
 
-    act(() => {
-      input.focus()
-    })
-    const firstTab = pressKey('Tab')
-    act(() => {
-      input.dispatchEvent(firstTab)
-    })
+    await user.tab()
+    const firstTab = pressKey(input, 'Tab')
     expect(firstTab.defaultPrevented).toBe(false)
     expect(onChange).not.toHaveBeenCalled()
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    act(() => {
-      input.blur()
-      input.focus()
-    })
-    act(() => {
-      input.dispatchEvent(pressKey('ArrowDown'))
-    })
-    const secondTab = pressKey('Tab')
-    act(() => {
-      input.dispatchEvent(secondTab)
-    })
+    blurWithFocusLoss(input)
+    focusInput(input)
+    pressKey(input, 'ArrowDown')
+    const secondTab = pressKey(input, 'Tab')
     expect(secondTab.defaultPrevented).toBe(true)
     expect(onChange).toHaveBeenCalledWith(null)
-    expect(input.value).toBe('')
+    expect(input).toHaveValue('')
   })
 
   it('закрывает список по Escape и восстанавливает отображение', async () => {
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
 
-    const escapeEvent = pressKey('Escape')
-    act(() => {
-      input.dispatchEvent(escapeEvent)
-    })
+    const escapeEvent = pressKey(input, 'Escape')
     expect(escapeEvent.defaultPrevented).toBe(true)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(input.value).toBe('')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue('')
   })
 
   it('закрывает список и отбрасывает черновик по pointerdown вне пикера', async () => {
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
 
-    act(() => {
-      pointerDown(document.body)
-    })
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(input.value).toBe('')
+    pointerDown(document.body)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue('')
   })
 
   it('повторно открывает optional-список по клику на уже сфокусированное поле после выбора и Escape', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker optional onChange={vi.fn()} />)
-    const input = getInput(container)
-
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
+    const { input } = renderPicker(
+      <ControlledPicker optional onChange={vi.fn()} />,
     )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    expect(document.activeElement).toBe(input)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    expect(input).toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
     input.setSelectionRange('Северный склад'.length, 'Северный склад'.length)
-    act(() => {
-      click(input)
-    })
-    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
-    expect(getOptions(container).map((item) => item.textContent?.trim())).toEqual([
-      'Без склада',
-    ])
+    await user.click(input)
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    expect(getOptionTexts()).toEqual(['Без склада'])
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
 
     const callsAfterReopen = searchGlobalMock.mock.calls.length
-    await wait(250)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await advanceFakeTime(250)
+    } finally {
+      vi.useRealTimers()
+    }
     expect(searchGlobalMock).toHaveBeenCalledTimes(callsAfterReopen)
 
-    act(() => {
-      input.dispatchEvent(pressKey('Escape'))
-    })
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(document.activeElement).toBe(input)
+    pressKey(input, 'Escape')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
 
-    act(() => {
-      click(input)
-    })
-    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
-    expect(getOptions(container).map((item) => item.textContent?.trim())).toEqual([
-      'Без склада',
-    ])
+    await user.click(input)
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    expect(getOptionTexts()).toEqual(['Без склада'])
   })
 
   it('реалистичная последовательность мыши заменяет выбранное значение при вводе в optional-режиме', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker optional onChange={vi.fn()} />)
-    const input = getInput(container)
-
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
+    const { input } = renderPicker(
+      <ControlledPicker optional onChange={vi.fn()} />,
     )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    expect(input.value).toBe('Северный склад')
-    expect(document.activeElement).toBe(input)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    expect(input).toHaveValue('Северный склад')
+    expect(input).toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
     const downEvent = pressMouseAt(input, 'Северный склад'.length)
     expect(downEvent.defaultPrevented).toBe(true)
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
-    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
-    expect(getOptions(container).map((item) => item.textContent?.trim())).toEqual([
-      'Без склада',
-    ])
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    expect(getOptionTexts()).toEqual(['Без склада'])
 
     releaseMouseAndClick(input)
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
-    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
 
-    act(() => {
-      typeReplacingSelection(input, 'ю')
-    })
-    expect(input.value).toBe('ю')
+    await user.keyboard('ю')
+    expect(input).toHaveValue('ю')
     await waitForSearchCalls(2)
     expect(searchGlobalMock.mock.calls.map(([params]) => params.query)).toEqual([
       'север',
@@ -779,26 +617,18 @@ describe('StockpilePicker', () => {
   })
 
   it('реалистичная последовательность мыши заменяет выбранное значение при вводе без optional', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    expect(input.value).toBe('Северный склад')
-    expect(document.activeElement).toBe(input)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    expect(input).toHaveValue('Северный склад')
+    expect(input).toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
     const downEvent = pressMouseAt(input, 'Северный склад'.length)
     expect(downEvent.defaultPrevented).toBe(true)
@@ -808,12 +638,10 @@ describe('StockpilePicker', () => {
     releaseMouseAndClick(input)
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    act(() => {
-      typeReplacingSelection(input, 'ю')
-    })
-    expect(input.value).toBe('ю')
+    await user.keyboard('ю')
+    expect(input).toHaveValue('ю')
     await waitForSearchCalls(2)
     expect(searchGlobalMock.mock.calls.map(([params]) => params.query)).toEqual([
       'север',
@@ -826,31 +654,21 @@ describe('StockpilePicker', () => {
   })
 
   it('mousedown на расфокусированном выбранном поле фокусирует и выделяет значение', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    act(() => {
-      input.blur()
-    })
-    expect(document.activeElement).not.toBe(input)
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    blurWithFocusLoss(input)
+    expect(input).not.toHaveFocus()
 
     const downEvent = pressMouseAt(input, 'Северный склад'.length)
     expect(downEvent.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(input)
+    expect(input).toHaveFocus()
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
 
@@ -858,10 +676,8 @@ describe('StockpilePicker', () => {
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
 
-    act(() => {
-      typeReplacingSelection(input, 'ю')
-    })
-    expect(input.value).toBe('ю')
+    await user.keyboard('ю')
+    expect(input).toHaveValue('ю')
     await waitForSearchCalls(2)
     expect(searchGlobalMock.mock.calls.map(([params]) => params.query)).toEqual([
       'север',
@@ -870,30 +686,18 @@ describe('StockpilePicker', () => {
   })
 
   it('в режиме редактирования mousedown не предотвращается и не сбрасывает каретку', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    act(() => {
-      typeReplacingSelection(input, 'ю')
-    })
-    expect(input.value).toBe('ю')
-    act(() => {
-      input.setSelectionRange(0, 0)
-    })
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    await user.keyboard('ю')
+    expect(input).toHaveValue('ю')
+    input.setSelectionRange(0, 0)
 
     const downEvent = pressMouseAt(input, 0)
     expect(downEvent.defaultPrevented).toBe(false)
@@ -903,53 +707,38 @@ describe('StockpilePicker', () => {
     releaseMouseAndClick(input)
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe(0)
-    expect(input.value).toBe('ю')
+    expect(input).toHaveValue('ю')
 
     const nonPrimaryDown = pressMouseAt(input, 0, 2)
     expect(nonPrimaryDown.defaultPrevented).toBe(false)
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe(0)
-    expect(input.value).toBe('ю')
+    expect(input).toHaveValue('ю')
   })
 
   it('Escape в режиме редактирования с закрытым списком выделяет восстановленное название', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    expect(input.value).toBe('Северный склад')
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    expect(input).toHaveValue('Северный склад')
 
-    act(() => {
-      setInputValue(input, '')
-    })
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    changeInput(input, '')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    const escapeEvent = pressKey('Escape')
-    act(() => {
-      input.dispatchEvent(escapeEvent)
-    })
+    const escapeEvent = pressKey(input, 'Escape')
     expect(escapeEvent.defaultPrevented).toBe(true)
-    expect(input.value).toBe('Северный склад')
+    expect(input).toHaveValue('Северный склад')
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
 
-    act(() => {
-      typeReplacingSelection(input, 'з')
-    })
-    expect(input.value).toBe('з')
+    await user.keyboard('з')
+    expect(input).toHaveValue('з')
     await waitForSearchCalls(2)
     expect(searchGlobalMock.mock.calls.map(([params]) => params.query)).toEqual([
       'север',
@@ -958,46 +747,33 @@ describe('StockpilePicker', () => {
   })
 
   it('Escape из открытого списка в optional-режиме выделяет восстановленное название', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker optional onChange={vi.fn()} />)
-    const input = getInput(container)
-
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
+    const { input } = renderPicker(
+      <ControlledPicker optional onChange={vi.fn()} />,
     )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    expect(input.value).toBe('Северный склад')
 
-    act(() => {
-      typeReplacingSelection(input, 'ю')
-    })
-    expect(input.value).toBe('ю')
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    expect(input).toHaveValue('Северный склад')
+
+    await user.keyboard('ю')
+    expect(input).toHaveValue('ю')
     await waitForSearchCalls(2)
-    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
 
-    const escapeEvent = pressKey('Escape')
-    act(() => {
-      input.dispatchEvent(escapeEvent)
-    })
+    const escapeEvent = pressKey(input, 'Escape')
     expect(escapeEvent.defaultPrevented).toBe(true)
-    expect(input.value).toBe('Северный склад')
+    expect(input).toHaveValue('Северный склад')
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    act(() => {
-      typeReplacingSelection(input, 'з')
-    })
-    expect(input.value).toBe('з')
+    await user.keyboard('з')
+    expect(input).toHaveValue('з')
     await waitForSearchCalls(3)
     expect(searchGlobalMock.mock.calls.map(([params]) => params.query)).toEqual([
       'север',
@@ -1008,188 +784,156 @@ describe('StockpilePicker', () => {
 
   it('связывает combobox со списком и отслеживает активную опцию через aria-activedescendant', async () => {
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
-    const { container } = mount(
+    const { input } = renderPicker(
       <ControlledPicker ariaLabel="Целевой склад" onChange={vi.fn()} />,
     )
-    const input = getInput(container)
 
-    expect(input.getAttribute('aria-label')).toBe('Целевой склад')
-    expect(input.getAttribute('aria-invalid')).toBeNull()
-    expect(input.getAttribute('aria-expanded')).toBe('false')
-    expect(input.getAttribute('aria-controls')).toBeNull()
-    expect(input.getAttribute('aria-activedescendant')).toBeNull()
+    expect(
+      screen.getByRole('combobox', { name: 'Целевой склад' }),
+    ).toBe(input)
+    expect(input).toHaveAttribute('aria-label', 'Целевой склад')
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toHaveAttribute('aria-expanded', 'false')
+    expect(input).not.toHaveAttribute('aria-controls')
+    expect(input).not.toHaveAttribute('aria-activedescendant')
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    expect(input.getAttribute('aria-expanded')).toBe('true')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(input.getAttribute('aria-controls')).toBeNull()
+    changeInput(input, 'север')
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-controls')
 
-    await waitForText(container, 'Северный склад')
-    const listbox = container.querySelector<HTMLElement>('[role="listbox"]')
-    expect(listbox).not.toBeNull()
-    expect(listbox?.getAttribute('aria-label')).toBe('Целевой склад')
-    expect(input.getAttribute('aria-controls')).toBe(listbox?.id)
+    await screen.findByText('Северный склад')
+    const listbox = screen.getByRole('listbox', { name: 'Целевой склад' })
+    expect(input).toHaveAttribute('aria-controls', listbox.id)
 
-    const options = getOptions(container)
-    expect(options.every((item) => item.getAttribute('aria-selected') === 'false')).toBe(true)
+    const options = getOptions()
+    expect(
+      options.every((item) => item.getAttribute('aria-selected') === 'false'),
+    ).toBe(true)
 
-    act(() => {
-      input.dispatchEvent(pressKey('ArrowDown'))
-    })
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id)
-    expect(options[0]?.getAttribute('aria-selected')).toBe('false')
-    expect(options[1]?.getAttribute('aria-selected')).toBe('false')
+    pressKey(input, 'ArrowDown')
+    expect(input).toHaveAttribute('aria-activedescendant', options[0]?.id)
+    expect(options[0]).toHaveAttribute('aria-selected', 'false')
+    expect(options[1]).toHaveAttribute('aria-selected', 'false')
   })
 
   it('помечает aria-selected выбранную опцию, не смешивая её с активной', async () => {
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker optional onChange={vi.fn()} />)
-    const input = getInput(container)
-
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const firstOption = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
+    const { input } = renderPicker(
+      <ControlledPicker optional onChange={vi.fn()} />,
     )
-    act(() => {
-      if (firstOption != null) pointerDown(firstOption)
-    })
 
-    act(() => {
-      click(input)
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const options = getOptions(container)
-    expect(options.map((item) => item.textContent?.trim())).toEqual([
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const firstOption = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(firstOption)
+
+    fireEvent.click(input)
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const options = getOptions()
+    expect(getOptionTexts()).toEqual([
       'Без склада',
       'Северный склад',
       'Южный склад',
     ])
-    expect(options[0]?.getAttribute('aria-selected')).toBe('false')
-    expect(options[1]?.getAttribute('aria-selected')).toBe('true')
-    expect(options[2]?.getAttribute('aria-selected')).toBe('false')
-    expect(input.getAttribute('aria-activedescendant')).toBeNull()
+    expect(options[0]).toHaveAttribute('aria-selected', 'false')
+    expect(options[1]).toHaveAttribute('aria-selected', 'true')
+    expect(options[2]).toHaveAttribute('aria-selected', 'false')
+    expect(input).not.toHaveAttribute('aria-activedescendant')
 
-    act(() => {
-      input.dispatchEvent(pressKey('ArrowDown'))
-    })
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id)
-    expect(options[0]?.getAttribute('aria-selected')).toBe('false')
-    expect(options[1]?.getAttribute('aria-selected')).toBe('true')
-    expect(options[2]?.getAttribute('aria-selected')).toBe('false')
+    pressKey(input, 'ArrowDown')
+    expect(input).toHaveAttribute('aria-activedescendant', options[0]?.id)
+    expect(options[0]).toHaveAttribute('aria-selected', 'false')
+    expect(options[1]).toHaveAttribute('aria-selected', 'true')
+    expect(options[2]).toHaveAttribute('aria-selected', 'false')
   })
 
   it('передаёт invalid в aria-invalid', () => {
-    const { container } = mount(
+    const { input } = renderPicker(
       <ControlledPicker invalid ariaLabel="Целевой склад" />,
     )
-    const input = getInput(container)
-    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
   })
 
   it('в disabled-состоянии не открывает список и не делает запрос', async () => {
-    const { container } = mount(
+    const { input } = renderPicker(
       <ControlledPicker optional disabled ariaLabel="Целевой склад" />,
     )
-    const input = getInput(container)
 
-    expect(input.disabled).toBe(true)
-    act(() => {
-      input.focus()
-      click(input)
-      input.dispatchEvent(pressKey('ArrowDown'))
-    })
-    await wait(250)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(input).toBeDisabled()
+    fireEvent.focusIn(input)
+    fireEvent.click(input)
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await advanceFakeTime(250)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(searchGlobalMock).not.toHaveBeenCalled()
   })
 
   it('Escape при закрытом списке в режиме редактирования восстанавливает выбранный склад и иконку', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    expect(input.value).toBe('Северный склад')
-    expect(container.querySelector('[data-testid="stockpile-picker-icon"]')).not.toBeNull()
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    expect(input).toHaveValue('Северный склад')
+    expect(screen.getByTestId('stockpile-picker-icon')).toBeInTheDocument()
 
-    act(() => {
-      setInputValue(input, '')
-    })
-    expect(input.value).toBe('')
-    expect(container.querySelector('[data-testid="stockpile-picker-icon"]')).toBeNull()
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    changeInput(input, '')
+    expect(input).toHaveValue('')
+    expect(
+      screen.queryByTestId('stockpile-picker-icon'),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
-    const escapeEvent = pressKey('Escape')
-    act(() => {
-      input.dispatchEvent(escapeEvent)
-    })
+    const escapeEvent = pressKey(input, 'Escape')
     expect(escapeEvent.defaultPrevented).toBe(true)
-    expect(input.value).toBe('Северный склад')
-    expect(container.querySelector('[data-testid="stockpile-picker-icon"]')).not.toBeNull()
+    expect(input).toHaveValue('Северный склад')
+    expect(screen.getByTestId('stockpile-picker-icon')).toBeInTheDocument()
   })
 
   it('Enter без активной опции ничего не выбирает', async () => {
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
     const onChange = vi.fn()
-    const { container } = mount(<ControlledPicker onChange={onChange} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={onChange} />)
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    expect(input.getAttribute('aria-activedescendant')).toBeNull()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    expect(input).not.toHaveAttribute('aria-activedescendant')
 
-    const enterEvent = pressKey('Enter')
-    act(() => {
-      input.dispatchEvent(enterEvent)
-    })
+    const enterEvent = pressKey(input, 'Enter')
     expect(enterEvent.defaultPrevented).toBe(true)
     expect(onChange).not.toHaveBeenCalled()
-    expect(input.value).toBe('север')
-    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
+    expect(input).toHaveValue('север')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
   })
 
   it('не рендерит иконку для пустого или пробельного glyph', async () => {
     searchGlobalMock.mockResolvedValueOnce(emptyGlyphResponse)
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      setInputValue(input, 'без')
-    })
-    await waitForText(container, 'Склад без иконки')
-    const option = getOptions(container)[0]
-    expect(option).toBeDefined()
+    changeInput(input, 'без')
+    await screen.findByText('Склад без иконки')
+    const option = screen.getByRole('option', { name: 'Склад без иконки' })
     expect(
-      option?.querySelector('[data-testid="stockpile-picker-option-icon"]'),
-    ).toBeNull()
+      within(option).queryByTestId('stockpile-picker-option-icon'),
+    ).not.toBeInTheDocument()
 
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    expect(input.value).toBe('Склад без иконки')
-    expect(container.querySelector('[data-testid="stockpile-picker-icon"]')).toBeNull()
+    pointerDown(option)
+    expect(input).toHaveValue('Склад без иконки')
+    expect(
+      screen.queryByTestId('stockpile-picker-icon'),
+    ).not.toBeInTheDocument()
   })
 
   it('прокручивает активную опцию в видимую область', async () => {
@@ -1204,19 +948,15 @@ describe('StockpilePicker', () => {
     })
     try {
       searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
-      const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-      const input = getInput(container)
+      const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-      act(() => {
-        setInputValue(input, 'север')
-      })
-      await waitForText(container, 'Северный склад')
+      changeInput(input, 'север')
+      await screen.findByText('Северный склад')
 
-      act(() => {
-        input.dispatchEvent(pressKey('ArrowDown'))
+      pressKey(input, 'ArrowDown')
+      await waitFor(() => {
+        expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' })
       })
-      await flushAct()
-      expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' })
     } finally {
       if (original != null) {
         Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original)
@@ -1229,162 +969,108 @@ describe('StockpilePicker', () => {
   it('Shift+Tab не выбирает активную опцию и не блокирует обратный переход фокуса', async () => {
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
     const onChange = vi.fn()
-    const { container } = mount(<ControlledPicker onChange={onChange} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={onChange} />)
 
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    act(() => {
-      input.dispatchEvent(pressKey('ArrowDown'))
-    })
-    expect(input.getAttribute('aria-activedescendant')).not.toBeNull()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    pressKey(input, 'ArrowDown')
+    expect(input).toHaveAttribute('aria-activedescendant')
 
-    const shiftTabEvent = new KeyboardEvent('keydown', {
-      key: 'Tab',
-      shiftKey: true,
-      bubbles: true,
-      cancelable: true,
-    })
-    act(() => {
-      input.dispatchEvent(shiftTabEvent)
-    })
+    const shiftTabEvent = pressKey(input, 'Tab', { shiftKey: true })
     expect(shiftTabEvent.defaultPrevented).toBe(false)
     expect(onChange).not.toHaveBeenCalled()
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
-  it('Shift+Tab в optional-режиме не выбирает «Без склада»', () => {
+  it('Shift+Tab в optional-режиме не выбирает «Без склада»', async () => {
+    const user = userEvent.setup()
     const onChange = vi.fn()
-    const { container } = mount(
+    const { input } = renderPicker(
       <ControlledPicker initialValue="7" optional onChange={onChange} />,
     )
-    const input = getInput(container)
 
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      input.dispatchEvent(pressKey('ArrowDown'))
-    })
-    expect(getOptions(container)[0]?.textContent?.trim()).toBe('Без склада')
+    await user.tab()
+    pressKey(input, 'ArrowDown')
+    expect(getOptions()[0]).toHaveTextContent('Без склада')
 
-    const shiftTabEvent = new KeyboardEvent('keydown', {
-      key: 'Tab',
-      shiftKey: true,
-      bubbles: true,
-      cancelable: true,
-    })
-    act(() => {
-      input.dispatchEvent(shiftTabEvent)
-    })
+    const shiftTabEvent = pressKey(input, 'Tab', { shiftKey: true })
     expect(shiftTabEvent.defaultPrevented).toBe(false)
     expect(onChange).not.toHaveBeenCalled()
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(input.value).toBe('7')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue('7')
   })
 
   it('не-основные кнопки мыши не выбирают опции списка и сохраняют фокус, список и черновик', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
     const onChange = vi.fn()
-    const { container } = mount(
+    const { input } = renderPicker(
       <ControlledPicker initialValue="7" optional onChange={onChange} />,
     )
-    const input = getInput(container)
 
-    act(() => {
-      input.focus()
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const noneOption = screen.getByRole('option', { name: 'Без склада' })
+    const stockpileOption = screen.getByRole('option', {
+      name: 'Северный склад',
     })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const options = getOptions(container)
-    const noneOption = options.find((item) => item.textContent?.trim() === 'Без склада')
-    const stockpileOption = options.find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
 
-    let noneDown: MouseEvent | undefined
-    let stockpileDown: MouseEvent | undefined
-    act(() => {
-      if (noneOption != null) {
-        noneDown = pointerDown(noneOption, 1)
-        if (!noneDown.defaultPrevented) input.blur()
-      }
-      if (stockpileOption != null) {
-        stockpileDown = pointerDown(stockpileOption, 2)
-        if (!stockpileDown.defaultPrevented) input.blur()
-      }
-    })
-    expect(noneDown?.defaultPrevented).toBe(true)
-    expect(stockpileDown?.defaultPrevented).toBe(true)
-    expect(document.activeElement).toBe(input)
+    const noneDown = pointerDown(noneOption, 1)
+    if (!noneDown.defaultPrevented) blurWithFocusLoss(input)
+    const stockpileDown = pointerDown(stockpileOption, 2)
+    if (!stockpileDown.defaultPrevented) blurWithFocusLoss(input)
+    expect(noneDown.defaultPrevented).toBe(true)
+    expect(stockpileDown.defaultPrevented).toBe(true)
+    expect(input).toHaveFocus()
     expect(onChange).not.toHaveBeenCalled()
-    expect(container.querySelector('[role="listbox"]')).not.toBeNull()
-    expect(input.value).toBe('север')
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    expect(input).toHaveValue('север')
   })
 
   it('не-основные кнопки мыши не меняют выделение и не открывают список в сфокусированном поле', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker optional onChange={vi.fn()} />)
-    const input = getInput(container)
-
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
+    const { input } = renderPicker(
+      <ControlledPicker optional onChange={vi.fn()} />,
     )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    expect(input.value).toBe('Северный склад')
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(document.activeElement).toBe(input)
+
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    expect(input).toHaveValue('Северный склад')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveFocus()
 
     input.setSelectionRange('Северный склад'.length, 'Северный склад'.length)
     const rightDown = pressMouseAt(input, 'Северный склад'.length, 2)
     expect(rightDown.defaultPrevented).toBe(true)
     expect(input.selectionStart).toBe('Северный склад'.length)
     expect(input.selectionEnd).toBe('Северный склад'.length)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
     const middleDown = pressMouseAt(input, 'Северный склад'.length, 1)
     expect(middleDown.defaultPrevented).toBe(true)
     expect(input.selectionStart).toBe('Северный склад'.length)
     expect(input.selectionEnd).toBe('Северный склад'.length)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('не-основные кнопки мыши не фокусируют расфокусированное выбранное поле без optional', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker onChange={vi.fn()} />)
-    const input = getInput(container)
+    const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
-    )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    act(() => {
-      input.blur()
-    })
-    expect(document.activeElement).not.toBe(input)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    blurWithFocusLoss(input)
+    expect(input).not.toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
     const valueBefore = input.value
     const startBefore = input.selectionStart
@@ -1392,44 +1078,36 @@ describe('StockpilePicker', () => {
 
     const rightDown = pressMouseAt(input, valueBefore.length, 2)
     expect(rightDown.defaultPrevented).toBe(true)
-    expect(document.activeElement).not.toBe(input)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(input.value).toBe(valueBefore)
+    expect(input).not.toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue(valueBefore)
     expect(input.selectionStart).toBe(startBefore)
     expect(input.selectionEnd).toBe(endBefore)
 
     const middleDown = pressMouseAt(input, valueBefore.length, 1)
     expect(middleDown.defaultPrevented).toBe(true)
-    expect(document.activeElement).not.toBe(input)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(input.value).toBe(valueBefore)
+    expect(input).not.toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue(valueBefore)
     expect(input.selectionStart).toBe(startBefore)
     expect(input.selectionEnd).toBe(endBefore)
   })
 
   it('не-основные кнопки мыши не фокусируют расфокусированное выбранное поле в optional-режиме', async () => {
+    const user = userEvent.setup()
     searchGlobalMock.mockResolvedValue(stockpileResponse)
-    const { container } = mount(<ControlledPicker optional onChange={vi.fn()} />)
-    const input = getInput(container)
-
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      setInputValue(input, 'север')
-    })
-    await waitForText(container, 'Северный склад')
-    const option = getOptions(container).find(
-      (item) => item.textContent?.trim() === 'Северный склад',
+    const { input } = renderPicker(
+      <ControlledPicker optional onChange={vi.fn()} />,
     )
-    act(() => {
-      if (option != null) pointerDown(option)
-    })
-    act(() => {
-      input.blur()
-    })
-    expect(document.activeElement).not.toBe(input)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+
+    await user.tab()
+    changeInput(input, 'север')
+    await screen.findByText('Северный склад')
+    const option = screen.getByRole('option', { name: 'Северный склад' })
+    pointerDown(option)
+    blurWithFocusLoss(input)
+    expect(input).not.toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 
     const valueBefore = input.value
     const startBefore = input.selectionStart
@@ -1437,36 +1115,34 @@ describe('StockpilePicker', () => {
 
     const rightDown = pressMouseAt(input, valueBefore.length, 2)
     expect(rightDown.defaultPrevented).toBe(true)
-    expect(document.activeElement).not.toBe(input)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(input.value).toBe(valueBefore)
+    expect(input).not.toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue(valueBefore)
     expect(input.selectionStart).toBe(startBefore)
     expect(input.selectionEnd).toBe(endBefore)
 
     const middleDown = pressMouseAt(input, valueBefore.length, 1)
     expect(middleDown.defaultPrevented).toBe(true)
-    expect(document.activeElement).not.toBe(input)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
-    expect(input.value).toBe(valueBefore)
+    expect(input).not.toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue(valueBefore)
     expect(input.selectionStart).toBe(startBefore)
     expect(input.selectionEnd).toBe(endBefore)
   })
 
-  it('не-основная кнопка мыши не фокусирует и не открывает пустое optional-поле', () => {
-    const { container } = mount(<ControlledPicker optional onChange={vi.fn()} />)
-    const input = getInput(container)
+  it('не-основная кнопка мыши не фокусирует и не открывает пустое optional-поле', async () => {
+    const user = userEvent.setup()
+    const { input } = renderPicker(
+      <ControlledPicker optional onChange={vi.fn()} />,
+    )
 
-    act(() => {
-      input.focus()
-    })
-    act(() => {
-      input.blur()
-    })
-    expect(document.activeElement).not.toBe(input)
+    await user.tab()
+    blurWithFocusLoss(input)
+    expect(input).not.toHaveFocus()
 
     const downEvent = pressMouseAt(input, 0, 2)
     expect(downEvent.defaultPrevented).toBe(true)
-    expect(document.activeElement).not.toBe(input)
-    expect(container.querySelector('[role="listbox"]')).toBeNull()
+    expect(input).not.toHaveFocus()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 })
