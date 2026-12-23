@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
@@ -13,6 +13,39 @@ import styles from './DepositSpecifiedResourcePage.module.css'
 
 const FORM_ID = 'deposit-specified-resource-form'
 
+interface DepositSpecifiedResourceFormProps {
+  itemId: string
+  onSubmit: (count: number) => void
+  errorMessage: string | null
+}
+
+const DepositSpecifiedResourceForm = memo(function DepositSpecifiedResourceForm({
+  itemId,
+  onSubmit,
+  errorMessage,
+}: DepositSpecifiedResourceFormProps) {
+  const [countText, setCountText] = useState('1')
+  const count = Math.max(1, Math.floor(Number(countText) || 0))
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault()
+    onSubmit(count)
+  }
+
+  return (
+    <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit}>
+      <div className={styles.preview}>
+        <InventorySlotWithItem itemId={itemId} count={count} selected={!!itemId} />
+      </div>
+      <div className={styles.field}>
+        <AppText className={styles.label}>{'Количество'}</AppText>
+        <AppNumericInput value={countText} onChange={(e) => setCountText(e.target.value)} />
+      </div>
+      {errorMessage != null && <AppText className={styles.error}>{errorMessage}</AppText>}
+    </form>
+  )
+})
+
 export function DepositSpecifiedResourcePage() {
   const navigate = useNavigate()
   const params = useParams()
@@ -20,7 +53,16 @@ export function DepositSpecifiedResourcePage() {
   const itemId = params.item_id ?? ''
   const { data } = useStockpile(id)
   const { mutate, isPending, isError, error } = useDepositStockpileResource(id)
-  const [countText, setCountText] = useState('1')
+  const handleSubmit = useCallback(
+    (count: number) => {
+      mutate(
+        { item_id: itemId, count },
+        { onSuccess: () => navigate(`/stockpiles/${id}`) },
+      )
+    },
+    [itemId, id, mutate, navigate],
+  )
+  const errorMessage = isError ? `Ошибка: ${error?.message}` : null
 
   const isValidId = Number.isFinite(id) && id > 0
   const title = data?.name ?? 'Внесение ресурса'
@@ -29,16 +71,6 @@ export function DepositSpecifiedResourcePage() {
     : data
       ? `Внести ресурс «${itemId}» на склад «${data.name}»`
       : 'Загрузка данных склада…'
-
-  const count = Math.max(1, Math.floor(Number(countText) || 0))
-
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault()
-    mutate(
-      { item_id: itemId, count },
-      { onSuccess: () => navigate(`/stockpiles/${id}`) },
-    )
-  }
 
   return (
     <section>
@@ -57,16 +89,11 @@ export function DepositSpecifiedResourcePage() {
       />
 
       <AppCard secondary>
-        <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit}>
-          <div className={styles.preview}>
-            <InventorySlotWithItem itemId={itemId} count={count} selected={!!itemId} />
-          </div>
-          <div className={styles.field}>
-            <AppText className={styles.label}>{'Количество'}</AppText>
-            <AppNumericInput value={countText} onChange={(e) => setCountText(e.target.value)} />
-          </div>
-          {isError && <AppText className={styles.error}>{`Ошибка: ${error?.message}`}</AppText>}
-        </form>
+        <DepositSpecifiedResourceForm
+          itemId={itemId}
+          onSubmit={handleSubmit}
+          errorMessage={errorMessage}
+        />
       </AppCard>
     </section>
   )

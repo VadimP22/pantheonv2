@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { FormEvent } from 'react'
 import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
@@ -13,6 +13,7 @@ import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizonta
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import ProjectPicker from '../../../features/ProjectPicker/ui/ProjectPicker.tsx'
 import { useCreateTask } from '../hooks/useCreateTask.ts'
+import type { CreateTaskInputDTO } from '../../../shared/generated/dto.ts'
 import styles from './CreateTaskPage.module.css'
 
 const FORM_ID = 'create-task-form'
@@ -29,20 +30,205 @@ const initialFields = {
   projectId: '',
 }
 type Fields = typeof initialFields
+type FieldKey = keyof Fields
 
-export function CreateTaskPage() {
-  const navigate = useNavigate()
-  const { mutate, isPending, isError, error } = useCreateTask()
+const TASK_TYPE_TABS = [
+  { label: 'Ресурсы', value: 'false' },
+  { label: 'Чекбокс', value: 'true' },
+]
+
+interface TaskTypeFieldProps {
+  value: string
+  onChangeType: (value: string) => void
+}
+
+const TaskTypeField = memo(function TaskTypeField({
+  value,
+  onChangeType,
+}: TaskTypeFieldProps) {
+  return (
+    <div className={styles.field}>
+      <AppText className={styles.label}>{'Тип задачи'}</AppText>
+      <TabSelector tabs={TASK_TYPE_TABS} value={value} onChange={onChangeType} />
+    </div>
+  )
+})
+
+interface TaskTextFieldProps {
+  label: string
+  field: FieldKey
+  value: string
+  placeholder: string
+  onChangeField: (field: FieldKey, value: string) => void
+}
+
+const TaskTextField = memo(function TaskTextField({
+  label,
+  field,
+  value,
+  placeholder,
+  onChangeField,
+}: TaskTextFieldProps) {
+  return (
+    <div className={styles.field}>
+      <AppText className={styles.label}>{label}</AppText>
+      <AppTextInput
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChangeField(field, e.target.value)}
+      />
+    </div>
+  )
+})
+
+interface TaskNumericFieldProps {
+  label: string
+  field: FieldKey
+  value: string
+  onChangeField: (field: FieldKey, value: string) => void
+}
+
+const TaskNumericField = memo(function TaskNumericField({
+  label,
+  field,
+  value,
+  onChangeField,
+}: TaskNumericFieldProps) {
+  return (
+    <div className={styles.field}>
+      <AppText className={styles.label}>{label}</AppText>
+      <AppNumericInput
+        value={value}
+        onChange={(e) => onChangeField(field, e.target.value)}
+      />
+    </div>
+  )
+})
+
+interface TaskItemFieldProps {
+  value: string
+  onChangeField: (field: FieldKey, value: string) => void
+}
+
+const TaskItemField = memo(function TaskItemField({
+  value,
+  onChangeField,
+}: TaskItemFieldProps) {
+  return (
+    <div className={styles.field}>
+      <AppText className={styles.label}>{'ID предмета'}</AppText>
+      <ItemPicker
+        value={value || null}
+        onChange={(next) => onChangeField('itemId', next ?? '')}
+        placeholder="minecraft:iron_ingot"
+      />
+    </div>
+  )
+})
+
+interface TaskStockpileFieldProps {
+  value: string
+  label: string
+  optional: boolean
+  invalid: boolean
+  showError: boolean
+  onChange: (next: string | null) => void
+}
+
+const TaskStockpileField = memo(function TaskStockpileField({
+  value,
+  label,
+  optional,
+  invalid,
+  showError,
+  onChange,
+}: TaskStockpileFieldProps) {
+  return (
+    <div className={styles.field}>
+      <AppText className={styles.label}>{label}</AppText>
+      <StockpilePicker
+        value={value || null}
+        onChange={onChange}
+        optional={optional}
+        placeholder="Выберите склад…"
+        invalid={invalid}
+        ariaLabel={label}
+      />
+      {showError && (
+        <AppText className={styles.error} role="alert">{'Выберите склад для ресурсной задачи'}</AppText>
+      )}
+    </div>
+  )
+})
+
+interface TaskProjectFieldProps {
+  value: string
+  onChange: (next: string | null) => void
+}
+
+const TaskProjectField = memo(function TaskProjectField({
+  value,
+  onChange,
+}: TaskProjectFieldProps) {
+  return (
+    <div className={styles.field}>
+      <AppText className={styles.label}>Проект</AppText>
+      <ProjectPicker
+        value={value === '' ? null : value}
+        onChange={onChange}
+        optional
+        placeholder="Выберите проект…"
+        ariaLabel="Проект"
+      />
+    </div>
+  )
+})
+
+interface CreateTaskFormProps {
+  onSubmit: (input: CreateTaskInputDTO) => void
+  errorMessage: string | null
+}
+
+const CreateTaskForm = memo(function CreateTaskForm({
+  onSubmit,
+  errorMessage,
+}: CreateTaskFormProps) {
   const [fields, setFields] = useState<Fields>(initialFields)
-
   const [showStockpileError, setShowStockpileError] = useState(false)
+  const setField = useCallback((key: FieldKey, value: string) => {
+    setFields((prev) => ({ ...prev, [key]: value }))
+  }, [])
   const stockpileLabel =
     fields.isCheckbox === 'true'
       ? 'Целевой склад (необязательно)'
       : 'Целевой склад'
 
-  const setField = (key: keyof Fields) => (value: string) =>
-    setFields((prev) => ({ ...prev, [key]: value }))
+  const handleTypeChange = useCallback(
+    (value: string) => {
+      setField('isCheckbox', value)
+      if (value === 'true') {
+        setShowStockpileError(false)
+      }
+    },
+    [setField],
+  )
+
+  const handleStockpileChange = useCallback(
+    (next: string | null) => {
+      setField('stockpileId', next ?? '')
+      if (next != null) {
+        setShowStockpileError(false)
+      }
+    },
+    [setField],
+  )
+
+  const handleProjectChange = useCallback(
+    (next: string | null) => {
+      setField('projectId', next ?? '')
+    },
+    [setField],
+  )
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -61,21 +247,99 @@ export function CreateTaskPage() {
       return
     }
 
-    mutate(
-      {
-        name: fields.name,
-        description: fields.description,
-        icon_item_name: fields.iconItemName,
-        is_checkbox: isCheckbox,
-        item_id: isCheckbox ? '' : fields.itemId,
-        item_count: isCheckbox ? 0 : Number(fields.itemCount),
-        target_item_count: isCheckbox ? 0 : Number(fields.targetItemCount),
-        stockpile_id: fields.stockpileId === '' ? undefined : Number(fields.stockpileId),
-        project_id: fields.projectId === '' ? undefined : Number(fields.projectId),
-      },
-      { onSuccess: () => navigate('/tasks') },
-    )
+    onSubmit({
+      name: fields.name,
+      description: fields.description,
+      icon_item_name: fields.iconItemName,
+      is_checkbox: isCheckbox,
+      item_id: isCheckbox ? '' : fields.itemId,
+      item_count: isCheckbox ? 0 : Number(fields.itemCount),
+      target_item_count: isCheckbox ? 0 : Number(fields.targetItemCount),
+      stockpile_id: fields.stockpileId === '' ? undefined : Number(fields.stockpileId),
+      project_id: fields.projectId === '' ? undefined : Number(fields.projectId),
+    })
   }
+
+  return (
+    <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit}>
+      <TaskTypeField value={fields.isCheckbox} onChangeType={handleTypeChange} />
+
+      <AppHorizontalLine />
+
+      <TaskTextField
+        label="Название задачи"
+        field="name"
+        value={fields.name}
+        placeholder="Название"
+        onChangeField={setField}
+      />
+
+      <TaskTextField
+        label="Описание"
+        field="description"
+        value={fields.description}
+        placeholder="Описание"
+        onChangeField={setField}
+      />
+
+      {fields.isCheckbox === 'true' && (
+        <TaskTextField
+          label="Иконка (item name)"
+          field="iconItemName"
+          value={fields.iconItemName}
+          placeholder="minecraft:barrier"
+          onChangeField={setField}
+        />
+      )}
+
+      {fields.isCheckbox !== 'true' && (
+        <TaskItemField value={fields.itemId} onChangeField={setField} />
+      )}
+
+      {fields.isCheckbox !== 'true' && (
+        <>
+          <TaskNumericField
+            label="Текущее количество"
+            field="itemCount"
+            value={fields.itemCount}
+            onChangeField={setField}
+          />
+
+          <TaskNumericField
+            label="Целевое количество"
+            field="targetItemCount"
+            value={fields.targetItemCount}
+            onChangeField={setField}
+          />
+        </>
+      )}
+
+      <TaskStockpileField
+        value={fields.stockpileId}
+        label={stockpileLabel}
+        optional={fields.isCheckbox === 'true'}
+        invalid={showStockpileError && fields.isCheckbox !== 'true'}
+        showError={showStockpileError && fields.isCheckbox !== 'true'}
+        onChange={handleStockpileChange}
+      />
+
+      <TaskProjectField value={fields.projectId} onChange={handleProjectChange} />
+
+      {errorMessage != null && <AppText className={styles.error}>{errorMessage}</AppText>}
+    </form>
+  )
+})
+
+export function CreateTaskPage() {
+  const navigate = useNavigate()
+  const { mutate, isPending, isError, error } = useCreateTask()
+  const handleSubmit = useCallback(
+    (input: CreateTaskInputDTO) => {
+      mutate(input, { onSuccess: () => navigate('/tasks') })
+    },
+    [mutate, navigate],
+  )
+  const errorMessage = isError ? `Ошибка: ${error?.message}` : null
 
   return (
     <section>
@@ -94,119 +358,7 @@ export function CreateTaskPage() {
       />
 
       <AppCard secondary>
-        <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit}>
-          <div className={styles.field}>
-            <AppText className={styles.label}>{('Тип задачи')}</AppText>
-            <TabSelector
-              tabs={[
-                { label: 'Ресурсы', value: 'false' },
-                { label: 'Чекбокс', value: 'true' },
-              ]}
-              value={fields.isCheckbox}
-              onChange={(value) => {
-                setField('isCheckbox')(value)
-                if (value === 'true') {
-                  setShowStockpileError(false)
-                }
-              }}
-            />
-          </div>
-
-          <AppHorizontalLine />
-
-          <div className={styles.field}>
-            <AppText className={styles.label}>{'Название задачи'}</AppText>
-            <AppTextInput
-              value={fields.name}
-              placeholder="Название"
-              onChange={(e) => setField('name')(e.target.value)}
-            />
-          </div>
-
-          <div className={styles.field}>
-            <AppText className={styles.label}>{'Описание'}</AppText>
-            <AppTextInput
-              value={fields.description}
-              placeholder="Описание"
-              onChange={(e) => setField('description')(e.target.value)}
-            />
-          </div>
-
-          {fields.isCheckbox === 'true' && (
-          <div className={styles.field}>
-            <AppText className={styles.label}>{'Иконка (item name)'}</AppText>
-            <AppTextInput
-              value={fields.iconItemName}
-              placeholder="minecraft:barrier"
-              onChange={(e) => setField('iconItemName')(e.target.value)}
-            />
-          </div>
-        )}
-
-        {fields.isCheckbox !== 'true' && (
-          <div className={styles.field}>
-            <AppText className={styles.label}>{'ID предмета'}</AppText>
-            <ItemPicker
-              value={fields.itemId || null}
-              onChange={(next) => setField('itemId')(next ?? '')}
-              placeholder="minecraft:iron_ingot"
-            />
-          </div>
-        )}
-
-        {fields.isCheckbox !== 'true' && (
-          <>
-            <div className={styles.field}>
-              <AppText className={styles.label}>{('Текущее количество')}</AppText>
-              <AppNumericInput
-                value={fields.itemCount}
-                onChange={(e) => setField('itemCount')(e.target.value)}
-              />
-            </div>
-
-            <div className={styles.field}>
-              <AppText className={styles.label}>{('Целевое количество')}</AppText>
-              <AppNumericInput
-                value={fields.targetItemCount}
-                onChange={(e) => setField('targetItemCount')(e.target.value)}
-              />
-            </div>
-          </>
-        )}
-
-          <div className={styles.field}>
-            <AppText className={styles.label}>{stockpileLabel}</AppText>
-            <StockpilePicker
-              value={fields.stockpileId || null}
-              onChange={(next) => {
-                setField('stockpileId')(next ?? '')
-                if (next != null) {
-                  setShowStockpileError(false)
-                }
-              }}
-              optional={fields.isCheckbox === 'true'}
-              placeholder="Выберите склад…"
-              invalid={showStockpileError && fields.isCheckbox !== 'true'}
-              ariaLabel={stockpileLabel}
-            />
-            {showStockpileError && fields.isCheckbox !== 'true' && (
-              <AppText className={styles.error} role="alert">{'Выберите склад для ресурсной задачи'}</AppText>
-            )}
-          </div>
-
-          <div className={styles.field}>
-            <AppText className={styles.label}>Проект</AppText>
-            <ProjectPicker
-              value={fields.projectId === '' ? null : fields.projectId}
-              onChange={(next) => setField('projectId')(next ?? '')}
-              optional
-              placeholder="Выберите проект…"
-              ariaLabel="Проект"
-            />
-          </div>
-
-          {isError && <AppText className={styles.error}>{`Ошибка: ${error?.message}`}</AppText>}
-        </form>
+        <CreateTaskForm onSubmit={handleSubmit} errorMessage={errorMessage} />
       </AppCard>
     </section>
   )

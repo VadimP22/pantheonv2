@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import AppCard from '../../../shared/AppCard/ui/AppCard.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
@@ -27,52 +27,199 @@ export interface InventoryProps {
   onDeposit?: (itemId: string) => void
 }
 
-export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: InventoryProps) {
-  const { data: fullData } = useStockpileResources(stockpileId)
+interface InventorySearchProps {
+  onQueryChange: (query: string) => void
+}
+
+const InventorySearch = memo(function InventorySearch({
+  onQueryChange,
+}: InventorySearchProps) {
   const [searchInput, setSearchInput] = useState('')
-  const [page, setPage] = useState(1)
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
   const debouncedQuery = useDebounce(searchInput, 200)
   const trimmedQuery = debouncedQuery.trim()
-  const { data: searchData } = useStockpileResources(stockpileId, trimmedQuery)
 
-  const [prevTrimmedQuery, setPrevTrimmedQuery] = useState(trimmedQuery)
-  if (prevTrimmedQuery !== trimmedQuery) {
-    setPrevTrimmedQuery(trimmedQuery)
-    setPage(1)
-  }
+  useEffect(() => {
+    onQueryChange(trimmedQuery)
+  }, [trimmedQuery, onQueryChange])
 
-  const displayedResources: StockpileResourceDTO[] =
-    trimmedQuery ? (searchData ?? []) : (fullData ?? [])
-  const items: InventoryItem[] = displayedResources.map((resource) => ({
-    itemId: resource.item_id,
-    count: resource.item_count,
-  }))
-  const fullItems: StockpileResourceDTO[] = fullData ?? []
-  const itemTypeCount = fullItems.length
-  const itemTotalCount = fullItems.reduce((sum, resource) => sum + resource.item_count, 0)
-  const countsLabel = `${itemTypeCount} видов · ${itemTotalCount.toLocaleString('ru-RU')} предметов`
+  return (
+    <AppTextInput
+      className={styles.search}
+      placeholder="⌕  Название ресурса..."
+      aria-label="Поиск предмета"
+      value={searchInput}
+      onChange={(event) => setSearchInput(event.target.value)}
+    />
+  )
+})
 
-  if (selectedItemId !== null && !items.some((item) => item.itemId === selectedItemId)) {
-    setSelectedItemId(null)
-  }
+interface InventoryGridCellProps {
+  itemId?: string
+  count?: number
+  selected: boolean
+  onToggle: (itemId?: string) => void
+}
 
-  const totalPages = Math.max(1, Math.ceil(items.length / pageSize))
-  const currentPage = Math.min(page, totalPages)
-  const start = (currentPage - 1) * pageSize
-  const pageItems = items.slice(start, start + pageSize)
-  const selectedItem = items.find((item) => item.itemId === selectedItemId) ?? null
-  const { data: localization, isPending: isLocPending } = useItemLocalization(selectedItemId)
+const InventoryGridCell = memo(function InventoryGridCell({
+  itemId,
+  count,
+  selected,
+  onToggle,
+}: InventoryGridCellProps) {
+  const handleClick = useCallback(() => {
+    onToggle(itemId)
+  }, [itemId, onToggle])
+
+  return (
+    <InventorySlotWithItem
+      itemId={itemId}
+      count={count}
+      selected={selected}
+      onClick={handleClick}
+    />
+  )
+})
+
+interface InventoryGridProps {
+  pageItems: InventoryItem[]
+  pageSize: number
+  selectedItemId: string | null
+  onToggle: (itemId?: string) => void
+}
+
+const InventoryGrid = memo(function InventoryGrid({
+  pageItems,
+  pageSize,
+  selectedItemId,
+  onToggle,
+}: InventoryGridProps) {
+  return (
+    <div className={styles.grid}>
+      {Array.from({ length: pageSize }, (_, index) => {
+        const item = pageItems[index]
+        return (
+          <InventoryGridCell
+            key={index}
+            itemId={item?.itemId}
+            count={item?.count}
+            selected={item?.itemId === selectedItemId}
+            onToggle={onToggle}
+          />
+        )
+      })}
+    </div>
+  )
+})
+
+interface InventoryDetailProps {
+  selectedItem: InventoryItem | null
+  onDeposit?: (itemId: string) => void
+}
+
+const InventoryDetail = memo(function InventoryDetail({
+  selectedItem,
+  onDeposit,
+}: InventoryDetailProps) {
+  const { data: localization, isPending: isLocPending } = useItemLocalization(
+    selectedItem?.itemId ?? null,
+  )
   const selectedItemName = isLocPending
     ? 'загрузка...'
     : (localization?.item_name ?? selectedItem?.itemId ?? '')
   const selectedItemStacks = selectedItem
     ? Math.floor(selectedItem.count / STACK_SIZE)
     : 0
-  const wrapperClassName = className ? `${styles.wrapper} ${className}` : styles.wrapper
-  const handleDeposit = () => {
+  const handleDeposit = useCallback(() => {
     if (selectedItem) onDeposit?.(selectedItem.itemId)
-  }
+  }, [selectedItem, onDeposit])
+
+  return (
+    <AppCard className={styles.detail}>
+      {selectedItem ? (
+        <div className={styles.detailColumn}>
+          <div className={styles.detailIcon}>
+            <AppMinecraftIcon name={selectedItem.itemId} size={48} />
+          </div>
+
+          <AppOverflowTitle className={styles.detailTitle}>{selectedItemName}</AppOverflowTitle>
+          <AppText className={styles.detailId}>{selectedItem.itemId}</AppText>
+
+          <AppTitle className={styles.detailQty}>{selectedItem.count}</AppTitle>
+          <AppText className={styles.detailStacks}>
+            {`${selectedItemStacks} стаков`}
+          </AppText>
+
+          <div className={styles.detailActions}>
+            <AppButton disabled={!selectedItem} onClick={handleDeposit}>
+              {'Внести'}
+            </AppButton>
+          </div>
+        </div>
+      ) : null}
+    </AppCard>
+  )
+})
+
+export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: InventoryProps) {
+  const { data: fullData } = useStockpileResources(stockpileId)
+  const [trimmedQuery, setTrimmedQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
+  const { data: searchData } = useStockpileResources(stockpileId, trimmedQuery)
+  const handleQueryChange = useCallback((nextQuery: string) => {
+    setTrimmedQuery(nextQuery)
+    setPage(1)
+  }, [])
+  const handleToggleItem = useCallback((itemId?: string) => {
+    if (itemId == null) {
+      setSelectedItemId(null)
+      return
+    }
+    setSelectedItemId((current) => (current === itemId ? null : itemId))
+  }, [])
+
+  const fullItems = useMemo<StockpileResourceDTO[]>(() => fullData ?? [], [fullData])
+  const countsLabel = useMemo(() => {
+    const itemTypeCount = fullItems.length
+    const itemTotalCount = fullItems.reduce((sum, resource) => sum + resource.item_count, 0)
+    return `${itemTypeCount} видов · ${itemTotalCount.toLocaleString('ru-RU')} предметов`
+  }, [fullItems])
+  const items = useMemo<InventoryItem[]>(() => {
+    const displayedResources: StockpileResourceDTO[] = trimmedQuery
+      ? (searchData ?? [])
+      : (fullData ?? [])
+    return displayedResources.map((resource) => ({
+      itemId: resource.item_id,
+      count: resource.item_count,
+    }))
+  }, [trimmedQuery, searchData, fullData])
+  const selectedItem = useMemo(
+    () =>
+      selectedItemId === null
+        ? null
+        : (items.find((item) => item.itemId === selectedItemId) ?? null),
+    [items, selectedItemId],
+  )
+  const effectiveSelectedItemId = selectedItem?.itemId ?? null
+
+  useEffect(() => {
+    if (selectedItemId !== null && selectedItem === null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSelectedItemId(null)
+    }
+  }, [selectedItemId, selectedItem])
+
+  const totalPages = useMemo(
+    () => Math.max(1, Math.ceil(items.length / pageSize)),
+    [items.length, pageSize],
+  )
+  const currentPage = Math.min(page, totalPages)
+  const start = (currentPage - 1) * pageSize
+  const pageItems = useMemo(
+    () => items.slice(start, start + pageSize),
+    [items, start, pageSize],
+  )
+  const wrapperClassName = className ? `${styles.wrapper} ${className}` : styles.wrapper
 
   return (
     <div className={wrapperClassName}>
@@ -82,32 +229,14 @@ export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: 
             <AppTitle level={2} className={styles.title}>{'Инвентарь'}</AppTitle>
             <AppText className={styles.counts}>{countsLabel}</AppText>
           </div>
-          <AppTextInput
-            className={styles.search}
-            placeholder="⌕  Название ресурса..."
-            aria-label="Поиск предмета"
-            value={searchInput}
-            onChange={(event) => setSearchInput(event.target.value)}
-          />
+          <InventorySearch onQueryChange={handleQueryChange} />
         </div>
-        <div className={styles.grid}>
-          {Array.from({ length: pageSize }, (_, index) => {
-            const item = pageItems[index]
-            return item ? (
-              <InventorySlotWithItem
-                key={index}
-                itemId={item.itemId}
-                count={item.count}
-                selected={item.itemId === selectedItemId}
-                onClick={() =>
-                  setSelectedItemId(selectedItemId === item.itemId ? null : item.itemId)
-                }
-              />
-            ) : (
-              <InventorySlotWithItem key={index} onClick={() => setSelectedItemId(null)} />
-            )
-          })}
-        </div>
+        <InventoryGrid
+          pageItems={pageItems}
+          pageSize={pageSize}
+          selectedItemId={effectiveSelectedItemId}
+          onToggle={handleToggleItem}
+        />
         <nav className={styles.paginator} aria-label="Пагинация инвентаря">
           <AppButton
             disabled={currentPage <= 1}
@@ -127,29 +256,7 @@ export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: 
           </AppButton>
         </nav>
       </AppCard>
-      <AppCard className={styles.detail}>
-        {selectedItem ? (
-          <div className={styles.detailColumn}>
-            <div className={styles.detailIcon}>
-              <AppMinecraftIcon name={selectedItem.itemId} size={48} />
-            </div>
-
-            <AppOverflowTitle className={styles.detailTitle}>{selectedItemName}</AppOverflowTitle>
-            <AppText className={styles.detailId}>{selectedItem.itemId}</AppText>
-
-            <AppTitle className={styles.detailQty}>{selectedItem.count}</AppTitle>
-            <AppText className={styles.detailStacks}>
-              {`${selectedItemStacks} стаков`}
-            </AppText>
-
-            <div className={styles.detailActions}>
-              <AppButton disabled={!selectedItem} onClick={handleDeposit}>
-                {'Внести'}
-              </AppButton>
-            </div>
-          </div>
-        ) : null}
-      </AppCard>
+      <InventoryDetail selectedItem={selectedItem} onDeposit={onDeposit} />
     </div>
   )
 }

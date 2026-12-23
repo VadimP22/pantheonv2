@@ -2,6 +2,12 @@ const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 
+const dateFormatter = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+})
+
 function pluralizeRu(n: number, forms: [one: string, few: string, many: string]): string {
   const abs = Math.abs(n) % 100
   const last = abs % 10
@@ -23,10 +29,6 @@ export function formatUpdatedAt(iso: string): string {
     return `изменено ${hours} ${pluralizeRu(hours, ['час', 'часа', 'часов'])} назад`
   }
 
-  const formatted = new Intl.DateTimeFormat('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(date)
+  const formatted = dateFormatter.format(date)
   return `изменено ${formatted}`
 }

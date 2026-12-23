@@ -21,6 +21,7 @@ applyTheme(initial)
 export const useThemeStore = create<ThemeState>((set, get) => ({
   theme: initial,
   setTheme: (theme) => {
+    if (get().theme === theme) return
     applyTheme(theme)
     window.localStorage.setItem(THEME_STORAGE_KEY, theme)
     set({ theme })

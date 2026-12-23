@@ -1,3 +1,4 @@
+import { useCallback } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
@@ -10,6 +11,15 @@ export function StockpileOverviewPage() {
   const params = useParams()
   const id = Number(params.id)
   const { data, isError, error } = useStockpile(id)
+  const handleDeposit = useCallback(
+    (itemId: string) => navigate(`/stockpiles/${id}/deposit/${itemId}`),
+    [navigate, id],
+  )
+  const handleCreateDeposit = useCallback(
+    () => navigate(`/stockpiles/${id}/deposit`),
+    [navigate, id],
+  )
+  const handleBack = useCallback(() => navigate('/stockpiles'), [navigate])
 
   const isValidId = Number.isFinite(id) && id > 0
   const title = data?.name ?? 'Обзор склада'
@@ -29,17 +39,14 @@ export function StockpileOverviewPage() {
         description={description}
         actions={
           <>
-            <AppButton primary onClick={() => navigate(`/stockpiles/${id}/deposit`)}>
+            <AppButton primary onClick={handleCreateDeposit}>
               {'Внести ресурс'}
             </AppButton>
-            <AppButton onClick={() => navigate('/stockpiles')}>{'К складам'}</AppButton>
+            <AppButton onClick={handleBack}>{'К складам'}</AppButton>
           </>
         }
       />
-      <Inventory
-        stockpileId={id}
-        onDeposit={(itemId) => navigate(`/stockpiles/${id}/deposit/${itemId}`)}
-      />
+      <Inventory stockpileId={id} onDeposit={handleDeposit} />
     </section>
   )
 }

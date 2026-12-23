@@ -1,51 +1,58 @@
+import { lazy, Suspense } from 'react'
+import type { ReactNode } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import AppLayout from './shared/AppLayout/ui/AppLayout.tsx'
 import Sidebar from './widgets/Sidebar/ui/Sidebar.tsx'
 import AppHeader from './widgets/AppHeader/ui/AppHeader.tsx'
-import OverviewPage from './pages/Overview/ui/OverviewPage.tsx'
-import ProjectsPage from './pages/ProjectsPage/ui/ProjectsPage.tsx'
-import CreateProjectPage from './pages/CreateProjectPage/ui/CreateProjectPage.tsx'
-import ProjectOverviewPage from './pages/ProjectOverviewPage/ui/ProjectOverviewPage.tsx'
-import EditProjectPage from './pages/EditProjectPage/ui/EditProjectPage.tsx'
-import StockpilesPage from './pages/StockpilesPage/ui/StockpilesPage.tsx'
-import TasksPage from './pages/TasksPage/ui/TasksPage.tsx'
-import CreateStockpilePage from './pages/CreateStockpilePage/ui/CreateStockpilePage.tsx'
-import StockpileOverviewPage from './pages/StockpileOverviewPage/ui/StockpileOverviewPage.tsx'
-import DepositResourcePage from './pages/DepositResourcePage/ui/DepositResourcePage.tsx'
-import DepositSpecifiedResourcePage from './pages/DepositSpecifiedResourcePage/ui/DepositSpecifiedResourcePage.tsx'
-import CreateTaskPage from './pages/CreateTaskPage/ui/CreateTaskPage.tsx'
-import AnnouncementsPage from './pages/AnnouncementsPage/ui/AnnouncementsPage.tsx'
-import CreateAnnouncementPage from './pages/CreateAnnouncementPage/ui/CreateAnnouncementPage.tsx'
-import TaskDepositPage from './pages/TaskDepositPage/ui/TaskDepositPage.tsx'
-import TaskOverviewPage from './pages/TaskOverviewPage/ui/TaskOverviewPage.tsx'
-import LoginPage from './pages/LoginPage/ui/LoginPage.tsx'
 import NotFoundPage from './pages/NotFoundPage/ui/NotFoundPage.tsx'
 import AuthGate from './features/Auth/ui/AuthGate.tsx'
+
+const LoginPage = lazy(() => import('./pages/LoginPage/ui/LoginPage.tsx'))
+const OverviewPage = lazy(() => import('./pages/Overview/ui/OverviewPage.tsx'))
+const ProjectsPage = lazy(() => import('./pages/ProjectsPage/ui/ProjectsPage.tsx'))
+const CreateProjectPage = lazy(() => import('./pages/CreateProjectPage/ui/CreateProjectPage.tsx'))
+const ProjectOverviewPage = lazy(() => import('./pages/ProjectOverviewPage/ui/ProjectOverviewPage.tsx'))
+const EditProjectPage = lazy(() => import('./pages/EditProjectPage/ui/EditProjectPage.tsx'))
+const StockpilesPage = lazy(() => import('./pages/StockpilesPage/ui/StockpilesPage.tsx'))
+const TasksPage = lazy(() => import('./pages/TasksPage/ui/TasksPage.tsx'))
+const CreateStockpilePage = lazy(() => import('./pages/CreateStockpilePage/ui/CreateStockpilePage.tsx'))
+const StockpileOverviewPage = lazy(() => import('./pages/StockpileOverviewPage/ui/StockpileOverviewPage.tsx'))
+const DepositResourcePage = lazy(() => import('./pages/DepositResourcePage/ui/DepositResourcePage.tsx'))
+const DepositSpecifiedResourcePage = lazy(() => import('./pages/DepositSpecifiedResourcePage/ui/DepositSpecifiedResourcePage.tsx'))
+const CreateTaskPage = lazy(() => import('./pages/CreateTaskPage/ui/CreateTaskPage.tsx'))
+const AnnouncementsPage = lazy(() => import('./pages/AnnouncementsPage/ui/AnnouncementsPage.tsx'))
+const CreateAnnouncementPage = lazy(() => import('./pages/CreateAnnouncementPage/ui/CreateAnnouncementPage.tsx'))
+const TaskDepositPage = lazy(() => import('./pages/TaskDepositPage/ui/TaskDepositPage.tsx'))
+const TaskOverviewPage = lazy(() => import('./pages/TaskOverviewPage/ui/TaskOverviewPage.tsx'))
+
+function withSuspense(node: ReactNode) {
+  return <Suspense fallback={null}>{node}</Suspense>
+}
 
 function App() {
   return (
     <Routes>
-      <Route path="login" element={<LoginPage />} />
+      <Route path="login" element={withSuspense(<LoginPage />)} />
       <Route element={<AuthGate />}>
         <Route element={<AppLayout sidebar={<Sidebar />} header={<AppHeader />} />}>
-          <Route index element={<OverviewPage />} />
-          <Route path="projects" element={<ProjectsPage />} />
-          <Route path="projects/create" element={<CreateProjectPage />} />
-          <Route path="projects/:id" element={<ProjectOverviewPage />} />
-          <Route path="projects/:id/edit" element={<EditProjectPage />} />
-          <Route path="stockpiles" element={<StockpilesPage />} />
-          <Route path="tasks" element={<TasksPage />} />
-          <Route path="tasks/create" element={<CreateTaskPage />} />
-          <Route path="tasks/:id" element={<TaskOverviewPage />} />
-          <Route path="tasks/:id/deposit" element={<TaskDepositPage />} />
-          <Route path="announcements" element={<AnnouncementsPage />} />
-          <Route path="announcements/create" element={<CreateAnnouncementPage />} />
-          <Route path="stockpiles/create" element={<CreateStockpilePage />} />
-          <Route path="stockpiles/:id" element={<StockpileOverviewPage />} />
-          <Route path="stockpiles/:id/deposit" element={<DepositResourcePage />} />
+          <Route index element={withSuspense(<OverviewPage />)} />
+          <Route path="projects" element={withSuspense(<ProjectsPage />)} />
+          <Route path="projects/create" element={withSuspense(<CreateProjectPage />)} />
+          <Route path="projects/:id" element={withSuspense(<ProjectOverviewPage />)} />
+          <Route path="projects/:id/edit" element={withSuspense(<EditProjectPage />)} />
+          <Route path="stockpiles" element={withSuspense(<StockpilesPage />)} />
+          <Route path="tasks" element={withSuspense(<TasksPage />)} />
+          <Route path="tasks/create" element={withSuspense(<CreateTaskPage />)} />
+          <Route path="tasks/:id" element={withSuspense(<TaskOverviewPage />)} />
+          <Route path="tasks/:id/deposit" element={withSuspense(<TaskDepositPage />)} />
+          <Route path="announcements" element={withSuspense(<AnnouncementsPage />)} />
+          <Route path="announcements/create" element={withSuspense(<CreateAnnouncementPage />)} />
+          <Route path="stockpiles/create" element={withSuspense(<CreateStockpilePage />)} />
+          <Route path="stockpiles/:id" element={withSuspense(<StockpileOverviewPage />)} />
+          <Route path="stockpiles/:id/deposit" element={withSuspense(<DepositResourcePage />)} />
           <Route
             path="stockpiles/:id/deposit/:item_id"
-            element={<DepositSpecifiedResourcePage />}
+            element={withSuspense(<DepositSpecifiedResourcePage />)}
           />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

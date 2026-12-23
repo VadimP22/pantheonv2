@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import { ApiError } from '../../../shared/api/http.ts'
@@ -58,7 +58,7 @@ export function DetachProjectDialog({
   const busy = isMutating || isRecovering
   const canConfirm = projectReady && tasksReady && !busy
 
-  const handleConfirm = () => {
+  const handleConfirm = useCallback(() => {
     if (!canConfirm || allTasks == null || projectVersion == null) return
     const taskIds = Array.from(
       new Set(
@@ -85,7 +85,25 @@ export function DetachProjectDialog({
         },
       },
     )
-  }
+  }, [
+    allTasks,
+    canConfirm,
+    mutate,
+    onClose,
+    projectId,
+    projectVersion,
+    refetchProject,
+    refetchTasks,
+    task.id,
+  ])
+
+  const handleRetryTasks = useCallback(() => {
+    void refetchTasks()
+  }, [refetchTasks])
+
+  const handleRetryProject = useCallback(() => {
+    void refetchProject()
+  }, [refetchProject])
 
   return (
     <TaskProjectLinkDialog
@@ -116,17 +134,13 @@ export function DetachProjectDialog({
         isPending={isTasksPending}
         isFetching={isTasksFetching}
         isError={isTasksError}
-        onRetry={() => {
-          void refetchTasks()
-        }}
+        onRetry={handleRetryTasks}
       />
       <TaskProjectLinkProjectStatus
         isPending={isProjectPending}
         isFetching={isProjectFetching}
         isError={isProjectError}
-        onRetry={() => {
-          void refetchProject()
-        }}
+        onRetry={handleRetryProject}
       />
       {isMutationError && (
         <AppText className={styles.error} role="alert">

@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { Icon } from '@imumd/mcicons/react'
 import chestMinecart from '@imumd/mcicons/definitions/chest-minecart'
 import { AppCard } from '../../../shared/AppCard/ui/AppCard.tsx'
@@ -20,7 +21,7 @@ export interface StockpileCardProps {
   itemTypeCount: number
 }
 
-export function StockpileCard({
+export const StockpileCard = memo(function StockpileCard({
   dimension,
   name,
   coordinates,
@@ -64,6 +65,6 @@ export function StockpileCard({
       </div>
     </AppCard>
   )
-}
+})
 
 export default StockpileCard

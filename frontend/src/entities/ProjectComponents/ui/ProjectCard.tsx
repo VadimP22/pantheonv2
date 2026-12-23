@@ -1,3 +1,4 @@
+import { memo, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AppCard } from '../../../shared/AppCard/ui/AppCard'
 import { AppMinecraftIcon } from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon'
@@ -11,8 +12,11 @@ import { formatUpdatedAt } from '../../../shared/lib/formatUpdatedAt'
 import type { ProjectCardProps } from './ProjectCard.types'
 import styles from './ProjectCard.module.css'
 
-export function ProjectCard({ item }: ProjectCardProps) {
+export const ProjectCard = memo(function ProjectCard({ item }: ProjectCardProps) {
   const navigate = useNavigate()
+  const handleOpen = useCallback(() => {
+    navigate(`/projects/${item.id}`)
+  }, [navigate, item.id])
 
   return (
     <AppCard className={styles.root}>
@@ -37,10 +41,10 @@ export function ProjectCard({ item }: ProjectCardProps) {
           <AppText>{item.task_count} задач</AppText>
           <AppText>{formatUpdatedAt(item.updated_at)}</AppText>
         </div>
-        <AppTextButton onClick={() => navigate(`/projects/${item.id}`)}>Открыть</AppTextButton>
+        <AppTextButton onClick={handleOpen}>Открыть</AppTextButton>
       </div>
     </AppCard>
   )
-}
+})
 
 export default ProjectCard

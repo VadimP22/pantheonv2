@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { ReactNode } from 'react'
 import styles from './InventorySlot.module.css'
 
@@ -7,7 +8,11 @@ export interface InventorySlotProps {
   onClick?: () => void
 }
 
-export function InventorySlot({ children, selected = false, onClick }: InventorySlotProps) {
+export const InventorySlot = memo(function InventorySlot({
+  children,
+  selected = false,
+  onClick,
+}: InventorySlotProps) {
   const rootClassName = selected ? `${styles.root} ${styles.selected}` : styles.root
 
   return (
@@ -17,6 +22,6 @@ export function InventorySlot({ children, selected = false, onClick }: Inventory
       <div className={styles.slot}>{children}</div>
     </div>
   )
-}
+})
 
 export default InventorySlot

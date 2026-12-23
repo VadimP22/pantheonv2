@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
@@ -185,32 +185,65 @@ function EditProjectForm({ project, tasks, errorMessage, onSave }: EditProjectFo
   )
   const [search, setSearch] = useState('')
 
-  const reconcileSelection = (ids: number[]) =>
-    ids.filter((id) =>
-      tasks.some((task) => task.id === id && isAttachable(task, project.id)),
-    )
-  const selectedTaskIds = reconcileSelection(selectedIds)
-
-  const setField = (key: keyof typeof fields) => (value: string) =>
-    setFields((prev) => ({ ...prev, [key]: value }))
-
-  const attachedTasks = tasks.filter((task) => selectedTaskIds.includes(task.id))
-  const trimmedSearch = search.trim().toLowerCase()
-  const availableTasks = tasks.filter(
-    (task) =>
-      !selectedTaskIds.includes(task.id) &&
-      isAttachable(task, project.id) &&
-      (trimmedSearch === '' || task.name.toLowerCase().includes(trimmedSearch)),
+  const attachableTaskIds = useMemo(
+    () =>
+      new Set(
+        tasks
+          .filter((task) => isAttachable(task, project.id))
+          .map((task) => task.id),
+      ),
+    [tasks, project.id],
+  )
+  const selectedTaskIds = useMemo(
+    () => selectedIds.filter((id) => attachableTaskIds.has(id)),
+    [selectedIds, attachableTaskIds],
+  )
+  const selectedTaskIdSet = useMemo(
+    () => new Set(selectedTaskIds),
+    [selectedTaskIds],
   )
 
-  const unbindTask = (taskId: number) =>
-    setSelectedIds((prev) => reconcileSelection(prev).filter((id) => id !== taskId))
+  const setField = useCallback(
+    (key: keyof typeof fields) => (value: string) =>
+      setFields((prev) => ({ ...prev, [key]: value })),
+    [],
+  )
 
-  const bindTask = (taskId: number) =>
-    setSelectedIds((prev) => {
-      const next = reconcileSelection(prev)
-      return next.includes(taskId) ? next : [...next, taskId]
-    })
+  const attachedTasks = useMemo(
+    () => tasks.filter((task) => selectedTaskIdSet.has(task.id)),
+    [tasks, selectedTaskIdSet],
+  )
+  const trimmedSearch = useMemo(() => search.trim().toLowerCase(), [search])
+  const availableTasks = useMemo(
+    () =>
+      tasks.filter(
+        (task) =>
+          !selectedTaskIdSet.has(task.id) &&
+          attachableTaskIds.has(task.id) &&
+          (trimmedSearch === '' || task.name.toLowerCase().includes(trimmedSearch)),
+      ),
+    [tasks, selectedTaskIdSet, attachableTaskIds, trimmedSearch],
+  )
+
+  const reconcileSelection = useCallback(
+    (ids: number[]) => ids.filter((id) => attachableTaskIds.has(id)),
+    [attachableTaskIds],
+  )
+
+  const unbindTask = useCallback(
+    (taskId: number) =>
+      setSelectedIds((prev) => reconcileSelection(prev).filter((id) => id !== taskId)),
+    [reconcileSelection],
+  )
+
+  const bindTask = useCallback(
+    (taskId: number) =>
+      setSelectedIds((prev) => {
+        const next = reconcileSelection(prev)
+        return next.includes(taskId) ? next : [...next, taskId]
+      }),
+    [reconcileSelection],
+  )
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -289,47 +322,103 @@ function EditProjectForm({ project, tasks, errorMessage, onSave }: EditProjectFo
             />
           </div>
 
-          <div className={styles.section}>
-            <AppTitle level={3} className={styles.sectionTitle}>{'Привязанные задачи'}</AppTitle>
-            {attachedTasks.length === 0 ? (
-              <AppText className={styles.empty}>{'К проекту пока не привязаны задачи'}</AppText>
-            ) : (
-              attachedTasks.map((task) => (
-                <div key={task.id} className={styles.taskRow}>
-                  <AppMinecraftIcon name={task.icon_item_name} size={20} />
-                  <AppText className={styles.taskName}>{task.name}</AppText>
-                  <AppButton type="button" onClick={() => unbindTask(task.id)}>
-                    {'Отвязать'}
-                  </AppButton>
-                </div>
-              ))
-            )}
-          </div>
+          <AttachedTasksSection tasks={attachedTasks} onUnbind={unbindTask} />
 
           <AppHorizontalLine />
 
-          <div className={styles.section}>
-            <AppTitle level={3} className={styles.sectionTitle}>{'Доступные задачи'}</AppTitle>
-            {availableTasks.length === 0 ? (
-              <AppText className={styles.empty}>
-                {trimmedSearch !== '' ? 'Ничего не найдено' : 'Нет доступных задач'}
-              </AppText>
-            ) : (
-              availableTasks.map((task) => (
-                <div key={task.id} className={styles.taskRow}>
-                  <AppMinecraftIcon name={task.icon_item_name} size={20} />
-                  <AppText className={styles.taskName}>{task.name}</AppText>
-                  <AppButton type="button" onClick={() => bindTask(task.id)}>
-                    {'Привязать'}
-                  </AppButton>
-                </div>
-              ))
-            )}
-          </div>
+          <AvailableTasksSection
+            tasks={availableTasks}
+            trimmedSearch={trimmedSearch}
+            onBind={bindTask}
+          />
         </div>
       </AppCard>
     </>
   )
 }
+
+interface EditableTaskRowProps {
+  task: TaskDTO
+  actionLabel: 'Отвязать' | 'Привязать'
+  onAction: (taskId: number) => void
+}
+
+const EditableTaskRow = memo(function EditableTaskRow({
+  task,
+  actionLabel,
+  onAction,
+}: EditableTaskRowProps) {
+  const handleAction = useCallback(() => onAction(task.id), [onAction, task.id])
+
+  return (
+    <div className={styles.taskRow}>
+      <AppMinecraftIcon name={task.icon_item_name} size={20} />
+      <AppText className={styles.taskName}>{task.name}</AppText>
+      <AppButton type="button" onClick={handleAction}>
+        {actionLabel}
+      </AppButton>
+    </div>
+  )
+})
+
+interface AttachedTasksSectionProps {
+  tasks: TaskDTO[]
+  onUnbind: (taskId: number) => void
+}
+
+const AttachedTasksSection = memo(function AttachedTasksSection({
+  tasks,
+  onUnbind,
+}: AttachedTasksSectionProps) {
+  return (
+    <div className={styles.section}>
+      <AppTitle level={3} className={styles.sectionTitle}>{'Привязанные задачи'}</AppTitle>
+      {tasks.length === 0 ? (
+        <AppText className={styles.empty}>{'К проекту пока не привязаны задачи'}</AppText>
+      ) : (
+        tasks.map((task) => (
+          <EditableTaskRow
+            key={task.id}
+            task={task}
+            actionLabel="Отвязать"
+            onAction={onUnbind}
+          />
+        ))
+      )}
+    </div>
+  )
+})
+
+interface AvailableTasksSectionProps {
+  tasks: TaskDTO[]
+  trimmedSearch: string
+  onBind: (taskId: number) => void
+}
+
+const AvailableTasksSection = memo(function AvailableTasksSection({
+  tasks,
+  trimmedSearch,
+  onBind,
+}: AvailableTasksSectionProps) {
+  return (
+    <div className={styles.section}>
+      <AppTitle level={3} className={styles.sectionTitle}>{'Доступные задачи'}</AppTitle>
+      {tasks.length === 0 ? (
+        <AppText className={styles.empty}>
+          {trimmedSearch !== '' ? 'Ничего не найдено' : 'Нет доступных задач'}
+        </AppText>
+      ) : (
+        tasks.map((task) => (
+          <EditableTaskRow
+            key={task.id}
+            task={task}
+            actionLabel="Привязать"
+            onAction={onBind}
+          />
+        ))
+      )}
+    </div>
+  )
+})
 
 export default EditProjectPage

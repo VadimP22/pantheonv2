@@ -8,16 +8,33 @@ import { useProjectsViewStore } from '../../../features/Project/store/projectsVi
 import { ProjectsList } from '../../../widgets/ProjectsList/ui/ProjectsList'
 import styles from './ProjectsPage.module.css'
 
-export function ProjectsPage() {
-  const navigate = useNavigate()
+interface ProjectsSearchProps {
+  setQuery: (value: string) => void
+}
+
+function ProjectsSearch({ setQuery }: ProjectsSearchProps) {
   const [searchInput, setSearchInput] = useState('')
   const debouncedQuery = useDebounce(searchInput, 200)
   const query = debouncedQuery.trim()
-  const { setQuery } = useProjectsViewStore()
 
   useEffect(() => {
     setQuery(query)
   }, [query, setQuery])
+
+  return (
+    <AppTextInput
+      className={styles.search}
+      placeholder="⌕  Поиск проекта по названию..."
+      aria-label="Поиск проектов по названию"
+      value={searchInput}
+      onChange={event => setSearchInput(event.target.value)}
+    />
+  )
+}
+
+export function ProjectsPage() {
+  const navigate = useNavigate()
+  const setQuery = useProjectsViewStore((state) => state.setQuery)
 
   return (
     <section>
@@ -31,13 +48,7 @@ export function ProjectsPage() {
           </AppButton>
         }
       />
-      <AppTextInput
-        className={styles.search}
-        placeholder="⌕  Поиск проекта по названию..."
-        aria-label="Поиск проектов по названию"
-        value={searchInput}
-        onChange={event => setSearchInput(event.target.value)}
-      />
+      <ProjectsSearch setQuery={setQuery} />
       <ProjectsList />
     </section>
   )
