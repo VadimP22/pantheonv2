@@ -25,7 +25,7 @@ import {
   depositStockpileResource,
   withdrawStockpileResource,
 } from './stockpileResources.ts'
-import { createTask, deleteTask, depositTask } from './tasks.ts'
+import { createTask, deleteTask, depositTask, updateTask } from './tasks.ts'
 import { projectKeys, stockpileKeys, stockpileResourceKeys, taskKeys } from './keys.ts'
 import { useCreateAnnouncement } from '../../pages/CreateAnnouncementPage/hooks/useCreateAnnouncement.ts'
 import { useCreateProject } from '../../pages/CreateProjectPage/hooks/useCreateProject.ts'
@@ -35,6 +35,7 @@ import { useUpdateProject } from '../../pages/EditProjectPage/hooks/useUpdatePro
 import { useDepositStockpileResource } from '../../features/Stockpile/hooks/useDepositStockpileResource.ts'
 import { useWithdrawStockpileResource } from '../../features/Stockpile/hooks/useWithdrawStockpileResource.ts'
 import { useDepositTask } from '../../features/Task/hooks/useDepositTask.ts'
+import { useUpdateTask } from '../../features/Task/hooks/useUpdateTask.ts'
 import { useToggleParticipation } from '../../features/Task/hooks/useToggleParticipation.ts'
 import { useReplaceProjectTasks } from '../../features/TaskProjectLink/hooks/useReplaceProjectTasks.ts'
 import { useDeleteTask } from '../../widgets/TasksList/hooks/useDeleteTask.ts'
@@ -58,6 +59,7 @@ vi.mock('./tasks.ts', () => ({
   createTask: vi.fn(),
   deleteTask: vi.fn(),
   depositTask: vi.fn(),
+  updateTask: vi.fn(),
 }))
 
 const createAnnouncementMock = vi.mocked(createAnnouncement)
@@ -72,6 +74,7 @@ const withdrawStockpileResourceMock = vi.mocked(withdrawStockpileResource)
 const createTaskMock = vi.mocked(createTask)
 const deleteTaskMock = vi.mocked(deleteTask)
 const depositTaskMock = vi.mocked(depositTask)
+const updateTaskMock = vi.mocked(updateTask)
 
 function makeTask(overrides: Partial<TaskDTO> = {}): TaskDTO {
   return {
@@ -188,6 +191,7 @@ beforeEach(() => {
   depositTaskMock.mockResolvedValue(
     makeTask({ id: 5, project_id: 42, stockpile_id: 7 }),
   )
+  updateTaskMock.mockResolvedValue(makeTask({ id: 5 }))
   depositStockpileResourceMock.mockResolvedValue(makeResource())
   withdrawStockpileResourceMock.mockResolvedValue(undefined)
 })
@@ -353,6 +357,97 @@ describe('инвалидация mutation-хуков', () => {
       taskKeys.taskLink(),
       taskKeys.editProject(),
     ])
+  })
+
+  it('useUpdateTask без проекта', async () => {
+    await expectInvalidations(
+      useUpdateTask,
+      { id: 5, input: { done: true }, previousProjectId: null },
+      [
+        taskKeys.detail(5),
+        taskKeys.lists(),
+        taskKeys.allPages(),
+        taskKeys.taskLink(),
+        taskKeys.editProject(),
+      ],
+    )
+  })
+
+  it('useUpdateTask с прежним и новым проектом', async () => {
+    updateTaskMock.mockResolvedValueOnce(makeTask({ id: 5, project_id: 7 }))
+    await expectInvalidations(
+      useUpdateTask,
+      { id: 5, input: { done: true }, previousProjectId: 42 },
+      [
+        taskKeys.detail(5),
+        taskKeys.lists(),
+        taskKeys.allPages(),
+        taskKeys.taskLink(),
+        taskKeys.editProject(),
+        projectKeys.lists(),
+        projectKeys.detail(42),
+        projectKeys.detail(7),
+        projectKeys.taskLink(),
+        projectKeys.editPage(),
+      ],
+    )
+  })
+
+  it('useUpdateTask с тем же проектом', async () => {
+    updateTaskMock.mockResolvedValueOnce(makeTask({ id: 5, project_id: 42 }))
+    await expectInvalidations(
+      useUpdateTask,
+      { id: 5, input: { done: true }, previousProjectId: 42 },
+      [
+        taskKeys.detail(5),
+        taskKeys.lists(),
+        taskKeys.allPages(),
+        taskKeys.taskLink(),
+        taskKeys.editProject(),
+        projectKeys.lists(),
+        projectKeys.detail(42),
+        projectKeys.taskLink(),
+        projectKeys.editPage(),
+      ],
+    )
+  })
+
+  it('useUpdateTask при привязке к проекту', async () => {
+    updateTaskMock.mockResolvedValueOnce(makeTask({ id: 5, project_id: 42 }))
+    await expectInvalidations(
+      useUpdateTask,
+      { id: 5, input: { project_id: 42 }, previousProjectId: null },
+      [
+        taskKeys.detail(5),
+        taskKeys.lists(),
+        taskKeys.allPages(),
+        taskKeys.taskLink(),
+        taskKeys.editProject(),
+        projectKeys.lists(),
+        projectKeys.detail(42),
+        projectKeys.taskLink(),
+        projectKeys.editPage(),
+      ],
+    )
+  })
+
+  it('useUpdateTask при отвязке от проекта', async () => {
+    updateTaskMock.mockResolvedValueOnce(makeTask({ id: 5 }))
+    await expectInvalidations(
+      useUpdateTask,
+      { id: 5, input: { project_id: 0 }, previousProjectId: 42 },
+      [
+        taskKeys.detail(5),
+        taskKeys.lists(),
+        taskKeys.allPages(),
+        taskKeys.taskLink(),
+        taskKeys.editProject(),
+        projectKeys.lists(),
+        projectKeys.detail(42),
+        projectKeys.taskLink(),
+        projectKeys.editPage(),
+      ],
+    )
   })
 
   it('useDepositStockpileResource', async () => {

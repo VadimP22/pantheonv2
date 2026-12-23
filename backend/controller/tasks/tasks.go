@@ -276,6 +276,7 @@ func toUpdateModel(in dto.UpdateTaskInputDTO) model.UpdateTaskInput {
 		ItemCount:       in.ItemCount,
 		TargetItemCount: in.TargetItemCount,
 		StockpileID:     in.StockpileID,
+		ProjectID:       in.ProjectID,
 	}
 }
 
