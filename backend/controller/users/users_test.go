@@ -1,6 +1,7 @@
 package users
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,7 +15,7 @@ import (
 	svc "backend/services/users"
 )
 
-func newTestMux(t *testing.T) (*http.ServeMux, *repo.AuthRepository) {
+func newTestMux(t *testing.T) (*http.ServeMux, *repo.AuthRepository, *sql.DB) {
 	t.Helper()
 
 	db := testdb.New(t)
@@ -22,7 +23,7 @@ func newTestMux(t *testing.T) (*http.ServeMux, *repo.AuthRepository) {
 	ctrl := New(svc.New(r))
 	mux := http.NewServeMux()
 	ctrl.Register(mux)
-	return mux, r
+	return mux, r, db
 }
 
 func do(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
@@ -45,7 +46,7 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 }
 
 func TestUsersCount(t *testing.T) {
-	mux, r := newTestMux(t)
+	mux, r, _ := newTestMux(t)
 
 	t.Run("пустая база", func(t *testing.T) {
 		rec := do(t, mux, http.MethodGet, "/api/users/count", "")
@@ -70,6 +71,27 @@ func TestUsersCount(t *testing.T) {
 	})
 }
 
+func TestUsersCountRepositoryError(t *testing.T) {
+	mux, _, db := newTestMux(t)
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+
+	rec := do(t, mux, http.MethodGet, "/api/users/count", "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+	}
+	raw := rec.Body.String()
+	body := decode[map[string]string](t, rec)
+	if len(body) != 1 || body["error"] != "internal error" {
+		t.Fatalf("тело = %v, ожидается только internal error", body)
+	}
+	lower := strings.ToLower(raw)
+	if strings.Contains(lower, "sql") || strings.Contains(lower, "closed") {
+		t.Fatalf("в теле утечка внутренней ошибки: %q", raw)
+	}
+}
+
 func TestWriteServiceError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	writeServiceError(rec, errors.New("boom"))
@@ -77,8 +99,12 @@ func TestWriteServiceError(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
 	}
+	raw := rec.Body.String()
 	body := decode[map[string]string](t, rec)
-	if _, ok := body["error"]; !ok {
-		t.Fatalf("в теле нет ключа error: %v", body)
+	if len(body) != 1 || body["error"] != "internal error" {
+		t.Fatalf("тело = %v, ожидается только internal error", body)
+	}
+	if strings.Contains(raw, "boom") {
+		t.Fatalf("в теле найдено boom: %q", raw)
 	}
 }
