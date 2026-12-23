@@ -1,10 +1,16 @@
-import { useEffect, useId, useLayoutEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import type { ChangeEvent, KeyboardEvent, MouseEvent } from 'react'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import { SearchResultRow } from './SearchResultRow.tsx'
 import { SearchKeycap } from './SearchKeycap.tsx'
 import type { GlobalSearchResultDTO, GlobalSearchSectionDTO } from '../../../shared/generated/dto.ts'
 import styles from './GlobalSearchDialog.module.css'
+
+const MemoizedSearchResultRow = memo(SearchResultRow)
+const MemoizedSearchKeycap = memo(SearchKeycap)
+const MemoizedAppTextInput = memo(AppTextInput)
+
+const emptySections: readonly GlobalSearchSectionDTO[] = []
 
 export type GlobalSearchFilterId =
   | 'everywhere'
@@ -119,13 +125,32 @@ export function GlobalSearchDialog({
     return () => window.removeEventListener('keydown', handleGlobalKeyDown, true)
   }, [onClose])
 
-  const visibleSections = isError || isLoading ? [] : sections
-  const flatResults = visibleSections.flatMap((section) => section.results)
+  const { visibleSections, flatResults, sectionStarts } = useMemo(() => {
+    const nextVisibleSections = isError || isLoading ? emptySections : sections
+    const nextFlatResults: GlobalSearchResultDTO[] = []
+    const nextSectionStarts: number[] = []
+
+    for (const section of nextVisibleSections) {
+      nextSectionStarts.push(nextFlatResults.length)
+      for (const result of section.results) {
+        nextFlatResults.push(result)
+      }
+    }
+
+    return {
+      visibleSections: nextVisibleSections,
+      flatResults: nextFlatResults,
+      sectionStarts: nextSectionStarts,
+    }
+  }, [isError, isLoading, sections])
   const total = flatResults.length
-  const sectionStarts = visibleSections.map((_, index) =>
-    visibleSections
-      .slice(0, index)
-      .reduce((sum, section) => sum + section.results.length, 0),
+  const rowHandlers = useMemo(
+    () =>
+      flatResults.map((result, flatIndex) => ({
+        onSelect: () => onActiveIndexChange(flatIndex),
+        onOpen: () => onOpenResult(result),
+      })),
+    [flatResults, onActiveIndexChange, onOpenResult],
   )
   const activeOptionId =
     activeIndex >= 0 && activeIndex < total
@@ -147,9 +172,16 @@ export function GlobalSearchDialog({
     return () => window.removeEventListener('resize', scrollActiveOptionIntoView)
   }, [activeOptionId])
 
-  const handleQueryChange = (event: ChangeEvent<HTMLInputElement>) => {
-    onQueryChange(event.target.value)
-  }
+  const handleQueryChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      onQueryChange(event.target.value)
+    },
+    [onQueryChange],
+  )
+
+  const handleClear = useCallback(() => {
+    onQueryChange('')
+  }, [onQueryChange])
 
   const handleBackdropClick = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget) onClose()
@@ -222,9 +254,9 @@ export function GlobalSearchDialog({
           </span>
           <span className={styles.brandLabel}>ГЛОБАЛЬНЫЙ ПОИСК</span>
         </div>
-        <SearchKeycap className={styles.escKeycap} width={48} height={26} fontSize={10}>
+        <MemoizedSearchKeycap className={styles.escKeycap} width={48} height={26} fontSize={10}>
           ESC
-        </SearchKeycap>
+        </MemoizedSearchKeycap>
         <button
           type="button"
           className={styles.closeButton}
@@ -243,7 +275,7 @@ export function GlobalSearchDialog({
         </p>
 
         <div className={styles.searchField}>
-          <AppTextInput
+          <MemoizedAppTextInput
             className={styles.searchInput}
             value={query}
             onChange={handleQueryChange}
@@ -262,14 +294,14 @@ export function GlobalSearchDialog({
               type="button"
               className={styles.clearButton}
               aria-label="Очистить запрос"
-              onClick={() => onQueryChange('')}
+              onClick={handleClear}
             >
               ×
             </button>
           ) : null}
-          <SearchKeycap className={styles.ctrlKeycap} width={56} height={26} fontSize={10}>
+          <MemoizedSearchKeycap className={styles.ctrlKeycap} width={56} height={26} fontSize={10}>
             Ctrl K
-          </SearchKeycap>
+          </MemoizedSearchKeycap>
           <span className={styles.fieldTopEdge} aria-hidden="true" />
           <span className={styles.fieldBottomEdge} aria-hidden="true" />
           <span className={styles.focusLine} aria-hidden="true" />
@@ -330,7 +362,7 @@ export function GlobalSearchDialog({
                 {section.results.map((result, localIndex) => {
                   const flatIndex = sectionStarts[sectionIndex] + localIndex
                   return (
-                    <SearchResultRow
+                    <MemoizedSearchResultRow
                       key={result.id}
                       id={`${resultsListId}-option-${flatIndex}`}
                       kind={result.kind}
@@ -340,8 +372,8 @@ export function GlobalSearchDialog({
                       badge={result.badge}
                       meta={result.meta}
                       selected={flatIndex === activeIndex}
-                      onSelect={() => onActiveIndexChange(flatIndex)}
-                      onOpen={() => onOpenResult(result)}
+                      onSelect={rowHandlers[flatIndex]?.onSelect}
+                      onOpen={rowHandlers[flatIndex]?.onOpen}
                     />
                   )
                 })}
@@ -367,16 +399,16 @@ export function GlobalSearchDialog({
 
         <div className={styles.footerDivider} aria-hidden="true" />
         <div className={styles.footer}>
-          <SearchKeycap className={styles.footerKey} width={24} height={24} fontSize={12}>
+          <MemoizedSearchKeycap className={styles.footerKey} width={24} height={24} fontSize={12}>
             ↑
-          </SearchKeycap>
-          <SearchKeycap className={styles.footerKeyNext} width={24} height={24} fontSize={12}>
+          </MemoizedSearchKeycap>
+          <MemoizedSearchKeycap className={styles.footerKeyNext} width={24} height={24} fontSize={12}>
             ↓
-          </SearchKeycap>
+          </MemoizedSearchKeycap>
           <span className={styles.footerLabel}>Навигация</span>
-          <SearchKeycap className={styles.footerEnter} width={28} height={24} fontSize={14}>
+          <MemoizedSearchKeycap className={styles.footerEnter} width={28} height={24} fontSize={14}>
             ↵
-          </SearchKeycap>
+          </MemoizedSearchKeycap>
           <span className={styles.footerLabelNext}>Открыть</span>
         </div>
         <span className={styles.help}>↑↓ навигация · ↵ открыть · esc закрыть</span>

@@ -287,6 +287,14 @@ async function waitForDebounce() {
   })
 }
 
+async function flushAnimationFrame() {
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve())
+    })
+  })
+}
+
 let mountedRoot: Root | undefined
 let mountedContainer: HTMLDivElement | undefined
 
@@ -1103,6 +1111,7 @@ describe('ProjectPicker позиционирование списка', () => {
     act(() => {
       document.body.dispatchEvent(new Event('scroll'))
     })
+    await flushAnimationFrame()
     expect(dropdown.getAttribute('data-placement')).toBe('below')
 
     mockRect(root, 703, 743)
@@ -1332,10 +1341,98 @@ describe('ProjectPicker позиционирование списка', () => {
     act(() => {
       window.dispatchEvent(new Event('resize'))
     })
+    await flushAnimationFrame()
 
     expect(dropdown.getAttribute('data-placement')).toBe('above')
     expect(dropdown.style.maxHeight).toBe('232px')
     expect(scrollSpies[0]).toHaveBeenCalledTimes(2)
+  })
+
+  it('коалесцирует несколько scroll в один trailing-замер в пределах кадра', async () => {
+    const { container, input } = renderPicker()
+
+    act(() => {
+      setInputValue(input, 'север')
+    })
+    await waitForText(container, 'Северный аванпост')
+
+    const root = getPickerRoot(input)
+    const dropdown = getDropdown(container)
+    setViewportHeight(800)
+    setScrollHeight(dropdown, 126)
+    let rectTop = 703
+    root.getBoundingClientRect = () => ({
+      x: 0,
+      y: rectTop,
+      top: rectTop,
+      left: 0,
+      bottom: rectTop + 40,
+      right: 300,
+      width: 300,
+      height: 40,
+      toJSON: () => ({}),
+    })
+    const rectSpy = vi.spyOn(root, 'getBoundingClientRect')
+    rectSpy.mockClear()
+
+    act(() => {
+      document.body.dispatchEvent(new Event('scroll'))
+      document.body.dispatchEvent(new Event('scroll'))
+      document.body.dispatchEvent(new Event('scroll'))
+    })
+
+    expect(rectSpy).toHaveBeenCalledTimes(1)
+    expect(dropdown.getAttribute('data-placement')).toBe('above')
+
+    rectTop = 300
+    act(() => {
+      document.body.dispatchEvent(new Event('scroll'))
+    })
+    expect(rectSpy).toHaveBeenCalledTimes(1)
+
+    await flushAnimationFrame()
+
+    expect(rectSpy).toHaveBeenCalledTimes(2)
+    expect(dropdown.getAttribute('data-placement')).toBe('below')
+    rectSpy.mockRestore()
+  })
+
+  it('не пересобирает клиппирующих предков через getComputedStyle при scroll', async () => {
+    const { container, input } = renderPicker()
+
+    act(() => {
+      setInputValue(input, 'север')
+    })
+    await waitForText(container, 'Северный аванпост')
+
+    const root = getPickerRoot(input)
+    const dropdown = getDropdown(container)
+    setViewportHeight(800)
+    setScrollHeight(dropdown, 126)
+    mockRect(root, 703, 743)
+
+    const originalGetComputedStyle = window.getComputedStyle.bind(window)
+    const styleSpy = vi
+      .spyOn(window, 'getComputedStyle')
+      .mockImplementation((element) => originalGetComputedStyle(element))
+    try {
+      act(() => {
+        document.body.dispatchEvent(new Event('scroll'))
+      })
+      expect(dropdown.getAttribute('data-placement')).toBe('above')
+
+      mockRect(root, 300, 340)
+      styleSpy.mockClear()
+      act(() => {
+        document.body.dispatchEvent(new Event('scroll'))
+      })
+      await flushAnimationFrame()
+
+      expect(styleSpy).not.toHaveBeenCalled()
+      expect(dropdown.getAttribute('data-placement')).toBe('below')
+    } finally {
+      styleSpy.mockRestore()
+    }
   })
 
   it('учитывает границы клиппирующего scroll-предка при расчёте места', async () => {

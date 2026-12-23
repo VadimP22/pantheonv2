@@ -1,7 +1,9 @@
+import { memo, useCallback, useMemo } from 'react'
 import { Icon } from '@imumd/mcicons/react'
 import writtenBook from '@imumd/mcicons/definitions/written-book'
 import type { IconDefinition } from '@imumd/mcicons/svg'
 import { useLocation, useNavigate } from 'react-router-dom'
+import type { NavigateFunction } from 'react-router-dom'
 import emerald from '@imumd/mcicons/definitions/emerald'
 import ironPickaxe from '@imumd/mcicons/definitions/iron-pickaxe'
 import chestMinecart from '@imumd/mcicons/definitions/chest-minecart'
@@ -22,7 +24,37 @@ const sections: { id: SidebarSection; to: string; label: string; icon: IconDefin
   { id: 'stockpiles', to: '/stockpiles', label: 'Склады', icon: chestMinecart },
 ]
 
-export function Sidebar() {
+interface SidebarNavItemProps {
+  to: string
+  label: string
+  icon: IconDefinition
+  selected: boolean
+  navigate: NavigateFunction
+}
+
+const SidebarNavItem = memo(function SidebarNavItem({
+  to,
+  label,
+  icon,
+  selected,
+  navigate,
+}: SidebarNavItemProps) {
+  const handleClick = useCallback(() => {
+    navigate(to)
+  }, [navigate, to])
+  const iconNode = useMemo(() => <Icon icon={icon} size={20} />, [icon])
+
+  return (
+    <SidebarButton
+      label={label}
+      icon={iconNode}
+      selected={selected}
+      onClick={handleClick}
+    />
+  )
+})
+
+export const Sidebar = memo(function Sidebar() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const active: SidebarSection = pathname.startsWith('/projects')
@@ -44,12 +76,13 @@ export function Sidebar() {
       <SidebarSectionLabel>Управление</SidebarSectionLabel>
       <div className={styles.navGroup}>
         {sections.map(({ id, to, label, icon }) => (
-          <SidebarButton
+          <SidebarNavItem
             key={id}
+            to={to}
             label={label}
-            icon={<Icon icon={icon} size={20} />}
+            icon={icon}
             selected={active === id}
-            onClick={() => navigate(to)}
+            navigate={navigate}
           />
         ))}
       </div>
@@ -63,6 +96,6 @@ export function Sidebar() {
       </div>
     </nav>
   )
-}
+})
 
 export default Sidebar

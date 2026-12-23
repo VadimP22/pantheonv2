@@ -154,4 +154,43 @@ describe('CreateAnnouncementPage', () => {
     expect(createMarkdownFileMock).not.toHaveBeenCalled()
     expect(getPathname(rendered.container)).toBe('/announcements/create')
   })
+
+  it('сохраняет независимые значения полей и отправляет последние введённые данные', async () => {
+    const rendered = renderPage()
+    mountedRoot = rendered.root
+    mountedContainer = rendered.container
+
+    const titleInput = rendered.container.querySelector<HTMLInputElement>('input[placeholder="Название"]')
+    const descriptionArea = rendered.container.querySelector<HTMLTextAreaElement>('textarea[placeholder="Описание"]')
+    const contentArea = rendered.container.querySelector<HTMLTextAreaElement>('textarea[placeholder="Текст в формате markdown"]')
+
+    act(() => {
+      if (titleInput != null) setInputValue(titleInput, 'Первое название')
+      if (descriptionArea != null) setTextareaValue(descriptionArea, 'Первое описание')
+    })
+    act(() => {
+      if (titleInput != null) setInputValue(titleInput, '  Итоговое название  ')
+      if (contentArea != null) setTextareaValue(contentArea, '## Итог')
+    })
+    act(() => {
+      if (descriptionArea != null) setTextareaValue(descriptionArea, '  Итоговое описание  ')
+    })
+
+    expect(titleInput?.value).toBe('  Итоговое название  ')
+    expect(descriptionArea?.value).toBe('  Итоговое описание  ')
+    expect(contentArea?.value).toBe('## Итог')
+
+    submitForm(rendered.container)
+
+    await vi.waitFor(() => {
+      expect(createAnnouncementMock).toHaveBeenCalledWith({
+        title: 'Итоговое название',
+        description: 'Итоговое описание',
+        content: '## Итог',
+      })
+    })
+    await vi.waitFor(() => {
+      expect(getPathname(rendered.container)).toBe('/announcements')
+    })
+  })
 })

@@ -11,7 +11,8 @@ const options: Record<'light' | 'dark', { icon: IconDefinition; label: string }>
 }
 
 export function AppThemeSwitcher() {
-  const { theme, toggleTheme } = useThemeStore()
+  const theme = useThemeStore((state) => state.theme)
+  const toggleTheme = useThemeStore((state) => state.toggleTheme)
   const { icon, label } = options[theme]
 
   return (

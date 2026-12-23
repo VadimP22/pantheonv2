@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
@@ -42,7 +42,7 @@ export function TaskOverviewPage() {
   const isValidId = Number.isFinite(id) && id > 0
 
   const { data: task, isError, error } = useTask(id)
-  const [countText, setCountText] = useState('1')
+  const handleGoToTasks = useCallback(() => navigate('/tasks'), [navigate])
 
   const description = !isValidId
     ? 'Некорректный идентификатор задачи.'
@@ -65,10 +65,10 @@ export function TaskOverviewPage() {
             <>
               <TaskProjectLinkAction task={task} />
               <ParticipantButton taskId={id} />
-              <AppButton onClick={() => navigate('/tasks')}>{'К задачам'}</AppButton>
+              <AppButton onClick={handleGoToTasks}>{'К задачам'}</AppButton>
             </>
           ) : (
-            <AppButton onClick={() => navigate('/tasks')}>{'К задачам'}</AppButton>
+            <AppButton onClick={handleGoToTasks}>{'К задачам'}</AppButton>
           )
         }
       />
@@ -76,7 +76,7 @@ export function TaskOverviewPage() {
         <div className={styles.layout}>
           <div className={styles.main}>
             <GoalBlock task={task} />
-            <DepositBlock id={id} task={task} countText={countText} onChangeCount={setCountText} />
+            <DepositBlock id={id} task={task} />
           </div>
           <aside className={styles.aside}>
             <StockpileRefCard stockpileId={task.stockpile_id ?? undefined} />
@@ -89,7 +89,7 @@ export function TaskOverviewPage() {
   )
 }
 
-function GoalBlock({ task }: { task: TaskDTO }) {
+const GoalBlock = memo(function GoalBlock({ task }: { task: TaskDTO }) {
   const isCheckbox = task.is_checkbox
   const iconName = isCheckbox ? task.icon_item_name : task.item_id
   const { data: localization } = useItemLocalization(isCheckbox ? null : task.item_id)
@@ -138,20 +138,30 @@ function GoalBlock({ task }: { task: TaskDTO }) {
       </div>
     </AppCard>
   )
-}
+})
 
-function DepositBlock({
+const DepositBlock = function DepositBlock({
   id,
   task,
-  countText,
-  onChangeCount,
 }: {
   id: number
   task: TaskDTO
-  countText: string
-  onChangeCount: (value: string) => void
 }) {
+  const [countText, setCountText] = useState('1')
   const { mutate, isPending, isError, error } = useDepositTask(id)
+  const parsed = Number(countText)
+  const count = Number.isFinite(parsed) ? Math.floor(parsed) : 0
+  const handleSubmit = useCallback(
+    (event: FormEvent) => {
+      event.preventDefault()
+      mutate({ count }, { onSuccess: () => setCountText('1') })
+    },
+    [count, mutate],
+  )
+  const addToCount = useCallback(
+    (delta: number) => setCountText(String(Math.max(0, count) + delta)),
+    [count],
+  )
 
   if (task.is_checkbox) {
     return (
@@ -179,15 +189,6 @@ function DepositBlock({
     )
   }
 
-  const parsed = Number(countText)
-  const count = Number.isFinite(parsed) ? Math.floor(parsed) : 0
-
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault()
-    mutate({ count }, { onSuccess: () => onChangeCount('1') })
-  }
-  const addToCount = (delta: number) => onChangeCount(String(Math.max(0, count) + delta))
-
   return (
     <AppCard>
       <AppTitle level={2} className={styles.blockTitle}>
@@ -199,7 +200,7 @@ function DepositBlock({
         </div>
         <div className={styles.field}>
           <AppText className={styles.label}>{'Количество'}</AppText>
-          <AppNumericInput value={countText} onChange={(e) => onChangeCount(e.target.value)} />
+          <AppNumericInput value={countText} onChange={(e) => setCountText(e.target.value)} />
         </div>
         <div className={styles.quickAdd}>
           {QUICK_ADD.map((delta) => (
@@ -218,9 +219,14 @@ function DepositBlock({
   )
 }
 
-function StockpileRefCard({ stockpileId }: { stockpileId?: number }) {
+const StockpileRefCard = memo(function StockpileRefCard({ stockpileId }: { stockpileId?: number }) {
   const navigate = useNavigate()
   const { data, isPending, isError } = useTaskStockpile(stockpileId)
+  const handleOpen = useCallback(() => {
+    if (stockpileId != null) {
+      navigate(`/stockpiles/${stockpileId}`)
+    }
+  }, [navigate, stockpileId])
 
   if (stockpileId == null) {
     return (
@@ -250,16 +256,21 @@ function StockpileRefCard({ stockpileId }: { stockpileId?: number }) {
       </AppTitle>
       <AppText className={styles.refMeta}>{data.dimension}</AppText>
       <AppText className={styles.refMeta}>{formatCoordinates(data.x, data.y, data.z)}</AppText>
-      <AppTextButton onClick={() => navigate(`/stockpiles/${stockpileId}`)}>
+      <AppTextButton onClick={handleOpen}>
         {'Подробнее'}
       </AppTextButton>
     </AppCard>
   )
-}
+})
 
-function ProjectRefCard({ projectId }: { projectId?: number }) {
+const ProjectRefCard = memo(function ProjectRefCard({ projectId }: { projectId?: number }) {
   const navigate = useNavigate()
   const { data, isPending, isError } = useTaskProject(projectId)
+  const handleOpen = useCallback(() => {
+    if (projectId != null) {
+      navigate(`/projects/${projectId}`)
+    }
+  }, [navigate, projectId])
 
   if (projectId == null) {
     return (
@@ -293,26 +304,27 @@ function ProjectRefCard({ projectId }: { projectId?: number }) {
       </AppTitle>
       <AppTextButton
         aria-label={`Перейти к проекту ${data.name}`}
-        onClick={() => navigate(`/projects/${projectId}`)}
+        onClick={handleOpen}
       >
         {'Перейти'}
       </AppTextButton>
     </AppCard>
   )
-}
+})
 
 function ParticipantButton({ taskId }: { taskId: number }) {
   const { data: status, isPending, isError: isStatusError, error: statusError } = useMyParticipation(taskId)
   const { mutate, isPending: isToggling, isError: isToggleError, error: toggleError } = useToggleParticipation(taskId)
   const joined = status?.is_participant ?? false
   const errorMessage = isToggleError ? toggleError?.message : isStatusError ? statusError?.message : null
+  const handleToggle = useCallback(() => mutate(!joined), [joined, mutate])
 
   return (
     <>
       <AppButton
         primary={!joined}
         disabled={isPending || isToggling}
-        onClick={() => mutate(!joined)}
+        onClick={handleToggle}
       >
         {joined ? 'Перестать участвовать' : 'Участвовать'}
       </AppButton>
@@ -321,7 +333,7 @@ function ParticipantButton({ taskId }: { taskId: number }) {
   )
 }
 
-function ParticipantCountCard({ taskId }: { taskId: number }) {
+const ParticipantCountCard = memo(function ParticipantCountCard({ taskId }: { taskId: number }) {
   const { data, isPending, isError } = useParticipantCount(taskId)
 
   if (isPending) {
@@ -344,6 +356,6 @@ function ParticipantCountCard({ taskId }: { taskId: number }) {
       <AppText className={styles.refMeta}>{'Участников'}</AppText>
     </AppCard>
   )
-}
+})
 
 export default TaskOverviewPage

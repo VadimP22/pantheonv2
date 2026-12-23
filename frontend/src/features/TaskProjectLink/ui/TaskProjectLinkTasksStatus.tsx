@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import styles from './TaskProjectLink.module.css'
@@ -9,7 +10,7 @@ export interface TaskProjectLinkTasksStatusProps {
   onRetry: () => void
 }
 
-export function TaskProjectLinkTasksStatus({
+export const TaskProjectLinkTasksStatus = memo(function TaskProjectLinkTasksStatus({
   isPending,
   isFetching,
   isError,
@@ -33,6 +34,6 @@ export function TaskProjectLinkTasksStatus({
       </AppButton>
     </div>
   )
-}
+})
 
 export default TaskProjectLinkTasksStatus

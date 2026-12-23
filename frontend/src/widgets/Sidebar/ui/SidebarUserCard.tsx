@@ -1,12 +1,17 @@
+import { memo, useCallback } from 'react'
 import { Icon } from '@imumd/mcicons/react'
 import playerHead from '@imumd/mcicons/definitions/player-head'
 import { useMe } from '../../../features/Auth/hooks/useMe.ts'
 import { useLogout } from '../../../features/Auth/hooks/useLogout.ts'
 import styles from './SidebarUserCard.module.css'
 
-export function SidebarUserCard() {
+export const SidebarUserCard = memo(function SidebarUserCard() {
   const { data } = useMe()
   const logoutMutation = useLogout()
+  const { mutate } = logoutMutation
+  const handleLogout = useCallback(() => {
+    mutate()
+  }, [mutate])
 
   return (
     <div className={styles.root}>
@@ -22,7 +27,7 @@ export function SidebarUserCard() {
           type="button"
           className={styles.logout}
           aria-label="Выйти"
-          onClick={() => logoutMutation.mutate()}
+          onClick={handleLogout}
           disabled={logoutMutation.isPending}
         >
           ↪
@@ -33,6 +38,6 @@ export function SidebarUserCard() {
       )}
     </div>
   )
-}
+})
 
 export default SidebarUserCard

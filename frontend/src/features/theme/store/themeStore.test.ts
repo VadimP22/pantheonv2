@@ -77,4 +77,20 @@ describe('themeStore', () => {
     expect(useThemeStore.getState().theme).toBe('light')
     expect(document.documentElement.dataset.theme).toBe('light')
   })
+
+  it('setTheme не выполняет побочных эффектов, если тема уже установлена', async () => {
+    const { THEME_STORAGE_KEY, useThemeStore } = await loadThemeStore()
+    useThemeStore.getState().setTheme('dark')
+    const setItemSpy = vi.spyOn(window.localStorage, 'setItem')
+    const stateBefore = useThemeStore.getState()
+
+    document.documentElement.dataset.theme = 'light'
+    useThemeStore.getState().setTheme('dark')
+
+    expect(useThemeStore.getState()).toBe(stateBefore)
+    expect(useThemeStore.getState().theme).toBe('dark')
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(setItemSpy).not.toHaveBeenCalled()
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+  })
 })

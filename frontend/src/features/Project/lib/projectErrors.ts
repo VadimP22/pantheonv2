@@ -16,13 +16,11 @@ function errorText(error: unknown): string {
   return ''
 }
 
-function isNotFound(error: unknown): boolean {
-  const text = errorText(error).toLowerCase()
+function isNotFound(text: string): boolean {
   return text.includes('not found') || text.includes('404') || text.includes('не найден')
 }
 
-function isInvalidInput(error: unknown): boolean {
-  const text = errorText(error).toLowerCase()
+function isInvalidInput(text: string): boolean {
   return (
     text.includes('invalid input') ||
     text.includes('invalid body') ||
@@ -33,7 +31,8 @@ function isInvalidInput(error: unknown): boolean {
 }
 
 export function describeProjectLoadError(error: unknown): string {
-  if (isNotFound(error)) return 'Проект не найден.'
+  const text = errorText(error).toLowerCase()
+  if (isNotFound(text)) return 'Проект не найден.'
   return 'Не удалось загрузить проект. Попробуйте обновить страницу.'
 }
 
@@ -42,14 +41,15 @@ export function describeTasksLoadError(): string {
 }
 
 export function describeSaveError(error: unknown): string {
+  const text = errorText(error).toLowerCase()
   if (error instanceof SaveProjectError && error.stage === 'tasks') {
-    if (isInvalidInput(error)) {
+    if (isInvalidInput(text)) {
       return 'Параметры проекта сохранены, но не удалось обновить привязку задач: возможно, некоторые задачи уже привязаны к другому проекту или были удалены. Проверьте список задач и попробуйте сохранить ещё раз.'
     }
     return 'Параметры проекта сохранены, но не удалось обновить привязку задач. Попробуйте сохранить ещё раз.'
   }
 
-  if (isNotFound(error)) return 'Проект не найден. Возможно, он был удалён.'
-  if (isInvalidInput(error)) return 'Не удалось сохранить параметры проекта: проверьте введённые данные.'
+  if (isNotFound(text)) return 'Проект не найден. Возможно, он был удалён.'
+  if (isInvalidInput(text)) return 'Не удалось сохранить параметры проекта: проверьте введённые данные.'
   return 'Не удалось сохранить параметры проекта. Попробуйте ещё раз.'
 }

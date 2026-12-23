@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, FocusEvent, KeyboardEvent, MouseEvent } from 'react'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
@@ -18,6 +18,7 @@ type PickerOption =
 
 const NONE_OPTION: PickerOption = { kind: 'none' }
 const DEFAULT_PLACEHOLDER = 'Выберите склад…'
+const EMPTY_RESULTS: GlobalSearchResultDTO[] = []
 
 function normalizeGlyph(glyph: string | undefined): string | undefined {
   const trimmed = glyph?.trim() ?? ''
@@ -35,7 +36,53 @@ export interface StockpilePickerProps {
   ariaLabel?: string
 }
 
-export function StockpilePicker({
+const StockpilePickerRow = memo(function StockpilePickerRow({
+  option,
+  optionId,
+  isActive,
+  selected,
+  onSelect,
+}: {
+  option: PickerOption
+  optionId: string
+  isActive: boolean
+  selected: boolean
+  onSelect: (option: PickerOption) => void
+}) {
+  const iconGlyph =
+    option.kind === 'stockpile'
+      ? normalizeGlyph(option.result.glyph)
+      : undefined
+
+  return (
+    <div
+      id={optionId}
+      role="option"
+      aria-selected={selected}
+      className={
+        isActive ? `${styles.item} ${styles.itemHighlighted}` : styles.item
+      }
+      onPointerDown={(event) => {
+        event.preventDefault()
+        if (event.button !== 0) return
+        onSelect(option)
+      }}
+    >
+      <span className={styles.itemIconSlot}>
+        {iconGlyph != null && (
+          <span data-testid="stockpile-picker-option-icon">
+            <AppMinecraftIcon name={iconGlyph} size={16} />
+          </span>
+        )}
+      </span>
+      <span className={styles.itemName}>
+        {option.kind === 'none' ? 'Без склада' : option.result.title}
+      </span>
+    </div>
+  )
+})
+
+export const StockpilePicker = memo(function StockpilePicker({
   value,
   onChange,
   optional = false,
@@ -55,7 +102,6 @@ export function StockpilePicker({
   const selectAfterRenderRef = useRef(false)
   const baseId = useId()
   const listboxId = `${baseId}-listbox`
-  const optionId = (index: number) => `${baseId}-option-${index}`
 
   const selectedForValue =
     value != null && value !== '' && selected != null && selected.id === value
@@ -67,13 +113,19 @@ export function StockpilePicker({
     : normalizeGlyph(selectedForValue?.glyph)
   const searchText = open && editing && !disabled ? draft : ''
   const { options: results, isLoading, isError, isSuccess } = useStockpileSearch(searchText)
-  const resultOptions: PickerOption[] = results.map((result) => ({
-    kind: 'stockpile',
-    result,
-  }))
-  const pickerOptions: PickerOption[] = optional
-    ? [NONE_OPTION, ...resultOptions]
-    : resultOptions
+  const stableResults = results.length === 0 ? EMPTY_RESULTS : results
+  const resultOptions = useMemo<PickerOption[]>(
+    () =>
+      stableResults.map((result) => ({
+        kind: 'stockpile',
+        result,
+      })),
+    [stableResults],
+  )
+  const pickerOptions = useMemo<PickerOption[]>(
+    () => (optional ? [NONE_OPTION, ...resultOptions] : resultOptions),
+    [optional, resultOptions],
+  )
   const activeSearch = searchText.trim() !== ''
   const showDropdown = open && !disabled && (optional || activeSearch)
   const hasListbox = showDropdown && pickerOptions.length > 0
@@ -81,7 +133,7 @@ export function StockpilePicker({
     activeIndex >= 0 && activeIndex < pickerOptions.length ? activeIndex : -1
   const activeOptionId =
     showDropdown && validActiveIndex >= 0
-      ? optionId(validActiveIndex)
+      ? `${baseId}-option-${validActiveIndex}`
       : undefined
 
   useEffect(() => {
@@ -131,157 +183,187 @@ export function StockpilePicker({
     return () => document.removeEventListener('pointerdown', handlePointerDown)
   }, [open])
 
-  const closeAndReset = () => {
+  const closeAndReset = useCallback(() => {
     setOpen(false)
     setActiveIndex(-1)
     setEditing(false)
     setDraft('')
-  }
+  }, [])
 
-  const selectOption = (option: PickerOption) => {
-    if (option.kind === 'none') {
-      selectAfterRenderRef.current = false
-      setSelected(null)
-      onChange(null)
-    } else {
-      selectAfterRenderRef.current = true
-      setSelected({
-        id: option.result.id,
-        title: option.result.title,
-        glyph: option.result.glyph,
-      })
-      onChange(option.result.id)
-    }
-    setEditing(false)
-    setDraft('')
-    setOpen(false)
-    setActiveIndex(-1)
-  }
-
-  const handleInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const next = event.target.value
-    setEditing(true)
-    setDraft(next)
-    setActiveIndex(-1)
-    setOpen(!disabled && (optional || next.trim() !== ''))
-  }
-
-  const handleFocus = (event: FocusEvent<HTMLInputElement>) => {
-    if (disabled) return
-    if (optional) {
-      setOpen(true)
-      setActiveIndex(-1)
-    }
-    if (!editing && event.currentTarget.value !== '') {
-      event.currentTarget.select()
-    }
-  }
-
-  const handleMouseDown = (event: MouseEvent<HTMLInputElement>) => {
-    if (event.button !== 0) {
-      if (!editing) {
-        event.preventDefault()
-      }
-      return
-    }
-    if (disabled || editing) return
-    event.preventDefault()
-    const input = event.currentTarget
-    if (document.activeElement !== input) {
-      input.focus()
-    }
-    if (input.value !== '') {
-      input.select()
-    }
-    if (optional && !open) {
-      setOpen(true)
-      setActiveIndex(-1)
-    }
-  }
-
-  const handleClick = (event: MouseEvent<HTMLInputElement>) => {
-    if (event.button !== 0 || disabled || editing) return
-    const input = event.currentTarget
-    if (
-      input.value !== '' &&
-      (input.selectionStart !== 0 || input.selectionEnd !== input.value.length)
-    ) {
-      input.select()
-    }
-    if (!optional || open) return
-    setOpen(true)
-    setActiveIndex(-1)
-  }
-
-  const handleBlur = () => {
-    closeAndReset()
-  }
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (disabled) return
-
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      if (!showDropdown) return
-      event.preventDefault()
-      if (pickerOptions.length === 0) return
-      setActiveIndex((prev) => {
-        const current = prev >= 0 && prev < pickerOptions.length ? prev : -1
-        if (event.key === 'ArrowDown') {
-          return current < 0 ? 0 : (current + 1) % pickerOptions.length
-        }
-        return current < 0
-          ? pickerOptions.length - 1
-          : (current - 1 + pickerOptions.length) % pickerOptions.length
-      })
-      return
-    }
-
-    if (event.key === 'Enter') {
-      if (!showDropdown) return
-      event.preventDefault()
-      if (validActiveIndex >= 0) {
-        const option = pickerOptions[validActiveIndex]
-        if (option != null) selectOption(option)
-      }
-      return
-    }
-
-    if (event.key === 'Tab') {
-      if (event.shiftKey) {
-        if (open || editing) {
-          closeAndReset()
-        }
-        return
-      }
-      if (!showDropdown) return
-      if (validActiveIndex >= 0) {
-        const option = pickerOptions[validActiveIndex]
-        if (option != null) {
-          event.preventDefault()
-          selectOption(option)
-        }
-        return
-      }
-      const firstResult = resultOptions[0]
-      if (firstResult != null) {
-        event.preventDefault()
-        selectOption(firstResult)
-        return
-      }
-      closeAndReset()
-      return
-    }
-
-    if (event.key === 'Escape') {
-      if (!open && !editing) return
-      event.preventDefault()
-      const restoredValue = selectedForValue?.title ?? value ?? ''
-      if (restoredValue !== '') {
+  const selectOption = useCallback(
+    (option: PickerOption) => {
+      if (option.kind === 'none') {
+        selectAfterRenderRef.current = false
+        setSelected(null)
+        onChange(null)
+      } else {
         selectAfterRenderRef.current = true
+        setSelected({
+          id: option.result.id,
+          title: option.result.title,
+          glyph: option.result.glyph,
+        })
+        onChange(option.result.id)
       }
-      closeAndReset()
-    }
-  }
+      setEditing(false)
+      setDraft('')
+      setOpen(false)
+      setActiveIndex(-1)
+    },
+    [onChange],
+  )
+
+  const handleInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const next = event.target.value
+      setEditing(true)
+      setDraft(next)
+      setActiveIndex(-1)
+      setOpen(!disabled && (optional || next.trim() !== ''))
+    },
+    [disabled, optional],
+  )
+
+  const handleFocus = useCallback(
+    (event: FocusEvent<HTMLInputElement>) => {
+      if (disabled) return
+      if (optional) {
+        setOpen(true)
+        setActiveIndex(-1)
+      }
+      if (!editing && event.currentTarget.value !== '') {
+        event.currentTarget.select()
+      }
+    },
+    [disabled, optional, editing],
+  )
+
+  const handleMouseDown = useCallback(
+    (event: MouseEvent<HTMLInputElement>) => {
+      if (event.button !== 0) {
+        if (!editing) {
+          event.preventDefault()
+        }
+        return
+      }
+      if (disabled || editing) return
+      event.preventDefault()
+      const input = event.currentTarget
+      if (document.activeElement !== input) {
+        input.focus()
+      }
+      if (input.value !== '') {
+        input.select()
+      }
+      if (optional && !open) {
+        setOpen(true)
+        setActiveIndex(-1)
+      }
+    },
+    [disabled, editing, optional, open],
+  )
+
+  const handleClick = useCallback(
+    (event: MouseEvent<HTMLInputElement>) => {
+      if (event.button !== 0 || disabled || editing) return
+      const input = event.currentTarget
+      if (
+        input.value !== '' &&
+        (input.selectionStart !== 0 || input.selectionEnd !== input.value.length)
+      ) {
+        input.select()
+      }
+      if (!optional || open) return
+      setOpen(true)
+      setActiveIndex(-1)
+    },
+    [disabled, editing, optional, open],
+  )
+
+  const handleBlur = useCallback(() => {
+    closeAndReset()
+  }, [closeAndReset])
+
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>) => {
+      if (disabled) return
+
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (!showDropdown) return
+        event.preventDefault()
+        if (pickerOptions.length === 0) return
+        setActiveIndex((prev) => {
+          const current = prev >= 0 && prev < pickerOptions.length ? prev : -1
+          if (event.key === 'ArrowDown') {
+            return current < 0 ? 0 : (current + 1) % pickerOptions.length
+          }
+          return current < 0
+            ? pickerOptions.length - 1
+            : (current - 1 + pickerOptions.length) % pickerOptions.length
+        })
+        return
+      }
+
+      if (event.key === 'Enter') {
+        if (!showDropdown) return
+        event.preventDefault()
+        if (validActiveIndex >= 0) {
+          const option = pickerOptions[validActiveIndex]
+          if (option != null) selectOption(option)
+        }
+        return
+      }
+
+      if (event.key === 'Tab') {
+        if (event.shiftKey) {
+          if (open || editing) {
+            closeAndReset()
+          }
+          return
+        }
+        if (!showDropdown) return
+        if (validActiveIndex >= 0) {
+          const option = pickerOptions[validActiveIndex]
+          if (option != null) {
+            event.preventDefault()
+            selectOption(option)
+          }
+          return
+        }
+        const firstResult = resultOptions[0]
+        if (firstResult != null) {
+          event.preventDefault()
+          selectOption(firstResult)
+          return
+        }
+        closeAndReset()
+        return
+      }
+
+      if (event.key === 'Escape') {
+        if (!open && !editing) return
+        event.preventDefault()
+        const restoredValue = selectedForValue?.title ?? value ?? ''
+        if (restoredValue !== '') {
+          selectAfterRenderRef.current = true
+        }
+        closeAndReset()
+      }
+    },
+    [
+      disabled,
+      showDropdown,
+      pickerOptions,
+      validActiveIndex,
+      resultOptions,
+      selectOption,
+      closeAndReset,
+      open,
+      editing,
+      selectedForValue,
+      value,
+    ],
+  )
 
   const rootClassName = className ? `${styles.root} ${className}` : styles.root
   const inputClassName = displayedGlyph != null ? styles.inputWithIcon : undefined
@@ -329,42 +411,19 @@ export function StockpilePicker({
               aria-label={ariaLabel}
             >
               {pickerOptions.map((option, index) => {
-                const iconGlyph =
-                  option.kind === 'stockpile'
-                    ? normalizeGlyph(option.result.glyph)
-                    : undefined
                 const isChosen =
                   option.kind === 'none'
                     ? value == null || value === ''
                     : option.result.id === value
                 return (
-                  <div
+                  <StockpilePickerRow
                     key={option.kind === 'none' ? 'none' : `stockpile-${option.result.id}`}
-                    id={optionId(index)}
-                    role="option"
-                    aria-selected={isChosen}
-                    className={
-                      index === validActiveIndex
-                        ? `${styles.item} ${styles.itemHighlighted}`
-                        : styles.item
-                    }
-                    onPointerDown={(event) => {
-                      event.preventDefault()
-                      if (event.button !== 0) return
-                      selectOption(option)
-                    }}
-                  >
-                    <span className={styles.itemIconSlot}>
-                      {iconGlyph != null && (
-                        <span data-testid="stockpile-picker-option-icon">
-                          <AppMinecraftIcon name={iconGlyph} size={16} />
-                        </span>
-                      )}
-                    </span>
-                    <span className={styles.itemName}>
-                      {option.kind === 'none' ? 'Без склада' : option.result.title}
-                    </span>
-                  </div>
+                    option={option}
+                    optionId={`${baseId}-option-${index}`}
+                    isActive={index === validActiveIndex}
+                    selected={isChosen}
+                    onSelect={selectOption}
+                  />
                 )
               })}
             </div>
@@ -382,6 +441,6 @@ export function StockpilePicker({
       )}
     </span>
   )
-}
+})
 
 export default StockpilePicker

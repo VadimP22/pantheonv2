@@ -1,5 +1,6 @@
+import { memo } from 'react'
 import { AppMinecraftIcon } from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
-import { InventorySlot } from './InventorySlot.tsx'
+import InventorySlot from './InventorySlot.tsx'
 import styles from './InventorySlotWithItem.module.css'
 
 export interface InventorySlotWithItemProps {
@@ -9,7 +10,7 @@ export interface InventorySlotWithItemProps {
   onClick?: () => void
 }
 
-export function InventorySlotWithItem({
+export const InventorySlotWithItem = memo(function InventorySlotWithItem({
   itemId,
   count,
   selected = false,
@@ -23,6 +24,6 @@ export function InventorySlotWithItem({
       {showCount ? <span className={styles.count}>{count}</span> : null}
     </InventorySlot>
   )
-}
+})
 
 export default InventorySlotWithItem

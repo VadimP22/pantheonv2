@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
@@ -13,13 +13,52 @@ import styles from './TaskDepositPage.module.css'
 
 const FORM_ID = 'deposit-task-form'
 
+interface TaskDepositFormProps {
+  itemId: string
+  onSubmit: (count: number) => void
+  errorMessage: string | null
+}
+
+const TaskDepositForm = memo(function TaskDepositForm({
+  itemId,
+  onSubmit,
+  errorMessage,
+}: TaskDepositFormProps) {
+  const [countText, setCountText] = useState('1')
+  const count = Math.max(1, Math.floor(Number(countText) || 0))
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault()
+    onSubmit(count)
+  }
+
+  return (
+    <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit}>
+      <div className={styles.preview}>
+        <InventorySlotWithItem itemId={itemId} count={count} selected={!!itemId} />
+      </div>
+      <div className={styles.field}>
+        <AppText className={styles.label}>{'Количество'}</AppText>
+        <AppNumericInput value={countText} onChange={(e) => setCountText(e.target.value)} />
+      </div>
+      {errorMessage != null && <AppText className={styles.error}>{errorMessage}</AppText>}
+    </form>
+  )
+})
+
 export function TaskDepositPage() {
   const navigate = useNavigate()
   const params = useParams()
   const id = Number(params.id)
   const { data } = useTask(id)
   const { mutate, isPending, isError, error } = useDepositTask(id)
-  const [countText, setCountText] = useState('1')
+  const handleSubmit = useCallback(
+    (count: number) => {
+      mutate({ count }, { onSuccess: () => navigate('/tasks') })
+    },
+    [mutate, navigate],
+  )
+  const errorMessage = isError ? `Ошибка: ${error?.message}` : null
 
   const isValidId = Number.isFinite(id) && id > 0
   const title = data?.name ?? 'Внесение ресурса'
@@ -28,16 +67,6 @@ export function TaskDepositPage() {
     : data
       ? `Внести ресурс «${data.item_id}» в задачу «${data.name}» — количество также добавится на склад задачи`
       : 'Загрузка данных задачи…'
-
-  const count = Math.max(1, Math.floor(Number(countText) || 0))
-
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault()
-    mutate(
-      { count },
-      { onSuccess: () => navigate('/tasks') },
-    )
-  }
 
   return (
     <section>
@@ -56,16 +85,11 @@ export function TaskDepositPage() {
       />
 
       <AppCard secondary>
-        <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit}>
-          <div className={styles.preview}>
-            <InventorySlotWithItem itemId={data?.item_id ?? ''} count={count} selected={!!data?.item_id} />
-          </div>
-          <div className={styles.field}>
-            <AppText className={styles.label}>{'Количество'}</AppText>
-            <AppNumericInput value={countText} onChange={(e) => setCountText(e.target.value)} />
-          </div>
-          {isError && <AppText className={styles.error}>{`Ошибка: ${error?.message}`}</AppText>}
-        </form>
+        <TaskDepositForm
+          itemId={data?.item_id ?? ''}
+          onSubmit={handleSubmit}
+          errorMessage={errorMessage}
+        />
       </AppCard>
     </section>
   )

@@ -915,4 +915,52 @@ describe('EditProjectPage', () => {
     expect(rendered.container.querySelector('form')).toBeNull()
     expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
   })
+
+  it('сохраняет порядок выбора при поиске и отправляет отсортированные task_ids', async () => {
+    const rendered = renderPage()
+    mountedRoot = rendered.root
+    mountedContainer = rendered.container
+    await waitForForm(rendered.container)
+
+    act(() => {
+      getTaskRowAction(rendered.container, 'Добыть камень', 'Привязать')?.click()
+    })
+    act(() => {
+      getTaskRowAction(rendered.container, 'Найти железо', 'Привязать')?.click()
+    })
+
+    const searchInput = rendered.container.querySelector<HTMLInputElement>(
+      'input[aria-label="Поиск по задачам"]',
+    )
+    act(() => {
+      if (searchInput != null) setInputValue(searchInput, 'КАМ')
+    })
+    expect(getTaskRowAction(rendered.container, 'Собрать дерево', 'Отвязать')).toBeDefined()
+    expect(getTaskRowAction(rendered.container, 'Добыть камень', 'Отвязать')).toBeDefined()
+    expect(getTaskRowAction(rendered.container, 'Найти железо', 'Привязать')).toBeUndefined()
+    expect(rendered.container.textContent).not.toContain('Чужая задача')
+
+    act(() => {
+      getTaskRowAction(rendered.container, 'Собрать дерево', 'Отвязать')?.click()
+    })
+    act(() => {
+      if (searchInput != null) setInputValue(searchInput, '')
+    })
+    act(() => {
+      getTaskRowAction(rendered.container, 'Собрать дерево', 'Привязать')?.click()
+    })
+    act(() => {
+      getButtonByText(rendered.container, 'Сохранить')?.click()
+    })
+
+    await vi.waitFor(
+      () => {
+        expect(updateProjectMock).toHaveBeenCalledWith(
+          42,
+          expect.objectContaining({ task_ids: [1, 2, 3] }),
+        )
+      },
+      { timeout: 2000 },
+    )
+  })
 })

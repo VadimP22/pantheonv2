@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import styles from './sidebarButton.module.css'
 
@@ -8,7 +9,7 @@ export interface SidebarButtonProps extends ButtonHTMLAttributes<HTMLButtonEleme
   className?: string
 }
 
-export function SidebarButton({
+export const SidebarButton = memo(function SidebarButton({
   label,
   icon,
   selected = false,
@@ -34,6 +35,6 @@ export function SidebarButton({
       )}
     </button>
   )
-}
+})
 
 export default SidebarButton

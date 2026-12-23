@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, ReactNode } from 'react'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
@@ -27,9 +27,25 @@ const NO_PROJECT_LABEL = 'Без проекта'
 const DEBOUNCE_MS = 200
 const MAX_DROPDOWN_HEIGHT = 320
 const VIEWPORT_MARGIN = 8
+const EMPTY_PROJECTS: GlobalSearchResultDTO[] = []
+const EMPTY_OPTIONS: PickerOption[] = []
 
 function clipsVerticalOverflow(overflowY: string): boolean {
   return overflowY !== '' && overflowY !== 'visible'
+}
+
+function collectClippingAncestors(root: HTMLElement): HTMLElement[] {
+  const ancestors: HTMLElement[] = []
+  let ancestor = root.parentElement
+  while (ancestor) {
+    const computedStyle = window.getComputedStyle(ancestor)
+    const overflowY = computedStyle.overflowY || computedStyle.overflow
+    if (clipsVerticalOverflow(overflowY)) {
+      ancestors.push(ancestor)
+    }
+    ancestor = ancestor.parentElement
+  }
+  return ancestors
 }
 
 type DropdownPlacement = 'below' | 'above'
@@ -46,7 +62,7 @@ function badgePriority(badge: string): number | null {
   return null
 }
 
-function ProjectPickerRow({
+const ProjectPickerRow = memo(function ProjectPickerRow({
   option,
   optionId,
   isActive,
@@ -57,7 +73,7 @@ function ProjectPickerRow({
   optionId: string
   isActive: boolean
   selected: boolean
-  onSelect: () => void
+  onSelect: (option: PickerOption) => void
 }) {
   const project = option.kind === 'project' ? option.project : null
   const title = option.kind === 'none' ? option.title : option.project.title
@@ -73,9 +89,9 @@ function ProjectPickerRow({
       className={`${styles.option} ${isActive ? styles.optionHighlighted : ''}`}
       onPointerDown={(event) => {
         event.preventDefault()
-        onSelect()
+        onSelect(option)
       }}
-      onClick={onSelect}
+      onClick={() => onSelect(option)}
     >
       {project ? (
         <AppMinecraftIcon name={project.glyph} size={16} />
@@ -95,9 +111,9 @@ function ProjectPickerRow({
       ) : null}
     </div>
   )
-}
+})
 
-export function ProjectPicker({
+export const ProjectPicker = memo(function ProjectPicker({
   value,
   onChange,
   optional = false,
@@ -163,28 +179,34 @@ export function ProjectPicker({
   const { data, isPending, isFetching, isError, isSuccess } =
     useProjectSuggestions(activeQuery)
 
-  const projects =
-    data?.sections
-      .flatMap((section) => section.results)
-      .filter((result) => result.kind === 'project') ?? []
+  const projects = useMemo(
+    () =>
+      data?.sections
+        .flatMap((section) => section.results)
+        .filter((result) => result.kind === 'project') ?? EMPTY_PROJECTS,
+    [data?.sections],
+  )
 
   const isLoading = showDropdown && (isDebouncing || isPending || isFetching)
   const showProjectRows =
     showDropdown && !isLoading && !isError && projects.length > 0
-  const visibleProjects = showProjectRows ? projects : []
+  const visibleProjects = showProjectRows ? projects : EMPTY_PROJECTS
 
-  const options: PickerOption[] = showDropdown
-    ? [
-        ...(optional
-          ? [{ kind: 'none' as const, key: 'none-option', title: NO_PROJECT_LABEL }]
-          : []),
-        ...visibleProjects.map((project) => ({
-          kind: 'project' as const,
-          key: `project-${project.id}`,
-          project,
-        })),
-      ]
-    : []
+  const options = useMemo<PickerOption[]>(() => {
+    if (!showDropdown) return EMPTY_OPTIONS
+    const next: PickerOption[] = []
+    if (optional) {
+      next.push({ kind: 'none', key: 'none-option', title: NO_PROJECT_LABEL })
+    }
+    for (const project of visibleProjects) {
+      next.push({
+        kind: 'project',
+        key: `project-${project.id}`,
+        project,
+      })
+    }
+    return next
+  }, [showDropdown, optional, visibleProjects])
 
   const optionsCount = options.length
 
@@ -224,7 +246,13 @@ export function ProjectPicker({
   useLayoutEffect(() => {
     if (!showDropdown) return
 
-    const updateDropdownLayout = () => {
+    let frameId: number | null = null
+    let frameOpen = false
+    let trailingPending = false
+    let trailingRebuild = false
+    let clippingAncestors: HTMLElement[] | null = null
+
+    const measure = (rebuildAncestors: boolean) => {
       const root = rootRef.current
       const dropdown = dropdownRef.current
       if (!root || !dropdown) return
@@ -240,16 +268,16 @@ export function ProjectPicker({
       let clipTop = viewportTop
       let clipBottom = viewportTop + viewportHeight
 
-      let ancestor = root.parentElement
-      while (ancestor) {
-        const computedStyle = window.getComputedStyle(ancestor)
-        const overflowY = computedStyle.overflowY || computedStyle.overflow
-        if (clipsVerticalOverflow(overflowY)) {
-          const ancestorRect = ancestor.getBoundingClientRect()
-          clipTop = Math.max(clipTop, ancestorRect.top)
-          clipBottom = Math.min(clipBottom, ancestorRect.bottom)
-        }
-        ancestor = ancestor.parentElement
+      const ancestors =
+        rebuildAncestors || clippingAncestors === null
+          ? collectClippingAncestors(root)
+          : clippingAncestors
+      clippingAncestors = ancestors
+
+      for (const ancestor of ancestors) {
+        const ancestorRect = ancestor.getBoundingClientRect()
+        clipTop = Math.max(clipTop, ancestorRect.top)
+        clipBottom = Math.min(clipBottom, ancestorRect.bottom)
       }
 
       const availableBelow = Math.max(
@@ -287,23 +315,52 @@ export function ProjectPicker({
       )
     }
 
-    updateDropdownLayout()
+    const scheduleMeasure = (rebuildAncestors: boolean) => {
+      if (!frameOpen) {
+        frameOpen = true
+        trailingPending = false
+        trailingRebuild = false
+        measure(rebuildAncestors)
+        frameId = requestAnimationFrame(() => {
+          frameId = null
+          frameOpen = false
+          if (!trailingPending) return
+          const rebuild = trailingRebuild
+          trailingPending = false
+          trailingRebuild = false
+          measure(rebuild)
+        })
+        return
+      }
+      trailingPending = true
+      if (rebuildAncestors) trailingRebuild = true
+    }
+
+    measure(true)
+
+    const handleScroll = () => {
+      scheduleMeasure(false)
+    }
+    const handleResize = () => {
+      scheduleMeasure(true)
+    }
 
     const scrollOptions: AddEventListenerOptions = {
       capture: true,
       passive: true,
     }
-    document.addEventListener('scroll', updateDropdownLayout, scrollOptions)
-    window.addEventListener('resize', updateDropdownLayout)
+    document.addEventListener('scroll', handleScroll, scrollOptions)
+    window.addEventListener('resize', handleResize)
     const visualViewport = window.visualViewport
-    visualViewport?.addEventListener('resize', updateDropdownLayout)
-    visualViewport?.addEventListener('scroll', updateDropdownLayout)
+    visualViewport?.addEventListener('resize', handleResize)
+    visualViewport?.addEventListener('scroll', handleScroll)
 
     return () => {
-      document.removeEventListener('scroll', updateDropdownLayout, true)
-      window.removeEventListener('resize', updateDropdownLayout)
-      visualViewport?.removeEventListener('resize', updateDropdownLayout)
-      visualViewport?.removeEventListener('scroll', updateDropdownLayout)
+      if (frameId !== null) cancelAnimationFrame(frameId)
+      document.removeEventListener('scroll', handleScroll, true)
+      window.removeEventListener('resize', handleResize)
+      visualViewport?.removeEventListener('resize', handleResize)
+      visualViewport?.removeEventListener('scroll', handleScroll)
     }
   }, [
     showDropdown,
@@ -314,44 +371,54 @@ export function ProjectPicker({
     projects.length,
   ])
 
-  const handleInputChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const next = event.target.value
-    setDraft(next)
-    setOpen(next.trim() !== '' && !disabled)
-    setActiveIndex(-1)
-  }
+  const handleInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const next = event.target.value
+      setDraft(next)
+      setOpen(next.trim() !== '' && !disabled)
+      setActiveIndex(-1)
+    },
+    [disabled],
+  )
 
-  const handleBlur = () => {
+  const handleBlur = useCallback(() => {
     setOpen(false)
     setActiveIndex(-1)
     setDraft(effectiveSelectedTitle)
-  }
+  }, [effectiveSelectedTitle])
 
-  const selectProject = (project: GlobalSearchResultDTO) => {
-    setSelectedId(project.id)
-    setSelectedTitle(project.title)
-    setDraft(project.title)
-    setOpen(false)
-    setActiveIndex(-1)
-    onChange(project.id)
-  }
-
-  const selectOption = (option: PickerOption) => {
-    if (option.kind === 'none') {
-      setSelectedId(null)
-      setSelectedTitle('')
-      setDraft('')
+  const selectProject = useCallback(
+    (project: GlobalSearchResultDTO) => {
+      setSelectedId(project.id)
+      setSelectedTitle(project.title)
+      setDraft(project.title)
       setOpen(false)
       setActiveIndex(-1)
-      onChange(null)
-      return
-    }
-    selectProject(option.project)
-  }
+      onChange(project.id)
+    },
+    [onChange],
+  )
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (disabled) return
-    switch (event.key) {
+  const selectOption = useCallback(
+    (option: PickerOption) => {
+      if (option.kind === 'none') {
+        setSelectedId(null)
+        setSelectedTitle('')
+        setDraft('')
+        setOpen(false)
+        setActiveIndex(-1)
+        onChange(null)
+        return
+      }
+      selectProject(option.project)
+    },
+    [onChange, selectProject],
+  )
+
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLInputElement>) => {
+      if (disabled) return
+      switch (event.key) {
       case 'Tab': {
         if (!event.shiftKey && open && visibleProjects.length > 0) {
           event.preventDefault()
@@ -394,8 +461,19 @@ export function ProjectPicker({
         setActiveIndex(-1)
         break
       }
-    }
-  }
+      }
+    },
+    [
+      disabled,
+      open,
+      visibleProjects,
+      optionsCount,
+      options,
+      activeIndex,
+      selectProject,
+      selectOption,
+    ],
+  )
 
   let statusNode: ReactNode = null
   if (showDropdown) {
@@ -474,7 +552,7 @@ export function ProjectPicker({
                       ? value === null
                       : option.project.id === value
                   }
-                  onSelect={() => selectOption(option)}
+                  onSelect={selectOption}
                 />
               ))}
             </div>
@@ -484,6 +562,6 @@ export function ProjectPicker({
       )}
     </span>
   )
-}
+})
 
 export default ProjectPicker

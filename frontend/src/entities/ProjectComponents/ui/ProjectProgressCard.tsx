@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import AppBanner from '../../../shared/AppBanner/ui/AppBanner.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
 import AppProgressBar from '../../../shared/AppProgressBar/ui/AppProgressBar.tsx'
@@ -9,7 +10,7 @@ export interface ProjectProgressCardProps {
   progressPercent: number
 }
 
-export function ProjectProgressCard({ iconId, progressPercent }: ProjectProgressCardProps) {
+export const ProjectProgressCard = memo(function ProjectProgressCard({ iconId, progressPercent }: ProjectProgressCardProps) {
   return (
     <AppBanner className={styles.root}>
       <div className={styles.row}>
@@ -28,6 +29,6 @@ export function ProjectProgressCard({ iconId, progressPercent }: ProjectProgress
       </div>
     </AppBanner>
   )
-}
+})
 
 export default ProjectProgressCard

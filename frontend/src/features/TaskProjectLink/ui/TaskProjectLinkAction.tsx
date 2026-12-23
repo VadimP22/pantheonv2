@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import type { MouseEvent } from 'react'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import type { TaskDTO } from '../../../shared/generated/dto.ts'
@@ -11,19 +11,25 @@ export interface TaskProjectLinkActionProps {
 
 type DialogMode = 'attach' | 'detach' | null
 
-export function TaskProjectLinkAction({ task }: TaskProjectLinkActionProps) {
+export const TaskProjectLinkAction = memo(function TaskProjectLinkAction({
+  task,
+}: TaskProjectLinkActionProps) {
   const [dialog, setDialog] = useState<DialogMode>(null)
   const [returnFocusTarget, setReturnFocusTarget] = useState<HTMLElement | null>(null)
-  const isAttach = task.project_id == null
+  const projectId = task.project_id
+  const isAttach = projectId == null
 
-  const handleOpen = (event: MouseEvent<HTMLButtonElement>) => {
-    setReturnFocusTarget(event.currentTarget)
-    setDialog(task.project_id == null ? 'attach' : 'detach')
-  }
+  const handleOpen = useCallback(
+    (event: MouseEvent<HTMLButtonElement>) => {
+      setReturnFocusTarget(event.currentTarget)
+      setDialog(projectId == null ? 'attach' : 'detach')
+    },
+    [projectId],
+  )
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     setDialog(null)
-  }
+  }, [])
 
   return (
     <>
@@ -37,16 +43,16 @@ export function TaskProjectLinkAction({ task }: TaskProjectLinkActionProps) {
           returnFocusTarget={returnFocusTarget}
         />
       )}
-      {dialog === 'detach' && task.project_id != null && (
+      {dialog === 'detach' && projectId != null && (
         <DetachProjectDialog
           task={task}
-          projectId={task.project_id}
+          projectId={projectId}
           onClose={handleClose}
           returnFocusTarget={returnFocusTarget}
         />
       )}
     </>
   )
-}
+})
 
 export default TaskProjectLinkAction

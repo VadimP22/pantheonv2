@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useCallback, useMemo } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import PageHeader from '../../../shared/PageHeader/ui/PageHeader.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
@@ -9,12 +9,18 @@ import { useProject } from '../../../features/Project/hooks/useProject.ts'
 import { describeProjectLoadError } from '../../../features/Project/lib/projectErrors.ts'
 import styles from './ProjectOverviewPage.module.css'
 
+const MemoProjectTasksList = memo(ProjectTasksList)
+
 export function ProjectOverviewPage() {
   const navigate = useNavigate()
   const params = useParams()
   const id = Number(params.id)
   const { data, isError, error } = useProject(id)
-  const [tab, setTab] = useState('tasks')
+  const tabs = useMemo(
+    () => [{ value: 'tasks', label: 'Задачи', count: data?.task_count }],
+    [data?.task_count],
+  )
+  const handleTabChange = useCallback(() => {}, [])
 
   const isValidId = Number.isFinite(id) && id > 0
   const title = data?.name ?? 'Обзор проекта'
@@ -46,12 +52,8 @@ export function ProjectOverviewPage() {
       {data && (
         <div className={styles.body}>
           <ProjectProgressCard iconId={data.icon_id} progressPercent={data.progress_percent} />
-          <TabSelector
-            tabs={[{ value: 'tasks', label: 'Задачи', count: data.task_count }]}
-            value={tab}
-            onChange={setTab}
-          />
-          <ProjectTasksList projectId={id} />
+          <TabSelector tabs={tabs} value="tasks" onChange={handleTabChange} />
+          <MemoProjectTasksList projectId={id} />
         </div>
       )}
     </section>

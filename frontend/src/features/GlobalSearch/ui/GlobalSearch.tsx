@@ -1,10 +1,12 @@
-import { useCallback, useRef, useState } from 'react'
+import { memo, useCallback, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import HeaderSearchBar from '../../../entities/HeaderComponents/HeaderSearchBar/ui/HeaderSearchBar.tsx'
 import GlobalSearchDialog from '../../../entities/GlobalSearchComponents/ui/GlobalSearchDialog.tsx'
 import type { GlobalSearchFilterId } from '../../../entities/GlobalSearchComponents/ui/GlobalSearchDialog.tsx'
 import type { GlobalSearchResultDTO } from '../../../shared/generated/dto.ts'
 import { useGlobalSearch } from '../hooks/useGlobalSearch.ts'
+
+const MemoizedHeaderSearchBar = memo(HeaderSearchBar)
 
 const pathsByKind: Record<string, string | undefined> = {
   project: '/projects',
@@ -14,6 +16,7 @@ const pathsByKind: Record<string, string | undefined> = {
 
 export function GlobalSearch() {
   const [isOpen, setIsOpen] = useState(false)
+  const isOpenRef = useRef(false)
   const [query, setQuery] = useState('')
   const [activeFilter, setActiveFilter] = useState<GlobalSearchFilterId>('everywhere')
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -23,18 +26,20 @@ export function GlobalSearch() {
   const { sections, isLoading, isFetching, isError, errorMessage } = useGlobalSearch(query, activeFilter)
 
   const handleOpen = useCallback(() => {
-    if (isOpen) return
+    if (isOpenRef.current) return
     if (document.querySelector('[role="dialog"][aria-modal="true"]') != null) return
     const active = document.activeElement
     const target =
       active != null && active !== document.body && active instanceof HTMLElement
         ? active
         : searchButtonRef.current
+    isOpenRef.current = true
     setReturnFocusTarget(target)
     setIsOpen(true)
-  }, [isOpen])
+  }, [])
 
   const handleClose = useCallback(() => {
+    isOpenRef.current = false
     setIsOpen(false)
     setQuery('')
     setActiveFilter('everywhere')
@@ -62,7 +67,7 @@ export function GlobalSearch() {
 
   return (
     <>
-      <HeaderSearchBar onClick={handleOpen} buttonRef={searchButtonRef} />
+      <MemoizedHeaderSearchBar onClick={handleOpen} buttonRef={searchButtonRef} />
       {isOpen ? (
         <GlobalSearchDialog
           query={query}

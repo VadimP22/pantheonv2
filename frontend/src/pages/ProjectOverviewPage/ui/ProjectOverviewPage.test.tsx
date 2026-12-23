@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
+import { Profiler, act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
@@ -28,7 +28,7 @@ function LocationProbe() {
   return <span data-testid="pathname">{location.pathname}</span>
 }
 
-function renderOverview(path = '/projects/42') {
+function renderOverview(path = '/projects/42', onRender?: () => void) {
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
@@ -41,7 +41,14 @@ function renderOverview(path = '/projects/42') {
       <QueryClientProvider client={queryClient}>
         <MemoryRouter initialEntries={[path]}>
           <Routes>
-            <Route path="projects/:id" element={<ProjectOverviewPage />} />
+            <Route
+              path="projects/:id"
+              element={
+                <Profiler id="project-overview" onRender={() => onRender?.()}>
+                  <ProjectOverviewPage />
+                </Profiler>
+              }
+            />
           </Routes>
           <LocationProbe />
         </MemoryRouter>
@@ -162,5 +169,31 @@ describe('ProjectOverviewPage edit navigation', () => {
 
     expect(rendered.container.textContent).toContain('Некорректный идентификатор проекта.')
     expect(getButtonByText(rendered.container, 'Редактировать')?.disabled).toBe(true)
+  })
+
+  it('показывает единственную вкладку и не перерисовывает страницу при клике по ней', async () => {
+    const onRender = vi.fn()
+    const rendered = renderOverview('/projects/42', onRender)
+    mountedRoot = rendered.root
+    mountedContainer = rendered.container
+
+    await vi.waitFor(
+      () => {
+        expect(rendered.container.textContent).toContain('Поселение у горы')
+      },
+      { timeout: 2000 },
+    )
+
+    const tabs = rendered.container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')
+    expect(tabs).toHaveLength(1)
+    expect(tabs[0]?.getAttribute('aria-pressed')).toBe('true')
+    expect(tabs[0]?.textContent).toContain('Задачи')
+    expect(tabs[0]?.textContent).toContain('0')
+
+    onRender.mockClear()
+    act(() => {
+      tabs[0]?.click()
+    })
+    expect(onRender).not.toHaveBeenCalled()
   })
 })
