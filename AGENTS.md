@@ -247,10 +247,10 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
 - Имена тест-функций — английские (`TestTasksCreate`), имена подтестов —
   русские.
 - Frontend-тесты — Vitest, файлы `*.test.ts(x)` рядом с кодом. Окружение по
-  умолчанию `node` (см. `vite.config.ts`); `*.test.ts` остаются в `node`, а
-  DOM-тесты `*.test.tsx` в начале файла ставят директиву
-  `// @vitest-environment jsdom` (единственное разрешённое исключение из
-  запрета комментариев — функциональная директива).
+  умолчанию — `node` (см. `vite.config.ts`); DOM-тесты явно включают `jsdom`
+  директивой `// @vitest-environment jsdom` в начале файла (независимо от
+  расширения; единственное разрешённое исключение из запрета комментариев —
+  функциональная директива).
 - Общий setup фронтенд-тестов — `frontend/src/test/setup.ts`, подключён через
   `test.setupFiles` в `frontend/vite.config.ts`. Setup выставляет
   `IS_REACT_ACT_ENVIRONMENT`, подключает matcher'ы `@testing-library/jest-dom`
