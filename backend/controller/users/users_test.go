@@ -78,7 +78,10 @@ func TestWriteServiceError(t *testing.T) {
 		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
 	}
 	body := decode[map[string]string](t, rec)
-	if _, ok := body["error"]; !ok {
-		t.Fatalf("в теле нет ключа error: %v", body)
+	if body["error"] != "internal error" {
+		t.Fatalf("error = %q, ожидается %q", body["error"], "internal error")
+	}
+	if strings.Contains(body["error"], "boom") {
+		t.Fatalf("в ответ попал текст сырой ошибки: %q", body["error"])
 	}
 }

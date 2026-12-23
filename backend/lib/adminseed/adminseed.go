@@ -64,6 +64,9 @@ func Run(db *sql.DB) error {
 		return fmt.Errorf("commit admin seed tx: %w", err)
 	}
 
+	if password == defaultPassword {
+		log.Printf("ВНИМАНИЕ: администратор %q использует пароль по умолчанию; задайте ADMIN_PASSWORD", nickname)
+	}
 	log.Printf("seed admin: создан пользователь %q", nickname)
 	return nil
 }

@@ -188,19 +188,26 @@ func countSessions(t *testing.T, db *sql.DB) int {
 }
 
 type fakeAuthRepository struct {
-	user               *model.User
-	createSessionErr   error
-	createSessionCalls int
-	getSessionUser     *model.User
-	getSessionExpires  time.Time
-	getSessionErr      error
-	deleteExpiredErr   error
-	deleteOrphanErr    error
-	deleteExpiredCalls int
-	deleteOrphanCalls  int
+	user                       *model.User
+	getUserErr                 error
+	createSessionErr           error
+	createSessionCalls         int
+	getSessionUser             *model.User
+	getSessionExpires          time.Time
+	getSessionErr              error
+	deleteExpiredErr           error
+	deleteOrphanErr            error
+	deleteExpiredCalls         int
+	deleteOrphanCalls          int
+	deleteExpiredSessionsCalls int
+	deleteExpiredSessionsErr   error
+	deleteExpiredSessionsNow   time.Time
 }
 
 func (f *fakeAuthRepository) GetUserByNickname(string) (*model.User, error) {
+	if f.getUserErr != nil {
+		return nil, f.getUserErr
+	}
 	if f.user == nil {
 		return nil, sql.ErrNoRows
 	}
@@ -231,6 +238,21 @@ func (f *fakeAuthRepository) DeleteExpiredSession(string, time.Time) error {
 func (f *fakeAuthRepository) DeleteOrphanSession(string) error {
 	f.deleteOrphanCalls++
 	return f.deleteOrphanErr
+}
+
+func (f *fakeAuthRepository) DeleteExpiredSessions(now time.Time) (int64, error) {
+	f.deleteExpiredSessionsCalls++
+	f.deleteExpiredSessionsNow = now
+	return 0, f.deleteExpiredSessionsErr
+}
+
+func stubComparePassword(t *testing.T, fn func([]byte, []byte) error) {
+	t.Helper()
+	prev := comparePassword
+	comparePassword = fn
+	t.Cleanup(func() {
+		comparePassword = prev
+	})
 }
 
 func TestLoginVanishedUserMapsToInvalidCredentials(t *testing.T) {
@@ -457,4 +479,175 @@ func TestMeExpiredCleanupErrorStillReturned(t *testing.T) {
 	if fake.deleteExpiredCalls != 1 {
 		t.Fatalf("DeleteExpiredSession вызван %d раз, ожидается 1", fake.deleteExpiredCalls)
 	}
+}
+
+func TestDummyPasswordHashCost(t *testing.T) {
+	cost, err := bcrypt.Cost([]byte(dummyPasswordHash))
+	if err != nil {
+		t.Fatalf("bcrypt.Cost: %v", err)
+	}
+	if cost != bcrypt.DefaultCost {
+		t.Fatalf("стоимость dummy-хеша = %d, ожидается %d", cost, bcrypt.DefaultCost)
+	}
+}
+
+func TestLoginUnknownUserRunsDummyComparison(t *testing.T) {
+	var gotHash, gotPassword []byte
+	calls := 0
+	stubComparePassword(t, func(hash, password []byte) error {
+		calls++
+		gotHash = append([]byte(nil), hash...)
+		gotPassword = append([]byte(nil), password...)
+		return nil
+	})
+
+	fake := &fakeAuthRepository{getUserErr: sql.ErrNoRows}
+	svc := &AuthService{repo: fake}
+
+	if _, _, _, err := svc.Login(model.LoginInput{Nickname: "ghost", Password: "x"}); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("Login: err = %v, ожидается ErrInvalidCredentials", err)
+	}
+	if calls != 1 {
+		t.Fatalf("comparePassword вызван %d раз, ожидается 1", calls)
+	}
+	if string(gotHash) != dummyPasswordHash {
+		t.Fatalf("передан хеш %q, ожидается dummy-хеш", string(gotHash))
+	}
+	if string(gotPassword) != "x" {
+		t.Fatalf("передан пароль %q, ожидается x", string(gotPassword))
+	}
+}
+
+func TestLoginSkipsDummyOnLookupError(t *testing.T) {
+	calls := 0
+	stubComparePassword(t, func([]byte, []byte) error {
+		calls++
+		return nil
+	})
+
+	fake := &fakeAuthRepository{getUserErr: errors.New("boom")}
+	svc := &AuthService{repo: fake}
+
+	_, _, _, err := svc.Login(model.LoginInput{Nickname: "neo", Password: "x"})
+	if err == nil {
+		t.Fatal("Login: ожидалась ошибка")
+	}
+	if errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("Login: err = %v, ожидается внутренняя ошибка", err)
+	}
+	if calls != 0 {
+		t.Fatalf("comparePassword вызван %d раз, ожидается 0", calls)
+	}
+}
+
+func TestLoginSkipsDummyOnInvalidInput(t *testing.T) {
+	calls := 0
+	stubComparePassword(t, func([]byte, []byte) error {
+		calls++
+		return nil
+	})
+
+	svc := &AuthService{repo: &fakeAuthRepository{}}
+	if _, _, _, err := svc.Login(model.LoginInput{Nickname: "", Password: "x"}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("Login: err = %v, ожидается ErrInvalidInput", err)
+	}
+	if calls != 0 {
+		t.Fatalf("comparePassword вызван %d раз, ожидается 0", calls)
+	}
+}
+
+func TestLoginCleansExpiredSessions(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("bcrypt: %v", err)
+	}
+	fake := &fakeAuthRepository{
+		user: &model.User{ID: 1, Nickname: "neo", PasswordHash: string(hash)},
+	}
+	svc := &AuthService{repo: fake}
+
+	user, token, expires, err := svc.Login(model.LoginInput{Nickname: "neo", Password: "secret"})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if user.ID != 1 || token == "" || expires.IsZero() {
+		t.Fatalf("Login вернул user=%+v token=%q expires=%v", user, token, expires)
+	}
+	if fake.deleteExpiredSessionsCalls != 1 {
+		t.Fatalf("DeleteExpiredSessions вызван %d раз, ожидается 1", fake.deleteExpiredSessionsCalls)
+	}
+	if fake.deleteExpiredSessionsNow.IsZero() {
+		t.Fatal("DeleteExpiredSessions вызван с нулевым временем")
+	}
+	if fake.deleteExpiredSessionsNow.Location() != time.UTC {
+		t.Fatalf("время очистки в зоне %v, ожидается UTC", fake.deleteExpiredSessionsNow.Location())
+	}
+	if fake.createSessionCalls != 1 {
+		t.Fatalf("CreateSession вызван %d раз, ожидается 1", fake.createSessionCalls)
+	}
+}
+
+func TestLoginCleanupExpiredSessionsFailureDoesNotFailLogin(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("bcrypt: %v", err)
+	}
+	fake := &fakeAuthRepository{
+		user:                     &model.User{ID: 1, Nickname: "neo", PasswordHash: string(hash)},
+		deleteExpiredSessionsErr: errors.New("boom"),
+	}
+	svc := &AuthService{repo: fake}
+
+	user, token, expires, err := svc.Login(model.LoginInput{Nickname: "neo", Password: "secret"})
+	if err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	if user.ID != 1 || token == "" || expires.IsZero() {
+		t.Fatalf("Login вернул user=%+v token=%q expires=%v", user, token, expires)
+	}
+	if fake.deleteExpiredSessionsCalls != 1 {
+		t.Fatalf("DeleteExpiredSessions вызван %d раз, ожидается 1", fake.deleteExpiredSessionsCalls)
+	}
+}
+
+func TestLoginSkipsCleanupOnInvalidCredentials(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatalf("bcrypt: %v", err)
+	}
+
+	t.Run("неверный пароль", func(t *testing.T) {
+		fake := &fakeAuthRepository{
+			user: &model.User{ID: 1, Nickname: "neo", PasswordHash: string(hash)},
+		}
+		svc := &AuthService{repo: fake}
+		if _, _, _, err := svc.Login(model.LoginInput{Nickname: "neo", Password: "wrong"}); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("Login: err = %v, ожидается ErrInvalidCredentials", err)
+		}
+		if fake.deleteExpiredSessionsCalls != 0 {
+			t.Fatalf("DeleteExpiredSessions вызван %d раз, ожидается 0", fake.deleteExpiredSessionsCalls)
+		}
+	})
+
+	t.Run("неизвестный пользователь", func(t *testing.T) {
+		fake := &fakeAuthRepository{getUserErr: sql.ErrNoRows}
+		svc := &AuthService{repo: fake}
+		if _, _, _, err := svc.Login(model.LoginInput{Nickname: "ghost", Password: "x"}); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("Login: err = %v, ожидается ErrInvalidCredentials", err)
+		}
+		if fake.deleteExpiredSessionsCalls != 0 {
+			t.Fatalf("DeleteExpiredSessions вызван %d раз, ожидается 0", fake.deleteExpiredSessionsCalls)
+		}
+	})
+
+	t.Run("невалидный ввод", func(t *testing.T) {
+		fake := &fakeAuthRepository{}
+		svc := &AuthService{repo: fake}
+		if _, _, _, err := svc.Login(model.LoginInput{Nickname: "neo", Password: ""}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("Login: err = %v, ожидается ErrInvalidInput", err)
+		}
+		if fake.deleteExpiredSessionsCalls != 0 {
+			t.Fatalf("DeleteExpiredSessions вызван %d раз, ожидается 0", fake.deleteExpiredSessionsCalls)
+		}
+	})
 }
