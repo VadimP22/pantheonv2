@@ -46,6 +46,8 @@ func apiRoutes() []apiRoute {
 		{http.MethodGet, "/api/projects", true, ""},
 		{http.MethodPost, "/api/projects", true, "{}"},
 		{http.MethodGet, "/api/projects/1", true, ""},
+		{http.MethodPut, "/api/projects/1", true, "{}"},
+		{http.MethodPut, "/api/projects/1/tasks", true, "{}"},
 		{http.MethodPost, "/api/itemcompletions", true, "{}"},
 		{http.MethodGet, "/api/loc/ru/minecraft:stick", true, ""},
 		{http.MethodGet, "/api/tasks", true, ""},
@@ -67,6 +69,7 @@ func apiRoutes() []apiRoute {
 		{http.MethodGet, "/api/announcements/1", true, ""},
 		{http.MethodPut, "/api/announcements/1", true, "{}"},
 		{http.MethodDelete, "/api/announcements/1", true, ""},
+		{http.MethodPost, "/api/globalsearch", true, "{}"},
 
 		{http.MethodPost, "/api/auth/login", false, "{}"},
 		{http.MethodPost, "/api/auth/logout", false, ""},

@@ -53,5 +53,3 @@ type CreateTaskInputDTO struct {
 type DepositTaskInputDTO struct {
 	Count int64 `json:"count"`
 }
-
-type DeleteTaskInputDTO struct{}

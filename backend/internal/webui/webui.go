@@ -36,6 +36,11 @@ func (h *uiHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.api.ServeHTTP(w, r)
 		return
 	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "метод не поддерживается", http.StatusMethodNotAllowed)
+		return
+	}
 	if h.index == nil {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -71,11 +76,6 @@ func (h *uiHandler) serveStaticOrIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *uiHandler) serveFile(w http.ResponseWriter, r *http.Request, f fs.File, fi fs.FileInfo, fp string) {
-	b, err := io.ReadAll(f)
-	if err != nil {
-		h.serveIndex(w, r)
-		return
-	}
 	w.Header().Set("Content-Type", mimeType(path.Ext(fp)))
 	if strings.HasPrefix(fp, "assets/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -83,13 +83,13 @@ func (h *uiHandler) serveFile(w http.ResponseWriter, r *http.Request, f fs.File,
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
-	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	w.Header().Set("Content-Length", strconv.FormatInt(fi.Size(), 10))
 	if r.Method == http.MethodHead {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(b)
+	_, _ = io.Copy(w, f)
 }
 
 func (h *uiHandler) serveIndex(w http.ResponseWriter, r *http.Request) {
