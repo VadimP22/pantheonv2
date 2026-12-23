@@ -1,13 +1,22 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import {
   QueryClient,
   QueryClientProvider,
   focusManager,
   onlineManager,
 } from '@tanstack/react-query'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import '@testing-library/jest-dom/vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDTO, TaskDTO, TaskPageDTO } from '../../../shared/generated/dto.ts'
@@ -18,8 +27,6 @@ import { listTasks } from '../../../shared/api/tasks.ts'
 import { editProjectKey } from '../hooks/useEditProject.ts'
 import { editProjectTasksKey } from '../hooks/useProjectTasks.ts'
 import EditProjectPage from './EditProjectPage.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.mock('../../../shared/api/projects.ts', () => ({
   getProject: vi.fn(),
@@ -100,95 +107,54 @@ function LocationProbe() {
 }
 
 function renderPage(path = '/projects/42/edit') {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
 
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="projects/:id/edit" element={<EditProjectPage />} />
-            <Route path="*" element={<span />} />
-          </Routes>
-          <LocationProbe />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-  })
-
-  return { container, root, queryClient }
-}
-
-function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-  setter?.call(input, value)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
-function setSelectValue(select: HTMLSelectElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
-  setter?.call(select, value)
-  select.dispatchEvent(new Event('change', { bubbles: true }))
-}
-
-function getButtonByText(container: HTMLElement, text: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.trim() === text,
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="projects/:id/edit" element={<EditProjectPage />} />
+          <Route path="*" element={<span />} />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
+
+  return { queryClient }
 }
 
-function getTaskRowAction(container: HTMLElement, taskName: string, actionText: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) =>
-      button.textContent?.trim() === actionText &&
-      button.parentElement?.textContent?.includes(taskName),
-  )
+function getTaskRowAction(
+  taskName: string,
+  actionText: 'Привязать' | 'Отвязать',
+) {
+  const name = screen.queryByText(taskName)
+  const row = name?.parentElement
+  if (row == null) return null
+  return within(row).queryByRole('button', { name: actionText })
 }
 
-function getInputByPlaceholder(container: HTMLElement, placeholder: string) {
-  return container.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)
+function getPrioritySelect() {
+  const label = screen.getByText('Приоритет')
+  const field = label.parentElement
+  if (field == null) throw new Error('Не найдено поле приоритета')
+  return within(field).getByRole('combobox')
 }
+
+type User = ReturnType<typeof userEvent.setup>
 
 async function selectItem(
-  container: HTMLElement,
-  input: HTMLInputElement,
+  user: User,
+  input: HTMLElement,
   query: string,
   itemText: string,
 ) {
-  act(() => {
-    setInputValue(input, query)
-  })
-  const option = await vi.waitFor(
-    () => {
-      const found = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find(
-        (candidate) => candidate.textContent?.trim() === itemText,
-      )
-      if (found == null) throw new Error(`Не найден вариант ${itemText}`)
-      return found
-    },
-    { timeout: 2000 },
-  )
-  act(() => {
-    option.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
-  })
-}
-
-function getPathname(container: HTMLElement) {
-  return container.querySelector('[data-testid="pathname"]')?.textContent
-}
-
-async function waitForForm(container: HTMLElement) {
-  await vi.waitFor(
-    () => {
-      expect(container.querySelector('form')).not.toBeNull()
-    },
-    { timeout: 2000 },
-  )
+  await user.clear(input)
+  await user.type(input, query)
+  const option = await screen.findByRole('option', { name: itemText }, { timeout: 2000 })
+  fireEvent.pointerDown(option)
 }
 
 function createDeferred<T>() {
@@ -201,18 +167,6 @@ function createDeferred<T>() {
   return { promise, resolve, reject }
 }
 
-async function waitForText(container: HTMLElement, text: string) {
-  await vi.waitFor(
-    () => {
-      expect(container.textContent).toContain(text)
-    },
-    { timeout: 2000 },
-  )
-}
-
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
 beforeEach(() => {
   getProjectMock.mockResolvedValue(makeProject())
   listTasksMock.mockResolvedValue(makeTaskPage(allTasks))
@@ -221,88 +175,67 @@ beforeEach(() => {
   getItemCompletionsMock.mockResolvedValue({ items: [], count: 0 })
 })
 
+afterEach(cleanup)
+
 afterEach(() => {
   focusManager.setFocused(undefined)
   onlineManager.setOnline(true)
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
 })
 
 describe('EditProjectPage', () => {
   it('fills the form and shows attached, available and hidden foreign tasks', async () => {
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    expect(getInputByPlaceholder(rendered.container, 'Название')?.value).toBe('Северный аванпост')
-    expect(getInputByPlaceholder(rendered.container, 'Описание')?.value).toBe('Поселение у горы')
-    expect(getInputByPlaceholder(rendered.container, 'minecraft:iron')?.value).toBe('minecraft:chest')
-    expect(rendered.container.querySelector<HTMLSelectElement>('select')?.value).toBe('2')
-    expect(rendered.container.textContent).toContain('Собрать дерево')
-    expect(rendered.container.textContent).toContain('Добыть камень')
-    expect(rendered.container.textContent).toContain('Найти железо')
-    expect(rendered.container.textContent).not.toContain('Чужая задача')
+    expect(screen.getByPlaceholderText('Название')).toHaveValue('Северный аванпост')
+    expect(screen.getByPlaceholderText('Описание')).toHaveValue('Поселение у горы')
+    expect(screen.getByPlaceholderText('minecraft:iron')).toHaveValue('minecraft:chest')
+    expect(getPrioritySelect()).toHaveValue('2')
+    expect(screen.getByText('Собрать дерево')).toBeInTheDocument()
+    expect(screen.getByText('Добыть камень')).toBeInTheDocument()
+    expect(screen.getByText('Найти железо')).toBeInTheDocument()
+    expect(screen.queryByText('Чужая задача')).not.toBeInTheDocument()
   })
 
   it('unbinds attached tasks, allows returning them and binds free tasks', async () => {
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    const unbindButton = getTaskRowAction(rendered.container, 'Собрать дерево', 'Отвязать')
-    expect(unbindButton).toBeDefined()
-    act(() => {
-      unbindButton?.click()
-    })
+    const unbindButton = getTaskRowAction('Собрать дерево', 'Отвязать')
+    expect(unbindButton).toBeInTheDocument()
+    if (unbindButton != null) await user.click(unbindButton)
 
-    expect(rendered.container.textContent).toContain('К проекту пока не привязаны задачи')
-    const restoreButton = getTaskRowAction(rendered.container, 'Собрать дерево', 'Привязать')
-    expect(restoreButton).toBeDefined()
-    act(() => {
-      restoreButton?.click()
-    })
-    expect(getTaskRowAction(rendered.container, 'Собрать дерево', 'Отвязать')).toBeDefined()
+    expect(screen.getByText('К проекту пока не привязаны задачи')).toBeInTheDocument()
+    const restoreButton = getTaskRowAction('Собрать дерево', 'Привязать')
+    expect(restoreButton).toBeInTheDocument()
+    if (restoreButton != null) await user.click(restoreButton)
+    expect(getTaskRowAction('Собрать дерево', 'Отвязать')).toBeInTheDocument()
 
-    const bindFreeButton = getTaskRowAction(rendered.container, 'Добыть камень', 'Привязать')
-    expect(bindFreeButton).toBeDefined()
-    act(() => {
-      bindFreeButton?.click()
-    })
-    expect(getTaskRowAction(rendered.container, 'Добыть камень', 'Отвязать')).toBeDefined()
+    const bindFreeButton = getTaskRowAction('Добыть камень', 'Привязать')
+    expect(bindFreeButton).toBeInTheDocument()
+    if (bindFreeButton != null) await user.click(bindFreeButton)
+    expect(getTaskRowAction('Добыть камень', 'Отвязать')).toBeInTheDocument()
   })
 
   it('filters only available tasks by name case-insensitively', async () => {
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    const searchInput = rendered.container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск по задачам"]',
-    )
-    expect(searchInput).not.toBeNull()
+    const searchInput = screen.getByLabelText('Поиск по задачам')
+    expect(searchInput).toBeInTheDocument()
 
-    act(() => {
-      if (searchInput != null) setInputValue(searchInput, 'КАМ')
-    })
-    expect(rendered.container.textContent).toContain('Добыть камень')
-    expect(rendered.container.textContent).not.toContain('Найти железо')
-    expect(rendered.container.textContent).toContain('Собрать дерево')
+    await user.type(searchInput, 'КАМ')
+    expect(screen.getByText('Добыть камень')).toBeInTheDocument()
+    expect(screen.queryByText('Найти железо')).not.toBeInTheDocument()
+    expect(screen.getByText('Собрать дерево')).toBeInTheDocument()
 
-    act(() => {
-      if (searchInput != null) setInputValue(searchInput, 'нет-такого')
-    })
-    expect(rendered.container.textContent).toContain('Ничего не найдено')
-    expect(rendered.container.textContent).not.toContain('Добыть камень')
-    expect(rendered.container.textContent).toContain('Собрать дерево')
+    await user.clear(searchInput)
+    await user.type(searchInput, 'нет-такого')
+    expect(screen.getByText('Ничего не найдено')).toBeInTheDocument()
+    expect(screen.queryByText('Добыть камень')).not.toBeInTheDocument()
+    expect(screen.getByText('Собрать дерево')).toBeInTheDocument()
   })
 
   it('loads all task pages and saves the complete task set atomically', async () => {
@@ -328,24 +261,19 @@ describe('EditProjectPage', () => {
       })
     })
 
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
     expect(listTasksMock).toHaveBeenCalledWith({ page: 1, pageSize: 100 })
     expect(listTasksMock).toHaveBeenCalledWith({ page: 2, pageSize: 100 })
-    expect(rendered.container.textContent).toContain('Страница два')
+    expect(screen.getByText('Страница два')).toBeInTheDocument()
 
-    const bindButton = getTaskRowAction(rendered.container, 'Страница два', 'Привязать')
-    act(() => {
-      bindButton?.click()
-    })
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
+    const bindButton = getTaskRowAction('Страница два', 'Привязать')
+    if (bindButton != null) await user.click(bindButton)
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    await vi.waitFor(
+    await waitFor(
       () => {
         expect(updateProjectMock).toHaveBeenCalledWith(42, {
           name: 'Северный аванпост',
@@ -366,33 +294,26 @@ describe('EditProjectPage', () => {
       items: ['minecraft:diamond'],
       count: 1,
     })
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    const nameInput = getInputByPlaceholder(rendered.container, 'Название')
-    const descriptionInput = getInputByPlaceholder(rendered.container, 'Описание')
-    const iconInput = getInputByPlaceholder(rendered.container, 'minecraft:iron')
-    const prioritySelect = rendered.container.querySelector<HTMLSelectElement>('select')
-    act(() => {
-      if (nameInput != null) setInputValue(nameInput, '  Новое имя  ')
-      if (descriptionInput != null) setInputValue(descriptionInput, '  Новое описание  ')
-      if (prioritySelect != null) setSelectValue(prioritySelect, '3')
-    })
-    if (iconInput == null) throw new Error('Не найдено поле иконки')
-    await selectItem(rendered.container, iconInput, 'diamond', 'minecraft:diamond')
+    const nameInput = screen.getByPlaceholderText('Название')
+    const descriptionInput = screen.getByPlaceholderText('Описание')
+    const iconInput = screen.getByPlaceholderText('minecraft:iron')
+    await user.clear(nameInput)
+    await user.type(nameInput, '  Новое имя  ')
+    await user.clear(descriptionInput)
+    await user.type(descriptionInput, '  Новое описание  ')
+    await user.selectOptions(getPrioritySelect(), '3')
+    await selectItem(user, iconInput, 'diamond', 'minecraft:diamond')
 
-    const bindButton = getTaskRowAction(rendered.container, 'Добыть камень', 'Привязать')
-    act(() => {
-      bindButton?.click()
-    })
+    const bindButton = getTaskRowAction('Добыть камень', 'Привязать')
+    if (bindButton != null) await user.click(bindButton)
 
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    await vi.waitFor(
+    await waitFor(
       () => {
         expect(updateProjectMock).toHaveBeenCalledTimes(1)
         expect(updateProjectMock).toHaveBeenCalledWith(42, {
@@ -407,9 +328,9 @@ describe('EditProjectPage', () => {
       { timeout: 2000 },
     )
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(getPathname(rendered.container)).toBe('/projects/42')
+        expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42')
       },
       { timeout: 2000 },
     )
@@ -417,56 +338,47 @@ describe('EditProjectPage', () => {
 
   it('shows a human-readable error and stops saving when project save fails with 400', async () => {
     updateProjectMock.mockRejectedValueOnce(new ApiError('projects: invalid input', 400))
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    await waitForText(
-      rendered.container,
+    expect(await screen.findByRole('alert')).toHaveTextContent(
       'Не удалось сохранить параметры проекта: проверьте введённые данные и привязку задач.',
     )
-    expect(rendered.container.querySelector('[role="alert"]')?.textContent).toContain(
-      'Не удалось сохранить параметры проекта: проверьте введённые данные и привязку задач.',
-    )
-    expect(rendered.container.textContent).not.toContain('projects:')
+    expect(document.body).not.toHaveTextContent('projects:')
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
-    expect(getPathname(rendered.container)).toBe('/projects/42/edit')
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42/edit')
   })
 
   it('shows not found error when project save fails with 404', async () => {
     updateProjectMock.mockRejectedValueOnce(new ApiError('projects: not found', 404))
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    await waitForText(rendered.container, 'Проект не найден. Возможно, он был удалён.')
-    expect(rendered.container.textContent).not.toContain('projects:')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Проект не найден. Возможно, он был удалён.',
+    )
+    expect(document.body).not.toHaveTextContent('projects:')
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
   })
 
   it('shows a generic error without raw details when project save fails unexpectedly', async () => {
     updateProjectMock.mockRejectedValueOnce(new Error('boom'))
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    await waitForText(rendered.container, 'Не удалось сохранить параметры проекта. Попробуйте ещё раз.')
-    expect(rendered.container.textContent).not.toContain('boom')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Не удалось сохранить параметры проекта. Попробуйте ещё раз.',
+    )
+    expect(document.body).not.toHaveTextContent('boom')
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
   })
 
@@ -475,22 +387,17 @@ describe('EditProjectPage', () => {
     getProjectMock.mockReset()
     getProjectMock.mockReturnValue(projectDeferred.promise)
     listTasksMock.mockClear()
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderPage()
 
-    await act(async () => {
-      await Promise.resolve()
-    })
     expect(listTasksMock).not.toHaveBeenCalled()
-    expect(rendered.container.querySelector('form')).toBeNull()
+    expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
 
     await act(async () => {
       projectDeferred.resolve(makeProject({ version: 'v1' }))
       await projectDeferred.promise
     })
-    await waitForForm(rendered.container)
-    await vi.waitFor(
+    await screen.findByPlaceholderText('Название')
+    await waitFor(
       () => {
         expect(listTasksMock).toHaveBeenCalled()
       },
@@ -521,45 +428,33 @@ describe('EditProjectPage', () => {
     updateProjectMock
       .mockRejectedValueOnce(new ApiError('projects: conflict', 409))
       .mockResolvedValueOnce(makeProject({ version: 'v3' }))
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    const nameInput = getInputByPlaceholder(rendered.container, 'Название')
-    act(() => {
-      if (nameInput != null) setInputValue(nameInput, 'Пользовательское имя')
-    })
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
+    const nameInput = screen.getByPlaceholderText('Название')
+    await user.clear(nameInput)
+    await user.type(nameInput, 'Пользовательское имя')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(getInputByPlaceholder(rendered.container, 'Описание')?.value).toBe(
-          'Серверное описание',
-        )
-        expect(getTaskRowAction(rendered.container, 'Найти железо', 'Отвязать')).toBeDefined()
-        expect(getTaskRowAction(rendered.container, 'Собрать дерево', 'Привязать')).toBeDefined()
+        expect(screen.getByPlaceholderText('Описание')).toHaveValue('Серверное описание')
+        expect(getTaskRowAction('Найти железо', 'Отвязать')).toBeInTheDocument()
+        expect(getTaskRowAction('Собрать дерево', 'Привязать')).toBeInTheDocument()
       },
       { timeout: 3000 },
     )
-    expect(getInputByPlaceholder(rendered.container, 'Название')?.value).toBe(
-      'Северный аванпост',
-    )
-    await waitForText(rendered.container, conflictMessage)
-    expect(rendered.container.querySelector('[role="alert"]')?.textContent).toContain(conflictMessage)
-    expect(rendered.container.textContent).not.toContain('projects:')
-    expect(getPathname(rendered.container)).toBe('/projects/42/edit')
+    expect(screen.getByPlaceholderText('Название')).toHaveValue('Северный аванпост')
+    expect(await screen.findByRole('alert')).toHaveTextContent(conflictMessage)
+    expect(document.body).not.toHaveTextContent('projects:')
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42/edit')
 
-    const freshNameInput = getInputByPlaceholder(rendered.container, 'Название')
-    act(() => {
-      if (freshNameInput != null) setInputValue(freshNameInput, 'Новое имя')
-    })
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
-    await vi.waitFor(
+    const freshNameInput = screen.getByPlaceholderText('Название')
+    await user.clear(freshNameInput)
+    await user.type(freshNameInput, 'Новое имя')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(
       () => {
         expect(updateProjectMock).toHaveBeenCalledTimes(2)
         expect(updateProjectMock).toHaveBeenLastCalledWith(
@@ -574,9 +469,9 @@ describe('EditProjectPage', () => {
       },
       { timeout: 2000 },
     )
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(getPathname(rendered.container)).toBe('/projects/42')
+        expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42')
       },
       { timeout: 2000 },
     )
@@ -610,52 +505,46 @@ describe('EditProjectPage', () => {
     })
     updateProjectMock.mockReset()
     updateProjectMock.mockRejectedValueOnce(new ApiError('projects: conflict', 409))
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
     expect(listTasksMock).toHaveBeenCalledTimes(1)
 
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
-    await vi.waitFor(
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(
       () => {
         expect(getProjectMock).toHaveBeenCalledTimes(2)
       },
       { timeout: 2000 },
     )
     expect(listTasksMock).toHaveBeenCalledTimes(1)
-    expect(rendered.container.querySelector('form')).not.toBeNull()
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(screen.getByPlaceholderText('Название')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
 
     await act(async () => {
       projectDeferred.resolve(refreshedProject)
       await projectDeferred.promise
     })
-    await vi.waitFor(
+    await waitFor(
       () => {
         expect(listTasksMock.mock.calls.length).toBeGreaterThanOrEqual(2)
       },
       { timeout: 3000 },
     )
-    expect(rendered.container.querySelector('form')).not.toBeNull()
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(screen.getByPlaceholderText('Название')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
 
     await act(async () => {
       tasksDeferred.resolve(makeTaskPage(refreshedTasks))
       await tasksDeferred.promise
     })
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(rendered.container.querySelector('form')).not.toBeNull()
-        expect(getInputByPlaceholder(rendered.container, 'Описание')?.value).toBe(
-          'Серверное описание',
-        )
+        expect(screen.getByPlaceholderText('Описание')).toHaveValue('Серверное описание')
       },
       { timeout: 3000 },
     )
-    await waitForText(rendered.container, conflictMessage)
+    expect(await screen.findByRole('alert')).toHaveTextContent(conflictMessage)
   })
 
   it('сохраняет черновик при 409 с той же версией проекта', async () => {
@@ -676,68 +565,57 @@ describe('EditProjectPage', () => {
     updateProjectMock
       .mockRejectedValueOnce(new ApiError('projects: conflict', 409))
       .mockResolvedValueOnce(makeProject({ version: 'v2' }))
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    const nameInput = getInputByPlaceholder(rendered.container, 'Название')
-    act(() => {
-      if (nameInput != null) setInputValue(nameInput, 'Черновик')
-    })
-    const bindButton = getTaskRowAction(rendered.container, 'Добыть камень', 'Привязать')
-    act(() => {
-      bindButton?.click()
-    })
-    expect(getTaskRowAction(rendered.container, 'Добыть камень', 'Отвязать')).toBeDefined()
+    const nameInput = screen.getByPlaceholderText('Название')
+    await user.clear(nameInput)
+    await user.type(nameInput, 'Черновик')
+    const bindButton = getTaskRowAction('Добыть камень', 'Привязать')
+    if (bindButton != null) await user.click(bindButton)
+    expect(getTaskRowAction('Добыть камень', 'Отвязать')).toBeInTheDocument()
     expect(listTasksMock).toHaveBeenCalledTimes(1)
 
     getProjectMock.mockReturnValueOnce(projectDeferred.promise)
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
-    await vi.waitFor(
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(
       () => {
         expect(getProjectMock).toHaveBeenCalledTimes(2)
       },
       { timeout: 2000 },
     )
     expect(listTasksMock).toHaveBeenCalledTimes(1)
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
 
     await act(async () => {
       projectDeferred.resolve(makeProject({ version: 'v1' }))
       await projectDeferred.promise
     })
-    await vi.waitFor(
+    await waitFor(
       () => {
         expect(listTasksMock).toHaveBeenCalledTimes(2)
       },
       { timeout: 3000 },
     )
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
 
     await act(async () => {
       tasksDeferred.resolve(makeTaskPage(allTasks))
       await tasksDeferred.promise
     })
-    await vi.waitFor(
+    await waitFor(
       () => {
-        expect(rendered.container.querySelector('[role="alert"]')?.textContent).toContain(
-          conflictMessage,
-        )
-        expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(false)
+        expect(screen.getByRole('alert')).toHaveTextContent(conflictMessage)
+        expect(screen.getByRole('button', { name: 'Сохранить' })).toBeEnabled()
       },
       { timeout: 3000 },
     )
-    expect(rendered.container.querySelector('form')).not.toBeNull()
-    expect(getInputByPlaceholder(rendered.container, 'Название')?.value).toBe('Черновик')
-    expect(getTaskRowAction(rendered.container, 'Добыть камень', 'Отвязать')).toBeDefined()
+    expect(screen.getByPlaceholderText('Название')).toHaveValue('Черновик')
+    expect(getTaskRowAction('Добыть камень', 'Отвязать')).toBeInTheDocument()
 
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
-    await vi.waitFor(
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(
       () => {
         expect(updateProjectMock).toHaveBeenCalledTimes(2)
         expect(updateProjectMock).toHaveBeenLastCalledWith(
@@ -754,27 +632,19 @@ describe('EditProjectPage', () => {
   })
 
   it('не теряет черновик и выбор задач при фоновом focus/reconnect', async () => {
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const { queryClient } = renderPage()
+    await screen.findByPlaceholderText('Название')
     expect(getProjectMock).toHaveBeenCalledTimes(1)
     expect(listTasksMock).toHaveBeenCalledTimes(1)
 
-    const nameInput = getInputByPlaceholder(rendered.container, 'Название')
-    act(() => {
-      if (nameInput != null) setInputValue(nameInput, 'Черновик')
-    })
-    const bindButton = getTaskRowAction(rendered.container, 'Добыть камень', 'Привязать')
-    act(() => {
-      bindButton?.click()
-    })
-    const searchInput = rendered.container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск по задачам"]',
-    )
-    act(() => {
-      if (searchInput != null) setInputValue(searchInput, 'кам')
-    })
+    const user = userEvent.setup()
+    const nameInput = screen.getByPlaceholderText('Название')
+    await user.clear(nameInput)
+    await user.type(nameInput, 'Черновик')
+    const bindButton = getTaskRowAction('Добыть камень', 'Привязать')
+    if (bindButton != null) await user.click(bindButton)
+    const searchInput = screen.getByLabelText('Поиск по задачам')
+    await user.type(searchInput, 'кам')
 
     await act(async () => {
       focusManager.setFocused(false)
@@ -789,226 +659,193 @@ describe('EditProjectPage', () => {
 
     expect(getProjectMock).toHaveBeenCalledTimes(1)
     expect(listTasksMock).toHaveBeenCalledTimes(1)
-    expect(rendered.container.querySelector('form')).not.toBeNull()
-    expect(getInputByPlaceholder(rendered.container, 'Название')?.value).toBe('Черновик')
-    expect(getTaskRowAction(rendered.container, 'Добыть камень', 'Отвязать')).toBeDefined()
-    expect(
-      rendered.container.querySelector<HTMLInputElement>('input[aria-label="Поиск по задачам"]')
-        ?.value,
-    ).toBe('кам')
+    expect(screen.getByPlaceholderText('Название')).toHaveValue('Черновик')
+    expect(getTaskRowAction('Добыть камень', 'Отвязать')).toBeInTheDocument()
+    expect(screen.getByLabelText('Поиск по задачам')).toHaveValue('кам')
 
     await act(async () => {
-      await rendered.queryClient.refetchQueries({ queryKey: editProjectKey(42) })
-      await rendered.queryClient.refetchQueries({ queryKey: editProjectTasksKey(42) })
+      await queryClient.refetchQueries({ queryKey: editProjectKey(42) })
+      await queryClient.refetchQueries({ queryKey: editProjectTasksKey(42) })
     })
-    expect(rendered.container.querySelector('form')).not.toBeNull()
-    expect(getInputByPlaceholder(rendered.container, 'Название')?.value).toBe('Черновик')
-    expect(getTaskRowAction(rendered.container, 'Добыть камень', 'Отвязать')).toBeDefined()
-    expect(
-      rendered.container.querySelector<HTMLInputElement>('input[aria-label="Поиск по задачам"]')
-        ?.value,
-    ).toBe('кам')
+    expect(screen.getByPlaceholderText('Название')).toHaveValue('Черновик')
+    expect(getTaskRowAction('Добыть камень', 'Отвязать')).toBeInTheDocument()
+    expect(screen.getByLabelText('Поиск по задачам')).toHaveValue('кам')
   })
 
   it('does not show the form or save when project version is missing', async () => {
     getProjectMock.mockResolvedValue(makeProject({ version: '' }))
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderPage()
 
-    await waitForText(
-      rendered.container,
-      'Не удалось определить версию проекта. Обновите страницу.',
-    )
-    expect(rendered.container.querySelector('form')).toBeNull()
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(
+      await screen.findByText('Не удалось определить версию проекта. Обновите страницу.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
     expect(updateProjectMock).not.toHaveBeenCalled()
   })
 
   it('hides the stale form and disables saving when project refetch fails with cached data', async () => {
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const { queryClient } = renderPage()
+    await screen.findByPlaceholderText('Название')
 
     getProjectMock.mockRejectedValueOnce(new Error('boom'))
     await act(async () => {
-      await rendered.queryClient.refetchQueries({ queryKey: editProjectKey(42) })
+      await queryClient.refetchQueries({ queryKey: editProjectKey(42) })
     })
 
-    await waitForText(
-      rendered.container,
-      'Не удалось загрузить проект. Попробуйте обновить страницу.',
-    )
-    expect(rendered.container.querySelector('form')).toBeNull()
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(
+      await screen.findByText(
+        'Не удалось загрузить проект. Попробуйте обновить страницу.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
   })
 
   it('hides the stale form and disables saving when tasks refetch fails with cached data', async () => {
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const { queryClient } = renderPage()
+    await screen.findByPlaceholderText('Название')
 
     listTasksMock.mockRejectedValueOnce(new Error('boom'))
     await act(async () => {
-      await rendered.queryClient.refetchQueries({ queryKey: editProjectTasksKey(42) })
+      await queryClient.refetchQueries({ queryKey: editProjectTasksKey(42) })
     })
 
-    await waitForText(
-      rendered.container,
-      'Не удалось загрузить задачи. Попробуйте обновить страницу.',
-    )
-    expect(rendered.container.querySelector('form')).toBeNull()
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(
+      await screen.findByText(
+        'Не удалось загрузить задачи. Попробуйте обновить страницу.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
   })
 
   it('navigates back to overview on cancel without saving', async () => {
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    act(() => {
-      getButtonByText(rendered.container, 'Отмена')?.click()
+    await user.click(screen.getByRole('button', { name: 'Отмена' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42')
     })
-
-    expect(getPathname(rendered.container)).toBe('/projects/42')
     expect(updateProjectMock).not.toHaveBeenCalled()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
   })
 
   it('alerts and does not send requests when the name is empty', async () => {
     const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => undefined)
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    const nameInput = getInputByPlaceholder(rendered.container, 'Название')
-    act(() => {
-      if (nameInput != null) setInputValue(nameInput, '   ')
-    })
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
+    const nameInput = screen.getByPlaceholderText('Название')
+    await user.clear(nameInput)
+    await user.type(nameInput, '   ')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
     expect(alertMock).toHaveBeenCalledWith('Название проекта не может быть пустым')
     expect(updateProjectMock).not.toHaveBeenCalled()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
-    expect(getPathname(rendered.container)).toBe('/projects/42/edit')
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42/edit')
   })
 
   it('alerts and does not send requests when the icon is empty', async () => {
     getProjectMock.mockResolvedValue(makeProject({ icon_id: '' }))
     const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => undefined)
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    expect(getInputByPlaceholder(rendered.container, 'minecraft:iron')?.value).toBe('')
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
+    expect(screen.getByPlaceholderText('minecraft:iron')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
     expect(alertMock).toHaveBeenCalledWith('Укажите иконку')
     expect(updateProjectMock).not.toHaveBeenCalled()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
-    expect(getPathname(rendered.container)).toBe('/projects/42/edit')
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42/edit')
   })
 
   it('shows invalid id state without loading anything', async () => {
-    const rendered = renderPage('/projects/abc/edit')
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    const user = userEvent.setup()
+    renderPage('/projects/abc/edit')
 
-    expect(rendered.container.textContent).toContain('Некорректный идентификатор проекта.')
-    expect(rendered.container.querySelector('form')).toBeNull()
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(screen.getByText('Некорректный идентификатор проекта.')).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
     expect(getProjectMock).not.toHaveBeenCalled()
     expect(listTasksMock).not.toHaveBeenCalled()
 
-    act(() => {
-      getButtonByText(rendered.container, 'Отмена')?.click()
+    await user.click(screen.getByRole('button', { name: 'Отмена' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/projects')
     })
-    expect(getPathname(rendered.container)).toBe('/projects')
   })
 
   it('shows project not found error and disables saving', async () => {
     getProjectMock.mockRejectedValue(new Error('projects: not found'))
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderPage()
 
-    await waitForText(rendered.container, 'Проект не найден.')
-    expect(rendered.container.textContent).not.toContain('projects:')
-    expect(rendered.container.querySelector('form')).toBeNull()
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(await screen.findByText('Проект не найден.')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('projects:')
+    expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
   })
 
   it('shows a generic project loading error without raw details', async () => {
     getProjectMock.mockRejectedValue(new Error('boom'))
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderPage()
 
-    await waitForText(rendered.container, 'Не удалось загрузить проект. Попробуйте обновить страницу.')
-    expect(rendered.container.textContent).not.toContain('boom')
-    expect(rendered.container.querySelector('form')).toBeNull()
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(
+      await screen.findByText(
+        'Не удалось загрузить проект. Попробуйте обновить страницу.',
+      ),
+    ).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('boom')
+    expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
   })
 
   it('shows a human-readable task loading error and disables saving', async () => {
     listTasksMock.mockRejectedValue(new Error('boom'))
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderPage()
 
-    await waitForText(rendered.container, 'Не удалось загрузить задачи. Попробуйте обновить страницу.')
-    expect(rendered.container.textContent).not.toContain('boom')
-    expect(rendered.container.querySelector('form')).toBeNull()
-    expect(getButtonByText(rendered.container, 'Сохранить')?.disabled).toBe(true)
+    expect(
+      await screen.findByText(
+        'Не удалось загрузить задачи. Попробуйте обновить страницу.',
+      ),
+    ).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('boom')
+    expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
   })
 
   it('сохраняет порядок выбора при поиске и отправляет отсортированные task_ids', async () => {
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
-    await waitForForm(rendered.container)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
 
-    act(() => {
-      getTaskRowAction(rendered.container, 'Добыть камень', 'Привязать')?.click()
-    })
-    act(() => {
-      getTaskRowAction(rendered.container, 'Найти железо', 'Привязать')?.click()
-    })
+    const bindFreeButton = getTaskRowAction('Добыть камень', 'Привязать')
+    if (bindFreeButton != null) await user.click(bindFreeButton)
+    const bindAnotherButton = getTaskRowAction('Найти железо', 'Привязать')
+    if (bindAnotherButton != null) await user.click(bindAnotherButton)
 
-    const searchInput = rendered.container.querySelector<HTMLInputElement>(
-      'input[aria-label="Поиск по задачам"]',
-    )
-    act(() => {
-      if (searchInput != null) setInputValue(searchInput, 'КАМ')
-    })
-    expect(getTaskRowAction(rendered.container, 'Собрать дерево', 'Отвязать')).toBeDefined()
-    expect(getTaskRowAction(rendered.container, 'Добыть камень', 'Отвязать')).toBeDefined()
-    expect(getTaskRowAction(rendered.container, 'Найти железо', 'Привязать')).toBeUndefined()
-    expect(rendered.container.textContent).not.toContain('Чужая задача')
+    const searchInput = screen.getByLabelText('Поиск по задачам')
+    await user.type(searchInput, 'КАМ')
+    expect(getTaskRowAction('Собрать дерево', 'Отвязать')).toBeInTheDocument()
+    expect(getTaskRowAction('Добыть камень', 'Отвязать')).toBeInTheDocument()
+    expect(getTaskRowAction('Найти железо', 'Привязать')).not.toBeInTheDocument()
+    expect(screen.queryByText('Чужая задача')).not.toBeInTheDocument()
 
-    act(() => {
-      getTaskRowAction(rendered.container, 'Собрать дерево', 'Отвязать')?.click()
-    })
-    act(() => {
-      if (searchInput != null) setInputValue(searchInput, '')
-    })
-    act(() => {
-      getTaskRowAction(rendered.container, 'Собрать дерево', 'Привязать')?.click()
-    })
-    act(() => {
-      getButtonByText(rendered.container, 'Сохранить')?.click()
-    })
+    const unbindButton = getTaskRowAction('Собрать дерево', 'Отвязать')
+    if (unbindButton != null) await user.click(unbindButton)
+    await user.clear(searchInput)
+    const restoreButton = getTaskRowAction('Собрать дерево', 'Привязать')
+    if (restoreButton != null) await user.click(restoreButton)
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    await vi.waitFor(
+    await waitFor(
       () => {
         expect(updateProjectMock).toHaveBeenCalledWith(
           42,
