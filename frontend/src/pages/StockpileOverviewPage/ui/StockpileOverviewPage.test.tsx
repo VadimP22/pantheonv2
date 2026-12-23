@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import '@testing-library/jest-dom/vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ItemLocalizationDTO, StockpileDTO } from '../../../shared/generated/dto.ts'
@@ -10,8 +11,6 @@ import { getStockpile } from '../../../shared/api/stockpile.ts'
 import { listStockpileResources } from '../../../shared/api/stockpileResources.ts'
 import { getItemLocalization } from '../../../shared/api/itemLocalizations.ts'
 import StockpileOverviewPage from './StockpileOverviewPage.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.mock('../../../shared/api/stockpile.ts', () => ({
   getStockpile: vi.fn(),
@@ -35,32 +34,19 @@ function LocationProbe() {
 }
 
 function renderOverview(path = '/stockpiles/7') {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
 
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="stockpiles/:id" element={<StockpileOverviewPage />} />
-          </Routes>
-          <LocationProbe />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-  })
-
-  return { container, root }
-}
-
-function getButtonByText(container: HTMLElement, text: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.trim() === text,
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="stockpiles/:id" element={<StockpileOverviewPage />} />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
 }
 
@@ -77,18 +63,7 @@ const stockpile: StockpileDTO = {
   item_type_count: 5,
 }
 
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
 beforeEach(() => {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class ResizeObserverMock {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  )
   getStockpileMock.mockResolvedValue(stockpile)
   listStockpileResourcesMock.mockResolvedValue([])
   getItemLocalizationMock.mockImplementation(async (lang, itemId) => {
@@ -102,45 +77,25 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
-  vi.unstubAllGlobals()
-})
+afterEach(cleanup)
 
 describe('StockpileOverviewPage', () => {
   it('показывает заголовок, инвентарь и информационный сайдбар склада', async () => {
-    const rendered = renderOverview()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderOverview()
 
-    await vi.waitFor(
-      () => {
-        expect(
-          rendered.container.querySelector('aside[aria-label="Сведения о складе"]'),
-        ).not.toBeNull()
-      },
-      { timeout: 2000 },
-    )
-
-    const aside = rendered.container.querySelector('aside[aria-label="Сведения о складе"]')
-    expect(rendered.container.textContent).toContain('Главный лагерь')
-    expect(rendered.container.textContent).toContain('Верхний мир · X / Y / Z')
-    expect(rendered.container.textContent).toContain('10 / 20 / -30')
-    expect(rendered.container.textContent).toContain('Инвентарь')
-    expect(aside?.textContent).toContain('Верхний мир')
-    expect(aside?.textContent).toContain('10 / 20 / -30')
-    expect(aside?.textContent).toContain('128')
-    expect(aside?.textContent).toContain('предметов')
-    expect(aside?.textContent).toContain('5')
-    expect(aside?.textContent).toContain('типов')
-    expect(aside?.textContent).toContain('изменено 05.01.2025')
+    const aside = await screen.findByRole('complementary', {
+      name: 'Сведения о складе',
+    })
+    expect(screen.getByText('Главный лагерь')).toBeInTheDocument()
+    expect(screen.getByText(/Верхний мир · X \/ Y \/ Z/)).toBeInTheDocument()
+    expect(screen.getByText('Инвентарь')).toBeInTheDocument()
+    expect(within(aside).getByText('Верхний мир')).toBeInTheDocument()
+    expect(within(aside).getByText(/10 \/ 20 \/ -30/)).toBeInTheDocument()
+    expect(within(aside).getByText('128')).toBeInTheDocument()
+    expect(within(aside).getByText('предметов')).toBeInTheDocument()
+    expect(within(aside).getByText('5')).toBeInTheDocument()
+    expect(within(aside).getByText('типов')).toBeInTheDocument()
+    expect(within(aside).getByText('изменено 05.01.2025')).toBeInTheDocument()
   })
 
   it('показывает заглушки для пустых и невалидных полей склада', async () => {
@@ -155,99 +110,72 @@ describe('StockpileOverviewPage', () => {
       item_type_count: Number.NaN,
       updated_at: '',
     })
-    const rendered = renderOverview()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderOverview()
 
-    await vi.waitFor(
-      () => {
-        expect(
-          rendered.container.querySelector('aside[aria-label="Сведения о складе"]'),
-        ).not.toBeNull()
-      },
-      { timeout: 2000 },
-    )
-
-    const aside = rendered.container.querySelector('aside[aria-label="Сведения о складе"]')
-    expect(aside?.textContent).toContain('—')
-    expect(aside?.textContent).toContain('Дата обновления не указана')
-    expect(aside?.textContent).not.toContain('NaN')
-    expect(aside?.textContent).not.toContain('undefined')
-    expect(aside?.textContent).not.toContain('Invalid Date')
-    expect(aside?.querySelector('svg')).toBeNull()
+    const aside = await screen.findByRole('complementary', {
+      name: 'Сведения о складе',
+    })
+    expect(within(aside).getAllByText('—').length).toBeGreaterThan(0)
+    expect(within(aside).getByText('Дата обновления не указана')).toBeInTheDocument()
+    expect(aside).not.toHaveTextContent('NaN')
+    expect(aside).not.toHaveTextContent('undefined')
+    expect(aside).not.toHaveTextContent('Invalid Date')
+    expect(aside.querySelector('svg')).toBeNull()
   })
 
   it('не показывает сайдбар до загрузки данных склада', () => {
     getStockpileMock.mockImplementation(() => new Promise<StockpileDTO>(() => {}))
-    const rendered = renderOverview()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderOverview()
 
-    expect(rendered.container.textContent).toContain('Загрузка данных склада…')
-    expect(rendered.container.textContent).toContain('Инвентарь')
-    expect(rendered.container.querySelector('aside')).toBeNull()
+    expect(screen.getByText('Загрузка данных склада…')).toBeInTheDocument()
+    expect(screen.getByText('Инвентарь')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('complementary', { name: 'Сведения о складе' }),
+    ).not.toBeInTheDocument()
   })
 
   it('не показывает сайдбар при ошибке загрузки склада', async () => {
     getStockpileMock.mockRejectedValue(new Error('stockpiles: not found'))
-    const rendered = renderOverview()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderOverview()
 
-    await vi.waitFor(
-      () => {
-        expect(rendered.container.textContent).toContain('Не удалось загрузить склад')
-      },
-      { timeout: 2000 },
-    )
-    expect(rendered.container.querySelector('aside')).toBeNull()
-    expect(rendered.container.textContent).toContain('Инвентарь')
+    expect(await screen.findByText(/Не удалось загрузить склад/)).toBeInTheDocument()
+    expect(
+      screen.queryByRole('complementary', { name: 'Сведения о складе' }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('Инвентарь')).toBeInTheDocument()
   })
 
   it('не показывает сайдбар и не запрашивает склад при некорректном идентификаторе', () => {
-    const rendered = renderOverview('/stockpiles/abc')
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    renderOverview('/stockpiles/abc')
 
-    expect(rendered.container.textContent).toContain('Некорректный идентификатор склада.')
+    expect(screen.getByText('Некорректный идентификатор склада.')).toBeInTheDocument()
     expect(getStockpileMock).not.toHaveBeenCalled()
-    expect(rendered.container.querySelector('aside')).toBeNull()
-    expect(rendered.container.textContent).toContain('Инвентарь')
+    expect(
+      screen.queryByRole('complementary', { name: 'Сведения о складе' }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('Инвентарь')).toBeInTheDocument()
   })
 
   it('переходит на страницу внесения ресурса при клике «Внести ресурс»', async () => {
-    const rendered = renderOverview()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    const user = userEvent.setup()
+    renderOverview()
 
-    await vi.waitFor(
-      () => {
-        expect(rendered.container.querySelector('aside')).not.toBeNull()
-      },
-      { timeout: 2000 },
-    )
-    const button = getButtonByText(rendered.container, 'Внести ресурс')
-    expect(button).toBeDefined()
-    act(() => {
-      button?.click()
+    await screen.findByRole('complementary', { name: 'Сведения о складе' })
+    await user.click(screen.getByRole('button', { name: 'Внести ресурс' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/stockpiles/7/deposit')
     })
-    expect(rendered.container.querySelector('[data-testid="pathname"]')?.textContent).toBe(
-      '/stockpiles/7/deposit',
-    )
   })
 
-  it('переходит к списку складов при клике «К складам»', () => {
-    const rendered = renderOverview()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('переходит к списку складов при клике «К складам»', async () => {
+    const user = userEvent.setup()
+    renderOverview()
 
-    const button = getButtonByText(rendered.container, 'К складам')
-    expect(button).toBeDefined()
-    act(() => {
-      button?.click()
+    await user.click(screen.getByRole('button', { name: 'К складам' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/stockpiles')
     })
-    expect(rendered.container.querySelector('[data-testid="pathname"]')?.textContent).toBe(
-      '/stockpiles',
-    )
   })
 })

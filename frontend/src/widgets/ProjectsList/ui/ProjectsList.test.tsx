@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import '@testing-library/jest-dom/vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,8 +10,6 @@ import type { ProjectDTO, ProjectPageDTO } from '../../../shared/generated/dto.t
 import { listProjects } from '../../../shared/api/projects.ts'
 import { useProjectsViewStore } from '../../../features/Project/store/projectsViewStore.ts'
 import { ProjectsList } from './ProjectsList.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 class ResizeObserverStub {
   observe() {}
@@ -56,32 +55,15 @@ function createDeferred<T>() {
   return { promise, resolve }
 }
 
-function getButtonByText(container: HTMLElement, text: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.trim() === text,
-  )
-}
-
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
-
 beforeEach(() => {
   useProjectsViewStore.setState({ query: '', page: 1 })
 })
 
-afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
-})
+afterEach(cleanup)
 
 describe('ProjectsList', () => {
   it('не показывает загрузку и сохраняет проекты при переходе на следующую страницу', async () => {
+    const user = userEvent.setup()
     const secondPage = createDeferred<ProjectPageDTO>()
     listProjectsMock.mockImplementation((params = {}) => {
       if ((params.page ?? 1) === 1) {
@@ -90,42 +72,25 @@ describe('ProjectsList', () => {
       return secondPage.promise
     })
 
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
-    act(() => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter>
-            <ProjectsList />
-          </MemoryRouter>
-        </QueryClientProvider>,
-      )
-    })
-    mountedRoot = root
-    mountedContainer = container
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <ProjectsList />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
 
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Первый проект')
-    })
+    await screen.findByText('Первый проект')
+    await user.click(screen.getByRole('button', { name: 'Вперёд ›' }))
 
-    act(() => {
-      getButtonByText(container, 'Вперёд ›')?.click()
-    })
-
-    expect(container.textContent).toContain('Первый проект')
-    expect(container.textContent).not.toContain('Загрузка…')
+    expect(screen.getByText('Первый проект')).toBeInTheDocument()
+    expect(screen.queryByText('Загрузка…')).not.toBeInTheDocument()
     expect(listProjectsMock).toHaveBeenCalledWith({ page: 2, pageSize: 6 })
 
-    await act(async () => {
-      secondPage.resolve(makePage([makeProject(2, 'Второй проект')], 2, 2))
-      await secondPage.promise
-    })
-    await vi.waitFor(() => {
-      expect(container.textContent).toContain('Второй проект')
-    })
+    secondPage.resolve(makePage([makeProject(2, 'Второй проект')], 2, 2))
+    await screen.findByText('Второй проект')
   })
 })
