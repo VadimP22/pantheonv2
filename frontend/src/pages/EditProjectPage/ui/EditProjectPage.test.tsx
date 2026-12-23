@@ -9,6 +9,7 @@ import {
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -20,6 +21,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDTO, TaskDTO, TaskPageDTO } from '../../../shared/generated/dto.ts'
 import { getProject, replaceProjectTasks, updateProject } from '../../../shared/api/projects.ts'
+import { getItemCompletions } from '../../../shared/api/itemCompletions.ts'
 import { ApiError } from '../../../shared/api/http.ts'
 import { listTasks } from '../../../shared/api/tasks.ts'
 import { editProjectKey } from '../hooks/useEditProject.ts'
@@ -36,10 +38,15 @@ vi.mock('../../../shared/api/tasks.ts', () => ({
   listTasks: vi.fn(),
 }))
 
+vi.mock('../../../shared/api/itemCompletions.ts', () => ({
+  getItemCompletions: vi.fn(),
+}))
+
 const getProjectMock = vi.mocked(getProject)
 const updateProjectMock = vi.mocked(updateProject)
 const replaceProjectTasksMock = vi.mocked(replaceProjectTasks)
 const listTasksMock = vi.mocked(listTasks)
+const getItemCompletionsMock = vi.mocked(getItemCompletions)
 
 const conflictMessage =
   'Проект был изменён другим пользователем. Данные обновлены — проверьте форму и попробуйте сохранить ещё раз.'
@@ -129,6 +136,27 @@ function getTaskRowAction(
   return within(row).queryByRole('button', { name: actionText })
 }
 
+function getPrioritySelect() {
+  const label = screen.getByText('Приоритет')
+  const field = label.parentElement
+  if (field == null) throw new Error('Не найдено поле приоритета')
+  return within(field).getByRole('combobox')
+}
+
+type User = ReturnType<typeof userEvent.setup>
+
+async function selectItem(
+  user: User,
+  input: HTMLElement,
+  query: string,
+  itemText: string,
+) {
+  await user.clear(input)
+  await user.type(input, query)
+  const option = await screen.findByRole('option', { name: itemText }, { timeout: 2000 })
+  fireEvent.pointerDown(option)
+}
+
 function createDeferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void
   let reject!: (reason?: unknown) => void
@@ -144,6 +172,7 @@ beforeEach(() => {
   listTasksMock.mockResolvedValue(makeTaskPage(allTasks))
   updateProjectMock.mockResolvedValue(makeProject())
   replaceProjectTasksMock.mockResolvedValue(makeProject())
+  getItemCompletionsMock.mockResolvedValue({ items: [], count: 0 })
 })
 
 afterEach(cleanup)
@@ -161,7 +190,7 @@ describe('EditProjectPage', () => {
     expect(screen.getByPlaceholderText('Название')).toHaveValue('Северный аванпост')
     expect(screen.getByPlaceholderText('Описание')).toHaveValue('Поселение у горы')
     expect(screen.getByPlaceholderText('minecraft:iron')).toHaveValue('minecraft:chest')
-    expect(screen.getByRole('combobox')).toHaveValue('2')
+    expect(getPrioritySelect()).toHaveValue('2')
     expect(screen.getByText('Собрать дерево')).toBeInTheDocument()
     expect(screen.getByText('Добыть камень')).toBeInTheDocument()
     expect(screen.getByText('Найти железо')).toBeInTheDocument()
@@ -261,6 +290,10 @@ describe('EditProjectPage', () => {
   })
 
   it('saves project fields and task ids in one request and navigates to overview', async () => {
+    getItemCompletionsMock.mockResolvedValueOnce({
+      items: ['minecraft:diamond'],
+      count: 1,
+    })
     const user = userEvent.setup()
     renderPage()
     await screen.findByPlaceholderText('Название')
@@ -272,9 +305,8 @@ describe('EditProjectPage', () => {
     await user.type(nameInput, '  Новое имя  ')
     await user.clear(descriptionInput)
     await user.type(descriptionInput, '  Новое описание  ')
-    await user.clear(iconInput)
-    await user.type(iconInput, '  minecraft:diamond  ')
-    await user.selectOptions(screen.getByRole('combobox'), '3')
+    await user.selectOptions(getPrioritySelect(), '3')
+    await selectItem(user, iconInput, 'diamond', 'minecraft:diamond')
 
     const bindButton = getTaskRowAction('Добыть камень', 'Привязать')
     if (bindButton != null) await user.click(bindButton)
@@ -714,6 +746,22 @@ describe('EditProjectPage', () => {
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
     expect(alertMock).toHaveBeenCalledWith('Название проекта не может быть пустым')
+    expect(updateProjectMock).not.toHaveBeenCalled()
+    expect(replaceProjectTasksMock).not.toHaveBeenCalled()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42/edit')
+  })
+
+  it('alerts and does not send requests when the icon is empty', async () => {
+    getProjectMock.mockResolvedValue(makeProject({ icon_id: '' }))
+    const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => undefined)
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByPlaceholderText('Название')
+
+    expect(screen.getByPlaceholderText('minecraft:iron')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+
+    expect(alertMock).toHaveBeenCalledWith('Укажите иконку')
     expect(updateProjectMock).not.toHaveBeenCalled()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
     expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42/edit')

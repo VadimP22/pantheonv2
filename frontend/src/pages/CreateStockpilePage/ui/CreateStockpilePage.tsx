@@ -7,13 +7,14 @@ import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import AppNumericInput from '../../../shared/AppNumericInput/ui/AppNumericInput.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
+import ItemPicker from '../../../features/itemCompletions/ui/ItemPicker.tsx'
 import { useCreateStockpile } from '../hooks/useCreateStockpile.ts'
 import type { CreateStockpileInputDTO } from '../../../shared/generated/dto.ts'
 import styles from './CreateStockpilePage.module.css'
 
 const FORM_ID = 'create-stockpile-form'
 
-const initialFields = { name: '', dimension: 'overworld', x: '', y: '', z: '' }
+const initialFields = { name: '', dimension: 'overworld', iconName: '', x: '', y: '', z: '' }
 type Fields = typeof initialFields
 type FieldKey = keyof Fields
 
@@ -82,10 +83,14 @@ const CreateStockpileForm = memo(function CreateStockpileForm({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
+    if (fields.iconName.trim() === '') {
+      window.alert('Укажите иконку')
+      return
+    }
     onSubmit({
       name: fields.name,
       dimension: fields.dimension,
-      icon_name: '',
+      icon_name: fields.iconName.trim(),
       x: Number(fields.x),
       y: Number(fields.y),
       z: Number(fields.z),
@@ -109,6 +114,15 @@ const CreateStockpileForm = memo(function CreateStockpileForm({
         placeholder="overworld"
         onChangeField={setField}
       />
+
+      <div className={styles.field}>
+        <AppText className={styles.label}>{'Иконка'}</AppText>
+        <ItemPicker
+          value={fields.iconName || null}
+          onChange={(next) => setField('iconName', next ?? '')}
+          placeholder="minecraft:chest"
+        />
+      </div>
 
       <div className={styles.coords}>
         {(['x', 'y', 'z'] as const).map((axis) => (
