@@ -295,12 +295,31 @@ func TestUpdate(t *testing.T) {
 	})
 
 	t.Run("отсутствующий id", func(t *testing.T) {
-		ok, err := r.Update(999, "новое")
+		var before int
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files").Scan(&before); err != nil {
+			t.Fatalf("посчитать строки до Update: %v", err)
+		}
+		missingContent := "содержимое для отсутствующего id"
+		missingHash := hashHex(missingContent)
+		ok, err := r.Update(999, missingContent)
 		if err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		if ok {
 			t.Fatal("Update вернул true для отсутствующего id")
+		}
+		if _, err := os.Stat(filepath.Join(dir, missingHash+".md")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("файл для отсутствующего id не должен создаваться: %v", err)
+		}
+		if names := tempFileNames(t, dir); len(names) != 0 {
+			t.Fatalf("остались временные файлы: %v", names)
+		}
+		var after int
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files").Scan(&after); err != nil {
+			t.Fatalf("посчитать строки после Update: %v", err)
+		}
+		if after != before {
+			t.Fatalf("строк в БД = %d, было %d", after, before)
 		}
 	})
 }
