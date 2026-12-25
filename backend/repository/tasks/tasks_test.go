@@ -277,7 +277,7 @@ func TestListPage(t *testing.T) {
 	addParticipant(t, db, foreign, userID)
 
 	t.Run("без фильтров и пагинация", func(t *testing.T) {
-		page, err := r.ListPage(2, 1, userID, false, nil)
+		page, err := r.ListPage(2, 1, userID, false, nil, nil)
 		if err != nil {
 			t.Fatalf("ListPage: %v", err)
 		}
@@ -290,7 +290,7 @@ func TestListPage(t *testing.T) {
 	})
 
 	t.Run("пустая страница", func(t *testing.T) {
-		page, err := r.ListPage(10, 10, userID, false, nil)
+		page, err := r.ListPage(10, 10, userID, false, nil, nil)
 		if err != nil {
 			t.Fatalf("ListPage: %v", err)
 		}
@@ -303,7 +303,7 @@ func TestListPage(t *testing.T) {
 	})
 
 	t.Run("mine", func(t *testing.T) {
-		page, err := r.ListPage(10, 0, userID, true, nil)
+		page, err := r.ListPage(10, 0, userID, true, nil, nil)
 		if err != nil {
 			t.Fatalf("ListPage mine: %v", err)
 		}
@@ -316,7 +316,7 @@ func TestListPage(t *testing.T) {
 	})
 
 	t.Run("проект", func(t *testing.T) {
-		page, err := r.ListPage(10, 0, userID, false, &firstProject)
+		page, err := r.ListPage(10, 0, userID, false, &firstProject, nil)
 		if err != nil {
 			t.Fatalf("ListPage project: %v", err)
 		}
@@ -329,7 +329,7 @@ func TestListPage(t *testing.T) {
 	})
 
 	t.Run("проект и mine", func(t *testing.T) {
-		page, err := r.ListPage(10, 0, userID, true, &firstProject)
+		page, err := r.ListPage(10, 0, userID, true, &firstProject, nil)
 		if err != nil {
 			t.Fatalf("ListPage project mine: %v", err)
 		}
@@ -343,12 +343,40 @@ func TestListPage(t *testing.T) {
 
 	t.Run("неизвестный проект", func(t *testing.T) {
 		missing := int64(999)
-		page, err := r.ListPage(10, 0, userID, false, &missing)
+		page, err := r.ListPage(10, 0, userID, false, &missing, nil)
 		if err != nil {
 			t.Fatalf("ListPage неизвестный проект: %v", err)
 		}
 		if page.Total != 0 || page.TotalAll != 3 || page.TotalMine != 2 || len(page.Items) != 0 {
 			t.Fatalf("page = %+v, ожидается пустая выборка и глобальные итоги", page)
+		}
+	})
+
+	t.Run("done фильтр", func(t *testing.T) {
+		if _, err := db.Exec("UPDATE tasks SET done = 1 WHERE id = ?", second); err != nil {
+			t.Fatalf("пометить выполненной: %v", err)
+		}
+		doneTrue := true
+		doneFalse := false
+		page, err := r.ListPage(10, 0, userID, false, nil, &doneTrue)
+		if err != nil {
+			t.Fatalf("ListPage done=true: %v", err)
+		}
+		if page.Total != 1 || page.TotalAll != 3 || page.TotalMine != 2 {
+			t.Fatalf("итоги done=true = %d/%d/%d, ожидается 1/3/2", page.Total, page.TotalAll, page.TotalMine)
+		}
+		if len(page.Items) != 1 || page.Items[0].ID != second {
+			t.Fatalf("items done=true = %+v, ожидается [%d]", page.Items, second)
+		}
+		page, err = r.ListPage(10, 0, userID, false, nil, &doneFalse)
+		if err != nil {
+			t.Fatalf("ListPage done=false: %v", err)
+		}
+		if page.Total != 2 || page.TotalAll != 3 || page.TotalMine != 2 {
+			t.Fatalf("итоги done=false = %d/%d/%d, ожидается 2/3/2", page.Total, page.TotalAll, page.TotalMine)
+		}
+		if len(page.Items) != 2 || page.Items[0].ID != first || page.Items[1].ID != foreign {
+			t.Fatalf("items done=false = %+v, ожидается [%d %d]", page.Items, first, foreign)
 		}
 	})
 }

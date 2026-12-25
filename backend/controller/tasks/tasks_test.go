@@ -172,6 +172,134 @@ func TestParseMineFlag(t *testing.T) {
 	}
 }
 
+func TestParseDoneFilter(t *testing.T) {
+	tests := []struct {
+		name    string
+		query   string
+		want    *bool
+		wantErr bool
+	}{
+		{"нет параметра", "", nil, false},
+		{"true", "done=true", ptrBool(true), false},
+		{"false", "done=false", ptrBool(false), false},
+		{"пустое значение", "done=", nil, true},
+		{"единица", "done=1", nil, true},
+		{"ноль", "done=0", nil, true},
+		{"верхний регистр", "done=TRUE", nil, true},
+		{"мусор", "done=maybe", nil, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/tasks", nil)
+			if tc.query != "" {
+				req.URL.RawQuery = tc.query
+			}
+			got, err := parseDoneFilter(req)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ожидалась ошибка, получено %v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("неожиданная ошибка: %v", err)
+			}
+			if tc.want == nil {
+				if got != nil {
+					t.Fatalf("ожидается nil, получено %v", *got)
+				}
+				return
+			}
+			if got == nil || *got != *tc.want {
+				t.Fatalf("done = %v, ожидается %v", got, *tc.want)
+			}
+		})
+	}
+}
+
+func ptrBool(v bool) *bool {
+	return &v
+}
+
+func TestTasksListDoneFilter(t *testing.T) {
+	mux, db := newTestMux(t)
+	user := authmodel.User{ID: 7, Nickname: "neo"}
+	openFirst := insertTaskRow(t, db, "открытая 1")
+	insertTaskRow(t, db, "открытая 2")
+	doneTask := insertTaskRow(t, db, "выполненная")
+	deletedTask := insertTaskRow(t, db, "удалённая")
+	if _, err := db.Exec("UPDATE tasks SET done = 1 WHERE id = ?", doneTask); err != nil {
+		t.Fatalf("пометить выполненной: %v", err)
+	}
+	if _, err := db.Exec("UPDATE tasks SET deleted = 1 WHERE id = ?", deletedTask); err != nil {
+		t.Fatalf("пометить удалённой: %v", err)
+	}
+	insertParticipant(t, db, openFirst, user.ID)
+	insertParticipant(t, db, doneTask, user.ID)
+
+	t.Run("done=false и пагинация", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks?done=false&page=1&page_size=1", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается 200", rec.Code)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.Total != 2 || page.TotalAll != 3 || page.TotalMine != 2 || page.TotalPages != 2 {
+			t.Fatalf("total=%d total_all=%d total_mine=%d total_pages=%d, ожидается 2/3/2/2",
+				page.Total, page.TotalAll, page.TotalMine, page.TotalPages)
+		}
+		if len(page.Items) != 1 || page.Items[0].ID != openFirst || page.Items[0].Done {
+			t.Fatalf("items=%+v, ожидается открытая задача %d", page.Items, openFirst)
+		}
+	})
+
+	t.Run("done=true", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks?done=true", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается 200", rec.Code)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.Total != 1 || page.TotalAll != 3 || page.TotalMine != 2 || page.TotalPages != 1 {
+			t.Fatalf("total=%d total_all=%d total_mine=%d total_pages=%d, ожидается 1/3/2/1",
+				page.Total, page.TotalAll, page.TotalMine, page.TotalPages)
+		}
+		if len(page.Items) != 1 || page.Items[0].ID != doneTask || !page.Items[0].Done {
+			t.Fatalf("items=%+v, ожидается выполненная задача %d", page.Items, doneTask)
+		}
+	})
+
+	t.Run("done и mine", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks?done=false&mine=1", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается 200", rec.Code)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.Total != 1 || page.TotalAll != 3 || page.TotalMine != 2 || len(page.Items) != 1 || page.Items[0].ID != openFirst {
+			t.Fatalf("page=%+v, ожидается только задача %d", page, openFirst)
+		}
+	})
+
+	t.Run("невалидный done", func(t *testing.T) {
+		for _, raw := range []string{"", "1", "0", "TRUE", "maybe"} {
+			rec := doAs(t, mux, user, http.MethodGet, "/api/tasks?done="+raw, "")
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("done=%q статус = %d, ожидается 400", raw, rec.Code)
+			}
+		}
+	})
+
+	t.Run("без done", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodGet, "/api/tasks", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается 200", rec.Code)
+		}
+		page := decode[dto.TaskPageDTO](t, rec)
+		if page.Total != 3 || page.TotalAll != 3 || page.TotalMine != 2 || len(page.Items) != 3 {
+			t.Fatalf("page=%+v, ожидается 3 задачи и total_all=3/total_mine=2", page)
+		}
+	})
+}
+
 func TestTasksList(t *testing.T) {
 	mux, _ := newTestMux(t)
 	user := authmodel.User{ID: 1, Nickname: "neo"}

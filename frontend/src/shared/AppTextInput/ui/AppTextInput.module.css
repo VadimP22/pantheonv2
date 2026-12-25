@@ -13,6 +13,11 @@
   border-color: var(--accent);
 }
 
+.root:has(.input[aria-invalid='true']) {
+  border-color: var(--error);
+  box-shadow: inset 0 0 0 1px var(--error);
+}
+
 .input {
   flex: 1;
   min-width: 0;
@@ -20,12 +25,16 @@
   padding: 0 15px;
   background: transparent;
   border: none;
-  outline: none;
   color: var(--text);
   font: inherit;
   font-size: 14pt;
   line-height: 1;
   appearance: none;
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .input::placeholder {
@@ -72,7 +81,7 @@
 }
 
 .toggle:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 

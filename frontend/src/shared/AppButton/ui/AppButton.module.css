@@ -13,12 +13,21 @@
   line-height: 1;
   cursor: pointer;
   appearance: none;
-  outline: none;
   transition: background-color 100ms ease;
 }
 
-.root:hover {
+.root:hover:not(:disabled) {
   background: var(--bg-card-secondary-hover);
+}
+
+.root:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.root:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .primary {
@@ -27,7 +36,7 @@
   color: var(--text-on-accent);
 }
 
-.primary:hover {
+.primary:hover:not(:disabled) {
   background: var(--accent-hover);
 }
 

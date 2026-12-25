@@ -463,7 +463,7 @@ func TestListPage(t *testing.T) {
 		}
 	}
 
-	page, err := e.svc.ListPage(10, 0, 7, false, nil)
+	page, err := e.svc.ListPage(10, 0, 7, false, nil, nil)
 	if err != nil {
 		t.Fatalf("ListPage: %v", err)
 	}
@@ -474,7 +474,7 @@ func TestListPage(t *testing.T) {
 		t.Fatalf("items = %+v, ожидаются первые две задачи", page.Items)
 	}
 
-	mine, err := e.svc.ListPage(10, 0, 7, true, nil)
+	mine, err := e.svc.ListPage(10, 0, 7, true, nil, nil)
 	if err != nil {
 		t.Fatalf("ListPage mine: %v", err)
 	}
@@ -482,12 +482,32 @@ func TestListPage(t *testing.T) {
 		t.Fatalf("mine = %+v, ожидаются две свои задачи", mine)
 	}
 
-	other, err := e.svc.ListPage(10, 0, 8, true, nil)
+	other, err := e.svc.ListPage(10, 0, 8, true, nil, nil)
 	if err != nil {
 		t.Fatalf("ListPage другой пользователь: %v", err)
 	}
 	if other.Total != 0 || other.TotalMine != 0 || len(other.Items) != 0 {
 		t.Fatalf("other = %+v, ожидается пусто", other)
+	}
+
+	if _, err := e.db.Exec("UPDATE tasks SET done = 1 WHERE id = ?", ids[1]); err != nil {
+		t.Fatalf("пометить задачу выполненной: %v", err)
+	}
+	doneFalse := false
+	openOnly, err := e.svc.ListPage(10, 0, 7, false, nil, &doneFalse)
+	if err != nil {
+		t.Fatalf("ListPage done=false: %v", err)
+	}
+	if openOnly.Total != 1 || openOnly.TotalAll != 2 || openOnly.TotalMine != 2 || len(openOnly.Items) != 1 || openOnly.Items[0].ID != ids[0] {
+		t.Fatalf("openOnly = %+v, ожидается только открытая задача %d", openOnly, ids[0])
+	}
+	doneTrue := true
+	doneOnly, err := e.svc.ListPage(10, 0, 7, false, nil, &doneTrue)
+	if err != nil {
+		t.Fatalf("ListPage done=true: %v", err)
+	}
+	if doneOnly.Total != 1 || doneOnly.TotalAll != 2 || doneOnly.TotalMine != 2 || len(doneOnly.Items) != 1 || doneOnly.Items[0].ID != ids[1] {
+		t.Fatalf("doneOnly = %+v, ожидается выполненная задача %d", doneOnly, ids[1])
 	}
 }
 

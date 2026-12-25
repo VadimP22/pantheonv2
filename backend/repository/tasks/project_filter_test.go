@@ -38,7 +38,7 @@ func TestTaskStockpileName(t *testing.T) {
 	})
 
 	t.Run("в списке", func(t *testing.T) {
-		page, err := r.ListPage(10, 0, 0, false, nil)
+		page, err := r.ListPage(10, 0, 0, false, nil, nil)
 		if err != nil {
 			t.Fatalf("ListPage: %v", err)
 		}
@@ -83,7 +83,7 @@ func TestTasksByProject(t *testing.T) {
 	addParticipant(t, db, first, userID)
 
 	t.Run("список и пагинация", func(t *testing.T) {
-		page, err := r.ListPage(10, 0, userID, false, &firstProject)
+		page, err := r.ListPage(10, 0, userID, false, &firstProject, nil)
 		if err != nil {
 			t.Fatalf("ListPage: %v", err)
 		}
@@ -94,7 +94,7 @@ func TestTasksByProject(t *testing.T) {
 			t.Fatalf("items = %+v, ожидается [%d %d]", page.Items, first, second)
 		}
 
-		page, err = r.ListPage(1, 1, userID, false, &firstProject)
+		page, err = r.ListPage(1, 1, userID, false, &firstProject, nil)
 		if err != nil {
 			t.Fatalf("ListPage пагинация: %v", err)
 		}
@@ -104,7 +104,7 @@ func TestTasksByProject(t *testing.T) {
 	})
 
 	t.Run("подсчёт другого проекта", func(t *testing.T) {
-		page, err := r.ListPage(10, 0, userID, false, &secondProject)
+		page, err := r.ListPage(10, 0, userID, false, &secondProject, nil)
 		if err != nil {
 			t.Fatalf("ListPage второй проект: %v", err)
 		}
@@ -114,7 +114,7 @@ func TestTasksByProject(t *testing.T) {
 	})
 
 	t.Run("проект и пользователь", func(t *testing.T) {
-		page, err := r.ListPage(10, 0, userID, true, &firstProject)
+		page, err := r.ListPage(10, 0, userID, true, &firstProject, nil)
 		if err != nil {
 			t.Fatalf("ListPage проект и пользователь: %v", err)
 		}
@@ -128,7 +128,7 @@ func TestTasksByProject(t *testing.T) {
 
 	t.Run("неизвестный проект", func(t *testing.T) {
 		missing := int64(999)
-		page, err := r.ListPage(10, 0, userID, false, &missing)
+		page, err := r.ListPage(10, 0, userID, false, &missing, nil)
 		if err != nil {
 			t.Fatalf("ListPage неизвестный: %v", err)
 		}

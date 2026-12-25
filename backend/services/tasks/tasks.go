@@ -154,8 +154,8 @@ func (s *TasksService) GetByID(id int64) (model.Task, error) {
 	}
 }
 
-func (s *TasksService) ListPage(limit, offset int, userID int64, mine bool, projectID *int64) (model.TaskPage, error) {
-	page, err := s.repo.ListPage(limit, offset, userID, mine, projectID)
+func (s *TasksService) ListPage(limit, offset int, userID int64, mine bool, projectID *int64, done *bool) (model.TaskPage, error) {
+	page, err := s.repo.ListPage(limit, offset, userID, mine, projectID, done)
 	if err != nil {
 		return model.TaskPage{}, mapReadError(err)
 	}

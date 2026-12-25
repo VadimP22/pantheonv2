@@ -84,6 +84,7 @@ describe('OverviewCards', () => {
     expect(getValues()).toEqual(['…', '…', '…', '…'])
     expect(listProjectsMock).toHaveBeenCalledTimes(1)
     expect(listTasksMock).toHaveBeenCalledTimes(1)
+    expect(listTasksMock).toHaveBeenCalledWith({ page: 1, pageSize: 1, done: false })
     expect(listStockpilesMock).toHaveBeenCalledTimes(1)
     expect(getUsersCountMock).toHaveBeenCalledTimes(1)
 
