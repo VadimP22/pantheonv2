@@ -270,7 +270,8 @@ func BenchmarkMarkdownFilesToDTO(b *testing.B) {
 }
 
 func BenchmarkMarkdownFilesToCreateModel(b *testing.B) {
-	in := dto.CreateMarkdownFileInputDTO{Content: "контент"}
+	content := "контент"
+	in := dto.CreateMarkdownFileInputDTO{Content: &content}
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -280,7 +281,8 @@ func BenchmarkMarkdownFilesToCreateModel(b *testing.B) {
 }
 
 func BenchmarkMarkdownFilesToUpdateModel(b *testing.B) {
-	in := dto.UpdateMarkdownFileInputDTO{Content: "контент"}
+	content := "контент"
+	in := dto.UpdateMarkdownFileInputDTO{Content: &content}
 
 	b.ReportAllocs()
 	b.ResetTimer()

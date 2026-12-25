@@ -52,18 +52,18 @@ func TestDepositLimitAndAccumulation(t *testing.T) {
 	}
 }
 
-func TestDepositCorruptStoredCountRejected(t *testing.T) {
+func TestDepositRejectsStoredCountAtLimit(t *testing.T) {
 	svc, resRepo, db := newEnv(t)
 	seedItem(t, db, "minecraft:stick", "Палка")
 	sp := seedStockpile(t, db)
 	if _, err := db.Exec(
 		"INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)",
-		sp, "minecraft:stick", int64(math.MaxInt64),
+		sp, "minecraft:stick", model.MaxResourceCount,
 	); err != nil {
-		t.Fatalf("засеять поврежденное значение: %v", err)
+		t.Fatalf("засеять ресурс на пределе: %v", err)
 	}
 	if _, err := svc.Deposit(sp, "minecraft:stick", 1); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("Deposit к MaxInt64: ожидалась ErrInvalidInput, получено %v", err)
+		t.Fatalf("Deposit к пределу: ожидалась ErrInvalidInput, получено %v", err)
 	}
 	var stored int64
 	var kind string
@@ -73,11 +73,51 @@ func TestDepositCorruptStoredCountRejected(t *testing.T) {
 	).Scan(&stored, &kind); err != nil {
 		t.Fatalf("прочитать ресурс: %v", err)
 	}
-	if stored != math.MaxInt64 || kind != "integer" {
-		t.Fatalf("stored=%d kind=%q, ожидается %d integer", stored, kind, int64(math.MaxInt64))
+	if stored != model.MaxResourceCount || kind != "integer" {
+		t.Fatalf("stored=%d kind=%q, ожидается %d integer", stored, kind, model.MaxResourceCount)
 	}
-	if _, err := resRepo.GetByStockpileAndItem(sp, "minecraft:stick"); err != nil {
+	got, err := resRepo.GetByStockpileAndItem(sp, "minecraft:stick")
+	if err != nil {
 		t.Fatalf("GetByStockpileAndItem: %v", err)
+	}
+	if got.ItemCount != model.MaxResourceCount {
+		t.Fatalf("ItemCount = %d, ожидается %d", got.ItemCount, model.MaxResourceCount)
+	}
+}
+
+func TestCheckRejectsCorruptStoredCount(t *testing.T) {
+	_, _, db := newEnv(t)
+	sp := seedStockpile(t, db)
+	invalid := []struct {
+		item  string
+		count int64
+	}{
+		{"minecraft:negative", -1},
+		{"minecraft:over", model.MaxResourceCount + 1},
+		{"minecraft:maxint64", math.MaxInt64},
+	}
+	for _, tc := range invalid {
+		if _, err := db.Exec(
+			"INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)",
+			sp, tc.item, tc.count,
+		); err == nil {
+			t.Fatalf("вставка %s=%d должна отклоняться CHECK", tc.item, tc.count)
+		}
+	}
+	boundaries := []struct {
+		item  string
+		count int64
+	}{
+		{"minecraft:zero", 0},
+		{"minecraft:max", model.MaxResourceCount},
+	}
+	for _, tc := range boundaries {
+		if _, err := db.Exec(
+			"INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)",
+			sp, tc.item, tc.count,
+		); err != nil {
+			t.Fatalf("вставка %s=%d должна проходить: %v", tc.item, tc.count, err)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -130,6 +131,28 @@ func markTaskDeleted(t *testing.T, db *sql.DB, taskID int64) {
 
 func itoa(id int64) string {
 	return strconv.FormatInt(id, 10)
+}
+
+type fakeParticipantsService struct {
+	count int64
+	is    bool
+	err   error
+}
+
+func (f *fakeParticipantsService) Count(int64) (int64, error) {
+	return f.count, f.err
+}
+
+func (f *fakeParticipantsService) IsParticipant(int64, int64) (bool, error) {
+	return f.is, f.err
+}
+
+func (f *fakeParticipantsService) Join(int64, int64) error {
+	return f.err
+}
+
+func (f *fakeParticipantsService) Leave(int64, int64) error {
+	return f.err
 }
 
 func TestParticipantsCount(t *testing.T) {
@@ -444,6 +467,41 @@ func TestParticipantsLeave(t *testing.T) {
 	})
 }
 
+func TestParticipantsConflict(t *testing.T) {
+	user := authmodel.User{ID: 1, Nickname: "neo"}
+	tests := []struct {
+		name     string
+		method   string
+		target   string
+		withUser bool
+	}{
+		{"количество участников", http.MethodGet, "/api/tasks/1/participants/count", false},
+		{"статус участия", http.MethodGet, "/api/tasks/1/participants/me", true},
+		{"вступление", http.MethodPost, "/api/tasks/1/participants", true},
+		{"выход", http.MethodDelete, "/api/tasks/1/participants", true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := New(nil)
+			ctrl.svc = &fakeParticipantsService{err: fmt.Errorf("%w: detail", partsvc.ErrConflict)}
+			mux := http.NewServeMux()
+			ctrl.Register(mux)
+
+			var rec *httptest.ResponseRecorder
+			if tc.withUser {
+				rec = doAs(t, mux, user, tc.method, tc.target, "")
+			} else {
+				rec = do(t, mux, tc.method, tc.target, "")
+			}
+			if rec.Code != http.StatusConflict {
+				t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+			}
+			assertErrorBody(t, rec, "конфликт при обновлении участников")
+		})
+	}
+}
+
 func TestParticipantsInternalError(t *testing.T) {
 	mux, db := newTestMux(t)
 	if err := db.Close(); err != nil {
@@ -499,6 +557,8 @@ func TestWriteServiceError(t *testing.T) {
 	}{
 		{"не найдено", partsvc.ErrNotFound, http.StatusNotFound, "задача не найдена"},
 		{"невалидный ввод", partsvc.ErrInvalidInput, http.StatusBadRequest, "некорректные данные участника"},
+		{"конфликт", partsvc.ErrConflict, http.StatusConflict, "конфликт при обновлении участников"},
+		{"обёрнутый конфликт", fmt.Errorf("%w: detail", partsvc.ErrConflict), http.StatusConflict, "конфликт при обновлении участников"},
 		{"непредвиденная", errors.New("boom"), http.StatusInternalServerError, "internal error"},
 	}
 

@@ -2,6 +2,10 @@
 
 package main
 
-import "net/http"
+import (
+	"net/http"
 
-func wrapHandler(h http.Handler) http.Handler { return h }
+	"backend/middleware/security"
+)
+
+func wrapHandler(h http.Handler) http.Handler { return security.New(h) }

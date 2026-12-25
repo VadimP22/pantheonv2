@@ -22,21 +22,23 @@ func benchAuthLimiterFixedClock(now time.Time) func() time.Time {
 	}
 }
 
-func benchAuthLimiterFillMap(b *testing.B, l *loginLimiter, baseNow time.Time, nicknameFailures int) {
+func benchAuthLimiterFillMap(b *testing.B, l *loginLimiter, baseNow time.Time, pairFailures int) {
 	b.Helper()
 
+	const ip = "192.0.2.1"
 	for i := 0; i < 510; i++ {
-		l.entries[loginLimiterKey{value: fmt.Sprintf("bg-%d", i)}] = loginLimitEntry{
+		key := pairLimiterKey(ip, normalizeNickname(fmt.Sprintf("bg-%d", i)))
+		l.entries[key] = &loginLimitEntry{
 			failures: 1,
 			resetAt:  baseNow.Add(loginWindow + time.Duration(i)*time.Second),
 		}
 	}
-	l.entries[loginLimiterKey{ip: true, value: "192.0.2.1"}] = loginLimitEntry{
+	l.entries[ipLimiterKey(ip)] = &loginLimitEntry{
 		failures: 1,
 		resetAt:  baseNow.Add(loginWindow),
 	}
-	l.entries[loginLimiterKey{value: "admin"}] = loginLimitEntry{
-		failures: nicknameFailures,
+	l.entries[pairLimiterKey(ip, normalizeNickname("admin"))] = &loginLimitEntry{
+		failures: pairFailures,
 		resetAt:  baseNow.Add(loginWindow),
 	}
 	if len(l.entries) != 512 {
@@ -50,12 +52,14 @@ func benchAuthLimiterFillCapacity(b *testing.B, l *loginLimiter, baseNow time.Ti
 	if l.maxKeys != loginLimiterMaxKeys {
 		b.Fatalf("maxKeys = %d, ожидается %d", l.maxKeys, loginLimiterMaxKeys)
 	}
-	l.entries[loginLimiterKey{ip: true, value: "192.0.2.1"}] = loginLimitEntry{
+	const ip = "192.0.2.1"
+	l.entries[ipLimiterKey(ip)] = &loginLimitEntry{
 		failures: 1,
 		resetAt:  baseNow.Add(2 * loginWindow),
 	}
-	for i := 0; i < 4095; i++ {
-		l.entries[loginLimiterKey{value: fmt.Sprintf("bg-%d", i)}] = loginLimitEntry{
+	for i := 0; i < loginLimiterMaxKeys-1; i++ {
+		key := pairLimiterKey(ip, normalizeNickname(fmt.Sprintf("bg-%d", i)))
+		l.entries[key] = &loginLimitEntry{
 			failures: 1,
 			resetAt:  baseNow.Add(time.Duration(i+1) * time.Second),
 		}
@@ -65,15 +69,19 @@ func benchAuthLimiterFillCapacity(b *testing.B, l *loginLimiter, baseNow time.Ti
 	}
 }
 
-func BenchmarkAuthLimiterRecordFailure(b *testing.B) {
+func BenchmarkAuthLimiterReserveRelease(b *testing.B) {
 	baseNow := benchAuthLimiterBaseNow()
-	l := newLoginLimiter(5, 20, loginWindow, benchAuthLimiterFixedClock(baseNow))
+	l := newLoginLimiter(loginMaxPair, loginMaxIP, loginWindow, benchAuthLimiterFixedClock(baseNow))
 	benchAuthLimiterFillMap(b, l, baseNow, 1)
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		l.recordFailure("192.0.2.1", "admin")
+		reservation, retry, blocked := l.reserve("192.0.2.1", "admin")
+		if blocked || retry != 0 {
+			b.Fatalf("reserve = (%v, %v), ожидается (0, false)", retry, blocked)
+		}
+		l.release(reservation)
 		if len(l.entries) != 512 {
 			b.Fatalf("записей лимитера = %d, ожидается 512", len(l.entries))
 		}
@@ -84,7 +92,7 @@ func BenchmarkAuthLimiterRecordFailure(b *testing.B) {
 func BenchmarkAuthLimiterRetryAfter(b *testing.B) {
 	b.Run("разрешено", func(b *testing.B) {
 		baseNow := benchAuthLimiterBaseNow()
-		l := newLoginLimiter(5, 20, loginWindow, benchAuthLimiterFixedClock(baseNow))
+		l := newLoginLimiter(loginMaxPair, loginMaxIP, loginWindow, benchAuthLimiterFixedClock(baseNow))
 		benchAuthLimiterFillMap(b, l, baseNow, 1)
 
 		b.ReportAllocs()
@@ -101,8 +109,8 @@ func BenchmarkAuthLimiterRetryAfter(b *testing.B) {
 
 	b.Run("заблокировано", func(b *testing.B) {
 		baseNow := benchAuthLimiterBaseNow()
-		l := newLoginLimiter(5, 20, loginWindow, benchAuthLimiterFixedClock(baseNow))
-		benchAuthLimiterFillMap(b, l, baseNow, 5)
+		l := newLoginLimiter(loginMaxPair, loginMaxIP, loginWindow, benchAuthLimiterFixedClock(baseNow))
+		benchAuthLimiterFillMap(b, l, baseNow, loginMaxPair)
 
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -119,17 +127,23 @@ func BenchmarkAuthLimiterRetryAfter(b *testing.B) {
 
 func BenchmarkAuthLimiterEviction(b *testing.B) {
 	baseNow := benchAuthLimiterBaseNow()
-	l := newLoginLimiter(5, 20, loginWindow, benchAuthLimiterFixedClock(baseNow))
+	l := newLoginLimiter(loginMaxPair, loginMaxIP, loginWindow, benchAuthLimiterFixedClock(baseNow))
 	benchAuthLimiterFillCapacity(b, l, baseNow)
 	nicknames := make([]string, b.N)
+	ips := make([]string, b.N)
 	for i := 0; i < b.N; i++ {
 		nicknames[i] = fmt.Sprintf("evict-%d", i+1)
+		ips[i] = fmt.Sprintf("192.0.2.%d", i+2)
 	}
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		l.recordFailure("192.0.2.1", nicknames[i])
+		reservation, retry, blocked := l.reserve(ips[i], nicknames[i])
+		if blocked || retry != 0 {
+			b.Fatalf("reserve = (%v, %v), ожидается (0, false)", retry, blocked)
+		}
+		l.fail(reservation)
 		if len(l.entries) != loginLimiterMaxKeys {
 			b.Fatalf("записей лимитера = %d, ожидается %d", len(l.entries), loginLimiterMaxKeys)
 		}

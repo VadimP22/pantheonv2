@@ -280,9 +280,8 @@ func TestConcurrentStockpileDeleteWithResourceWritesFileDB(t *testing.T) {
 			defer wg.Done()
 			<-start
 			for j := 0; j < loops; j++ {
-				if _, err := resSvcs[i%handles].Deposit(sp, "minecraft:stick", 1); err != nil &&
-					!errors.Is(err, ErrNotFound) && !errors.Is(err, ErrInvalidInput) {
-					errs <- err
+				if _, err := resSvcs[i%handles].Deposit(sp, "minecraft:stick", 1); err != nil {
+					errs <- fmt.Errorf("Deposit: %w", err)
 				}
 			}
 		}(i)
@@ -292,8 +291,8 @@ func TestConcurrentStockpileDeleteWithResourceWritesFileDB(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			if err := spSvcs[i].Delete(sp); err != nil {
-				errs <- err
+			if err := spSvcs[i].Delete(sp); !errors.Is(err, svcstockpiles.ErrConflict) {
+				errs <- fmt.Errorf("Delete: ожидалась ErrConflict, получено %v", err)
 			}
 		}(i)
 	}
@@ -305,17 +304,21 @@ func TestConcurrentStockpileDeleteWithResourceWritesFileDB(t *testing.T) {
 	}
 
 	var spRows, resourceRows int
+	var resourceCount int64
 	var stockpileID sql.NullInt64
 	if err := admin.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", sp).Scan(&spRows); err != nil {
 		t.Fatalf("посчитать склады: %v", err)
 	}
-	if err := admin.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", sp).Scan(&resourceRows); err != nil {
-		t.Fatalf("посчитать ресурсы: %v", err)
+	if err := admin.QueryRow(
+		"SELECT COUNT(*), COALESCE(SUM(item_count), 0) FROM stockpile_resources WHERE stockpile_id = ? AND item_id = ?",
+		sp, "minecraft:stick",
+	).Scan(&resourceRows, &resourceCount); err != nil {
+		t.Fatalf("прочитать ресурсы: %v", err)
 	}
 	if err := admin.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
 		t.Fatalf("прочитать задачу: %v", err)
 	}
-	if spRows != 0 || resourceRows != 0 || stockpileID.Valid {
-		t.Fatalf("после удаления spRows=%d resourceRows=%d taskStockpile=%v", spRows, resourceRows, stockpileID)
+	if spRows != 1 || resourceRows != 1 || resourceCount != 140 || !stockpileID.Valid || stockpileID.Int64 != sp {
+		t.Fatalf("spRows=%d resourceRows=%d resourceCount=%d taskStockpile=%v", spRows, resourceRows, resourceCount, stockpileID)
 	}
 }

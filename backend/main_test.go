@@ -890,3 +890,175 @@ func TestMigrateDatabaseRejectsDirtySchema(t *testing.T) {
 		t.Fatal("флаг dirty сброшен после ошибки")
 	}
 }
+
+func doWrappedReq(t *testing.T, h http.Handler, method, target, body string, cookie *http.Cookie, headers map[string][]string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	for name, values := range headers {
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func assertWrappedSecurityHeaders(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+
+	want := map[string]string{
+		"X-Content-Type-Options":  "nosniff",
+		"X-Frame-Options":         "DENY",
+		"Content-Security-Policy": "frame-ancestors 'none'",
+		"Referrer-Policy":         "no-referrer",
+		"Cache-Control":           "no-store",
+	}
+	for name, value := range want {
+		if got := rec.Header().Get(name); got != value {
+			t.Fatalf("заголовок %s = %q, ожидается %q", name, got, value)
+		}
+	}
+}
+
+func assertWrappedRejected(t *testing.T, rec *httptest.ResponseRecorder, status int, message string) {
+	t.Helper()
+
+	if rec.Code != status {
+		t.Fatalf("статус = %d, ожидается %d (тело %q)", rec.Code, status, rec.Body.String())
+	}
+	assertWrappedSecurityHeaders(t, rec)
+	if !strings.Contains(rec.Body.String(), message) {
+		t.Fatalf("тело %q не содержит %q", rec.Body.String(), message)
+	}
+}
+
+func wrappedSessionCookie(t *testing.T, h http.Handler) *http.Cookie {
+	t.Helper()
+
+	rec := doWrappedReq(t, h, http.MethodPost, "/api/auth/login",
+		`{"nickname":"admin","password":"s3cret"}`,
+		nil,
+		map[string][]string{"Content-Type": {"application/json"}},
+	)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("логин: статус %d, ожидается %d (тело %q)", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	assertWrappedSecurityHeaders(t, rec)
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == lib.SessionCookieName {
+			return c
+		}
+	}
+	t.Fatalf("cookie %q не найдена в Set-Cookie", lib.SessionCookieName)
+	return nil
+}
+
+func TestWrapHandlerIntegrationSecurity(t *testing.T) {
+	db := testdb.New(t)
+	seedAdmin(t, db)
+	h := wrapHandler(buildHandler(db, t.TempDir()))
+
+	cookie := wrappedSessionCookie(t, h)
+
+	t.Run("логин без Content-Type отклоняется", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodPost, "/api/auth/login", `{}`, nil, nil)
+		assertWrappedRejected(t, rec, http.StatusUnsupportedMediaType, "требуется Content-Type application/json")
+	})
+
+	t.Run("логин с плохим Origin отклоняется", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodPost, "/api/auth/login",
+			`{"nickname":"admin","password":"s3cret"}`,
+			nil,
+			map[string][]string{
+				"Content-Type": {"application/json"},
+				"Origin":       {"https://evil.example"},
+			},
+		)
+		assertWrappedRejected(t, rec, http.StatusForbidden, "недопустимый источник запроса")
+	})
+
+	t.Run("логин с валидным Origin проходит", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodPost, "/api/auth/login",
+			`{"nickname":"admin","password":"s3cret"}`,
+			nil,
+			map[string][]string{
+				"Content-Type": {"application/json"},
+				"Origin":       {"http://example.com"},
+			},
+		)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d (тело %q)", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		assertWrappedSecurityHeaders(t, rec)
+	})
+
+	t.Run("GET /api/tasks с сессией", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodGet, "/api/tasks", "", cookie, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d (тело %q)", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		assertWrappedSecurityHeaders(t, rec)
+	})
+
+	t.Run("GET /api/tasks без сессии", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodGet, "/api/tasks", "", nil, nil)
+		if !guardUnauthorized(rec) {
+			t.Fatalf("ожидался 401 guard, получено %d %q", rec.Code, rec.Body.String())
+		}
+		assertWrappedSecurityHeaders(t, rec)
+	})
+
+	t.Run("POST /api/tasks с плохим Origin до guard", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodPost, "/api/tasks", "{}", nil, map[string][]string{
+			"Content-Type": {"application/json"},
+			"Origin":       {"https://evil.example"},
+		})
+		assertWrappedRejected(t, rec, http.StatusForbidden, "недопустимый источник запроса")
+	})
+
+	t.Run("POST /api/tasks с cross-site до guard", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodPost, "/api/tasks", "{}", nil, map[string][]string{
+			"Content-Type":   {"application/json"},
+			"Sec-Fetch-Site": {"cross-site"},
+		})
+		assertWrappedRejected(t, rec, http.StatusForbidden, "недопустимый источник запроса")
+	})
+
+	t.Run("logout без тела и Content-Type", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodPost, "/api/auth/logout", "", nil, nil)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("статус = %d, ожидается %d (тело %q)", rec.Code, http.StatusNoContent, rec.Body.String())
+		}
+		assertWrappedSecurityHeaders(t, rec)
+	})
+
+	t.Run("logout с плохим Origin", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodPost, "/api/auth/logout", "", nil, map[string][]string{
+			"Origin": {"https://evil.example"},
+		})
+		assertWrappedRejected(t, rec, http.StatusForbidden, "недопустимый источник запроса")
+	})
+
+	t.Run("DELETE без тела доходит до guard без 415", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodDelete, "/api/tasks/1", "", nil, nil)
+		if !guardUnauthorized(rec) {
+			t.Fatalf("ожидался 401 guard, получено %d %q", rec.Code, rec.Body.String())
+		}
+		assertWrappedSecurityHeaders(t, rec)
+	})
+
+	t.Run("OPTIONS /api/tasks не проверяется", func(t *testing.T) {
+		rec := doWrappedReq(t, h, http.MethodOptions, "/api/tasks", "", nil, map[string][]string{
+			"Origin": {"https://evil.example"},
+		})
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusMethodNotAllowed)
+		}
+		assertWrappedSecurityHeaders(t, rec)
+	})
+}

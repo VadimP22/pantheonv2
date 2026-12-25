@@ -36,6 +36,11 @@ func (f *benchProjectsFakeService) Count(query string) (int64, error) {
 	return f.total, nil
 }
 
+func (f *benchProjectsFakeService) ListPagedWithTotal(limit, offset int, query string) ([]*model.Project, int64, error) {
+	items, err := f.ListPaged(limit, offset, query)
+	return items, f.total, err
+}
+
 func (f *benchProjectsFakeService) CreateWithVersion(in model.CreateProjectInput) (model.Project, string, error) {
 	return model.Project{
 		ID:          int64(len(f.projects) + 1),

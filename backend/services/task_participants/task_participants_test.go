@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"backend/internal/testdb"
+	model "backend/model/task_participants"
 	participantsrepo "backend/repository/task_participants"
 )
 
@@ -356,7 +357,65 @@ func TestRepositoryErrorsPassThrough(t *testing.T) {
 			if err == nil {
 				t.Fatal("ожидалась ошибка репозитория")
 			}
-			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidInput) {
+			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidInput) || errors.Is(err, ErrConflict) {
+				t.Fatalf("err = %v, не ожидалась sentinel-ошибка сервиса", err)
+			}
+		})
+	}
+}
+
+type fakeParticipantsRepository struct {
+	n   int64
+	ok  bool
+	err error
+}
+
+func (f *fakeParticipantsRepository) CountByTask(int64) (int64, error) {
+	return f.n, f.err
+}
+
+func (f *fakeParticipantsRepository) IsParticipant(int64, int64) (bool, error) {
+	return f.ok, f.err
+}
+
+func (f *fakeParticipantsRepository) Add(model.Participant) error {
+	return f.err
+}
+
+func (f *fakeParticipantsRepository) Remove(int64, int64) error {
+	return f.err
+}
+
+func TestConflictMapping(t *testing.T) {
+	calls := []struct {
+		name string
+		call func(*TaskParticipantsService) error
+	}{
+		{"Count", func(s *TaskParticipantsService) error { _, err := s.Count(1); return err }},
+		{"IsParticipant", func(s *TaskParticipantsService) error { _, err := s.IsParticipant(1, 1); return err }},
+		{"Join", func(s *TaskParticipantsService) error { return s.Join(1, 1) }},
+		{"Leave", func(s *TaskParticipantsService) error { return s.Leave(1, 1) }},
+	}
+
+	for _, tc := range calls {
+		t.Run(tc.name+": конфликт", func(t *testing.T) {
+			svc := &TaskParticipantsService{repo: &fakeParticipantsRepository{
+				err: fmt.Errorf("repo: %w", participantsrepo.ErrConflict),
+			}}
+			err := tc.call(svc)
+			if !errors.Is(err, ErrConflict) || !errors.Is(err, participantsrepo.ErrConflict) {
+				t.Fatalf("err = %v, ожидаются ErrConflict и ErrConflict репозитория", err)
+			}
+		})
+
+		t.Run(tc.name+": внутренняя ошибка", func(t *testing.T) {
+			boom := errors.New("boom")
+			svc := &TaskParticipantsService{repo: &fakeParticipantsRepository{err: boom}}
+			err := tc.call(svc)
+			if !errors.Is(err, boom) {
+				t.Fatalf("err = %v, ожидается исходная ошибка", err)
+			}
+			if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidInput) {
 				t.Fatalf("err = %v, не ожидалась sentinel-ошибка сервиса", err)
 			}
 		})

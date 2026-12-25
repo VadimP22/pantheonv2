@@ -461,6 +461,37 @@ func TestTasksCreate(t *testing.T) {
 		}
 	})
 
+	t.Run("checkbox с неизвестным item_id", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		insertItem(t, db, "minecraft:stick", "Палка")
+
+		rec := do(t, mux, http.MethodPost, "/api/tasks",
+			`{"name":"Чек","is_checkbox":true,"icon_item_name":"minecraft:stick","item_id":"minecraft:unknown"}`)
+		requireErrorResponse(t, rec, http.StatusBadRequest, "Некорректные данные задачи")
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM tasks").Scan(&count); err != nil {
+			t.Fatalf("посчитать задачи: %v", err)
+		}
+		if count != 0 {
+			t.Fatalf("задач = %d, ожидается 0", count)
+		}
+	})
+
+	t.Run("checkbox с известным item_id", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		insertItem(t, db, "minecraft:stick", "Палка")
+
+		rec := do(t, mux, http.MethodPost, "/api/tasks",
+			`{"name":"Чек","is_checkbox":true,"icon_item_name":"minecraft:stick","item_id":"minecraft:stick"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusCreated)
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if !got.IsCheckbox || got.ItemID != "minecraft:stick" {
+			t.Fatalf("ответ = %+v, ожидаются checkbox и item_id=minecraft:stick", got)
+		}
+	})
+
 	t.Run("ресурсная", func(t *testing.T) {
 		mux, db := newTestMux(t)
 		insertItem(t, db, "minecraft:stone", "Камень")
@@ -618,6 +649,63 @@ func TestTasksUpdate(t *testing.T) {
 		got := decode[dto.TaskDTO](t, rec)
 		if got.IsCheckbox || got.ItemID != "minecraft:stone" || got.IconItemName != "minecraft:stone" {
 			t.Fatalf("ответ = %+v, поля resource должны сохраниться", got)
+		}
+	})
+
+	t.Run("checkbox с неизвестным сохранённым item_id не переходит в ресурсную", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		insertItem(t, db, "minecraft:stick", "Палка")
+		stockID := insertStockpile(t, db)
+		res, err := db.Exec(
+			`INSERT INTO tasks (name, icon_item_name, is_checkbox, done, item_id, item_count, target_item_count, deleted)
+			 VALUES ('legacy', 'minecraft:stick', 1, 0, 'minecraft:unknown', 0, 0, 0)`,
+		)
+		if err != nil {
+			t.Fatalf("засеять checkbox: %v", err)
+		}
+		taskID, err := res.LastInsertId()
+		if err != nil {
+			t.Fatalf("id checkbox: %v", err)
+		}
+
+		rec := do(t, mux, http.MethodPut, "/api/tasks/"+itoa(taskID),
+			`{"is_checkbox":false,"stockpile_id":`+itoa(stockID)+`}`)
+		requireErrorResponse(t, rec, http.StatusBadRequest, "Некорректные данные задачи")
+		var isCheckbox int
+		var itemID string
+		var storedStockpile sql.NullInt64
+		if err := db.QueryRow(
+			"SELECT is_checkbox, item_id, stockpile_id FROM tasks WHERE id = ?", taskID,
+		).Scan(&isCheckbox, &itemID, &storedStockpile); err != nil {
+			t.Fatalf("прочитать задачу: %v", err)
+		}
+		if isCheckbox != 1 || itemID != "minecraft:unknown" || storedStockpile.Valid {
+			t.Fatalf("после ошибки is_checkbox=%d item_id=%q stockpile=%v", isCheckbox, itemID, storedStockpile)
+		}
+	})
+
+	t.Run("переход checkbox в ресурсную", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		insertItem(t, db, "minecraft:stick", "Палка")
+		rec := do(t, mux, http.MethodPost, "/api/tasks",
+			`{"name":"Чек","is_checkbox":true,"icon_item_name":"minecraft:stick","item_id":"minecraft:stick"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("создать checkbox: статус %d", rec.Code)
+		}
+		taskID := decode[dto.TaskDTO](t, rec).ID
+		stockID := insertStockpile(t, db)
+
+		rec = do(t, mux, http.MethodPut, "/api/tasks/"+itoa(taskID),
+			`{"is_checkbox":false,"stockpile_id":`+itoa(stockID)+`}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		got := decode[dto.TaskDTO](t, rec)
+		if got.IsCheckbox || got.ItemID != "minecraft:stick" || got.IconItemName != "minecraft:stick" {
+			t.Fatalf("ответ = %+v, ожидаются resource, item_id и синхронизированная иконка", got)
+		}
+		if got.StockpileID == nil || *got.StockpileID != stockID {
+			t.Fatalf("stockpile_id = %v, ожидается %d", got.StockpileID, stockID)
 		}
 	})
 }

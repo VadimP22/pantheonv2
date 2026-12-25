@@ -248,20 +248,18 @@ func TestProjectsGetByID(t *testing.T) {
 }
 
 type fakeProjectsService struct {
-	projects       []*model.Project
-	countErr       error
-	listPagedCalls int
-	countCalls     int
+	projects           []*model.Project
+	total              int64
+	listWithTotalErr   error
+	listWithTotalCalls int
 }
 
-func (f *fakeProjectsService) ListPaged(int, int, string) ([]*model.Project, error) {
-	f.listPagedCalls++
-	return f.projects, nil
-}
-
-func (f *fakeProjectsService) Count(string) (int64, error) {
-	f.countCalls++
-	return 0, f.countErr
+func (f *fakeProjectsService) ListPagedWithTotal(int, int, string) ([]*model.Project, int64, error) {
+	f.listWithTotalCalls++
+	if f.listWithTotalErr != nil {
+		return nil, 0, f.listWithTotalErr
+	}
+	return f.projects, f.total, nil
 }
 
 func (f *fakeProjectsService) CreateWithVersion(model.CreateProjectInput) (model.Project, string, error) {
@@ -276,10 +274,10 @@ func (f *fakeProjectsService) Save(int64, model.UpdateProjectInput, *[]int64, *s
 	return model.Project{}, "", errors.New("unexpected save")
 }
 
-func TestProjectsCountError(t *testing.T) {
+func TestProjectsListWithTotalError(t *testing.T) {
 	fake := &fakeProjectsService{
-		projects: []*model.Project{{ID: 1, Name: "Проект"}},
-		countErr: errors.New("SQLITE error: boom"),
+		projects:         []*model.Project{{ID: 1, Name: "Проект"}},
+		listWithTotalErr: errors.New("SQLITE error: boom"),
 	}
 	ctrl := &ProjectsController{svc: fake}
 	mux := http.NewServeMux()
@@ -299,8 +297,26 @@ func TestProjectsCountError(t *testing.T) {
 			t.Fatalf("в теле найдено %q: %q", forbidden, raw)
 		}
 	}
-	if fake.listPagedCalls != 1 || fake.countCalls != 1 {
-		t.Fatalf("ListPaged=%d Count=%d, ожидается 1 и 1", fake.listPagedCalls, fake.countCalls)
+	if fake.listWithTotalCalls != 1 {
+		t.Fatalf("ListPagedWithTotal вызван %d раз, ожидается 1", fake.listWithTotalCalls)
+	}
+}
+
+func TestProjectsListConflict(t *testing.T) {
+	fake := &fakeProjectsService{
+		listWithTotalErr: fmt.Errorf("%w: detail", svc.ErrConflict),
+	}
+	ctrl := &ProjectsController{svc: fake}
+	mux := http.NewServeMux()
+	ctrl.Register(mux)
+
+	rec := do(t, mux, http.MethodGet, "/api/projects", "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+	}
+	assertErrorBody(t, rec, "конфликт версий проекта")
+	if fake.listWithTotalCalls != 1 {
+		t.Fatalf("ListPagedWithTotal вызван %d раз, ожидается 1", fake.listWithTotalCalls)
 	}
 }
 

@@ -1,9 +1,13 @@
 package auth
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +18,23 @@ import (
 	model "backend/model/auth"
 	repo "backend/repository/auth"
 )
+
+func validTestToken() string {
+	raw := make([]byte, sessionTokenBytes)
+	for i := range raw {
+		raw[i] = byte(i + 1)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func mustHashToken(t *testing.T, token string) string {
+	t.Helper()
+	hash, ok := hashToken(token)
+	if !ok {
+		t.Fatalf("hashToken(%q): ожидался валидный токен", token)
+	}
+	return hash
+}
 
 func newEnv(t *testing.T) (*AuthService, *repo.AuthRepository, *sql.DB) {
 	t.Helper()
@@ -95,8 +116,11 @@ func TestLoginMe(t *testing.T) {
 			if user.Nickname != "neo" {
 				t.Fatalf("Nickname = %q, ожидается neo", user.Nickname)
 			}
-			if token == "" {
-				t.Fatal("токен пустой")
+			if len(token) != sessionTokenEncodedLen {
+				t.Fatalf("длина токена = %d, ожидается %d", len(token), sessionTokenEncodedLen)
+			}
+			if _, ok := hashToken(token); !ok {
+				t.Fatalf("токен %q не прошёл строгую проверку", token)
 			}
 
 			diff := expires.Sub(before)
@@ -126,6 +150,78 @@ func TestMeUnauthorized(t *testing.T) {
 	}
 }
 
+func malformedTokens() map[string]string {
+	valid := validTestToken()
+	return map[string]string{
+		"пустой":              "",
+		"короткий":            "short",
+		"длина 42":            valid[:42],
+		"длина 44":            valid + "A",
+		"недопустимый символ": strings.Repeat("!", 43),
+		"паддинг":             valid[:42] + "=",
+		"чрезмерно длинный":   strings.Repeat("A", 5000),
+	}
+}
+
+func TestMeRejectsMalformedTokenWithoutRepository(t *testing.T) {
+	for name, token := range malformedTokens() {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeAuthRepository{
+				getSessionUser:    &model.User{ID: 1, Nickname: "neo"},
+				getSessionExpires: time.Now().UTC().Add(time.Hour),
+			}
+			svc := &AuthService{repo: fake}
+
+			if _, err := svc.Me(token); !errors.Is(err, ErrUnauthorized) {
+				t.Fatalf("Me(%q): err = %v, ожидается ErrUnauthorized", token, err)
+			}
+			if fake.getSessionCalls != 0 || fake.deleteOrphanCalls != 0 || fake.deleteExpiredCalls != 0 {
+				t.Fatalf("репозиторий вызван: get=%d orphan=%d expired=%d",
+					fake.getSessionCalls, fake.deleteOrphanCalls, fake.deleteExpiredCalls)
+			}
+		})
+	}
+}
+
+func TestLogoutMalformedTokenIsNoop(t *testing.T) {
+	for name, token := range malformedTokens() {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeAuthRepository{deleteSessionErr: errors.New("boom")}
+			svc := &AuthService{repo: fake}
+
+			if err := svc.Logout(token); err != nil {
+				t.Fatalf("Logout(%q): err = %v, ожидается nil", token, err)
+			}
+			if fake.deleteSessionCalls != 0 {
+				t.Fatalf("DeleteSession вызван %d раз, ожидается 0", fake.deleteSessionCalls)
+			}
+		})
+	}
+}
+
+func TestHashTokenStrict(t *testing.T) {
+	token := validTestToken()
+	raw, ok := decodeSessionToken(token)
+	if !ok {
+		t.Fatalf("валидный тестовый токен отклонён: %q", token)
+	}
+	sum := sha256.Sum256(raw)
+	want := hex.EncodeToString(sum[:])
+
+	got, ok := hashToken(token)
+	if !ok || got != want {
+		t.Fatalf("hashToken(valid) = (%q, %v), ожидается (%q, true)", got, ok, want)
+	}
+
+	for name, malformed := range malformedTokens() {
+		t.Run(name, func(t *testing.T) {
+			if got, ok := hashToken(malformed); ok || got != "" {
+				t.Fatalf("hashToken(%q) = (%q, %v), ожидается (\"\", false)", malformed, got, ok)
+			}
+		})
+	}
+}
+
 func TestMeExpiredDeletesSession(t *testing.T) {
 	svc, r, db := newEnv(t)
 	seedUser(t, r, "neo", "secret")
@@ -136,7 +232,7 @@ func TestMeExpiredDeletesSession(t *testing.T) {
 	}
 
 	past := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	if _, err := db.Exec("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", past, hashToken(token)); err != nil {
+	if _, err := db.Exec("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", past, mustHashToken(t, token)); err != nil {
 		t.Fatalf("просрочить сессию: %v", err)
 	}
 
@@ -192,6 +288,7 @@ type fakeAuthRepository struct {
 	getUserErr                 error
 	createSessionErr           error
 	createSessionCalls         int
+	getSessionCalls            int
 	getSessionUser             *model.User
 	getSessionExpires          time.Time
 	getSessionErr              error
@@ -222,6 +319,7 @@ func (f *fakeAuthRepository) CreateSession(string, int64, time.Time, time.Time) 
 }
 
 func (f *fakeAuthRepository) GetUserBySessionHash(string) (*model.User, time.Time, error) {
+	f.getSessionCalls++
 	if f.getSessionErr != nil {
 		return nil, time.Time{}, f.getSessionErr
 	}
@@ -326,12 +424,15 @@ func TestMeValidReadOnly(t *testing.T) {
 	}
 	svc := &AuthService{repo: fake}
 
-	user, err := svc.Me("token")
+	user, err := svc.Me(validTestToken())
 	if err != nil {
 		t.Fatalf("Me: %v", err)
 	}
 	if user.Nickname != "neo" {
 		t.Fatalf("Nickname = %q, ожидается neo", user.Nickname)
+	}
+	if fake.getSessionCalls != 1 {
+		t.Fatalf("GetUserBySessionHash вызван %d раз, ожидается 1", fake.getSessionCalls)
 	}
 	if fake.deleteExpiredCalls != 0 || fake.deleteOrphanCalls != 0 {
 		t.Fatalf("cleanup вызван: expired=%d orphan=%d", fake.deleteExpiredCalls, fake.deleteOrphanCalls)
@@ -346,7 +447,7 @@ func TestMeExpiredIdempotent(t *testing.T) {
 		t.Fatalf("Login: %v", err)
 	}
 	past := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	if _, err := db.Exec("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", past, hashToken(token)); err != nil {
+	if _, err := db.Exec("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", past, mustHashToken(t, token)); err != nil {
 		t.Fatalf("просрочить сессию: %v", err)
 	}
 
@@ -395,7 +496,7 @@ func TestMeUnknownTokenDoesNotWrite(t *testing.T) {
 	if _, err := db.Exec("PRAGMA query_only = ON"); err != nil {
 		t.Fatalf("включить query_only: %v", err)
 	}
-	if _, err := svc.Me("bogus-token"); !errors.Is(err, ErrUnauthorized) {
+	if _, err := svc.Me(validTestToken()); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("Me неизвестного токена: err = %v, ожидается ErrUnauthorized", err)
 	}
 	if _, err := db.Exec("PRAGMA query_only = OFF"); err != nil {
@@ -417,7 +518,7 @@ func TestMeExpiredConcurrentWithLogout(t *testing.T) {
 		t.Fatalf("Login: %v", err)
 	}
 	past := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
-	if _, err := db.Exec("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", past, hashToken(token)); err != nil {
+	if _, err := db.Exec("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", past, mustHashToken(t, token)); err != nil {
 		t.Fatalf("просрочить сессию: %v", err)
 	}
 
@@ -459,8 +560,11 @@ func TestMeUnknownTokenCleanupFailureStillUnauthorized(t *testing.T) {
 	}
 	svc := &AuthService{repo: fake}
 
-	if _, err := svc.Me("token"); !errors.Is(err, ErrUnauthorized) {
+	if _, err := svc.Me(validTestToken()); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("Me: err = %v, ожидается ErrUnauthorized", err)
+	}
+	if fake.getSessionCalls != 1 {
+		t.Fatalf("GetUserBySessionHash вызван %d раз, ожидается 1", fake.getSessionCalls)
 	}
 	if fake.deleteOrphanCalls != 1 {
 		t.Fatalf("DeleteOrphanSession вызван %d раз, ожидается 1", fake.deleteOrphanCalls)
@@ -475,9 +579,12 @@ func TestMeExpiredCleanupErrorStillReturned(t *testing.T) {
 	}
 	svc := &AuthService{repo: fake}
 
-	_, err := svc.Me("token")
+	_, err := svc.Me(validTestToken())
 	if err == nil || errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("Me: err = %v, ожидается ошибка очистки", err)
+	}
+	if fake.getSessionCalls != 1 {
+		t.Fatalf("GetUserBySessionHash вызван %d раз, ожидается 1", fake.getSessionCalls)
 	}
 	if fake.deleteExpiredCalls != 1 {
 		t.Fatalf("DeleteExpiredSession вызван %d раз, ожидается 1", fake.deleteExpiredCalls)
@@ -680,7 +787,7 @@ func TestMeRepositoryError(t *testing.T) {
 	fake := &fakeAuthRepository{getSessionErr: repoErr}
 	svc := &AuthService{repo: fake}
 
-	user, err := svc.Me("token")
+	user, err := svc.Me(validTestToken())
 	if !errors.Is(err, repoErr) {
 		t.Fatalf("Me: err = %v, ожидается ошибка репозитория", err)
 	}
@@ -689,6 +796,9 @@ func TestMeRepositoryError(t *testing.T) {
 	}
 	if user != (model.User{}) {
 		t.Fatalf("Me вернул user=%+v, ожидается нулевой пользователь", user)
+	}
+	if fake.getSessionCalls != 1 {
+		t.Fatalf("GetUserBySessionHash вызван %d раз, ожидается 1", fake.getSessionCalls)
 	}
 	if fake.deleteOrphanCalls != 0 || fake.deleteExpiredCalls != 0 {
 		t.Fatalf("очистка вызвана при ошибке репозитория: orphan=%d expired=%d", fake.deleteOrphanCalls, fake.deleteExpiredCalls)
@@ -700,7 +810,7 @@ func TestLogoutRepositoryError(t *testing.T) {
 	fake := &fakeAuthRepository{deleteSessionErr: repoErr}
 	svc := &AuthService{repo: fake}
 
-	err := svc.Logout("token")
+	err := svc.Logout(validTestToken())
 	if !errors.Is(err, repoErr) {
 		t.Fatalf("Logout: err = %v, ожидается ошибка репозитория", err)
 	}

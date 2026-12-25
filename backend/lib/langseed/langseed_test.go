@@ -2,6 +2,8 @@ package langseed
 
 import (
 	"encoding/json"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -135,6 +137,36 @@ func TestPrepareEntriesMatchesRUJSON(t *testing.T) {
 	}
 	if itemCount != 577 || blockCount != 1300 {
 		t.Fatalf("item=%d block=%d, ожидается 577 и 1300", itemCount, blockCount)
+	}
+	if len(entries) != itemCount+blockCount {
+		t.Fatalf("len(entries) = %d, ожидается %d", len(entries), itemCount+blockCount)
+	}
+	if !sort.SliceIsSorted(entries[:itemCount], func(i, j int) bool {
+		return entries[i].itemID < entries[j].itemID
+	}) {
+		t.Fatal("item-записи не отсортированы по itemID")
+	}
+	blocks := entries[itemCount:]
+	if !sort.SliceIsSorted(blocks, func(i, j int) bool {
+		return blocks[i].itemID < blocks[j].itemID
+	}) {
+		t.Fatal("block-записи не отсортированы по itemID")
+	}
+	repeated, err := prepareEntries()
+	if err != nil {
+		t.Fatalf("повторный prepareEntries: %v", err)
+	}
+	if !slices.Equal(entries, repeated) {
+		t.Fatal("повторный prepareEntries вернул другой порядок")
+	}
+	var wheatNames []string
+	for _, entry := range entries {
+		if entry.itemID == "minecraft:wheat" {
+			wheatNames = append(wheatNames, entry.name)
+		}
+	}
+	if len(wheatNames) != 2 || wheatNames[0] != "Пшеница" || wheatNames[1] != "Ростки пшеницы" {
+		t.Fatalf("записи minecraft:wheat = %v, ожидается [Пшеница Ростки пшеницы]", wheatNames)
 	}
 
 	expected := make(map[string]string, len(entries))
@@ -313,6 +345,22 @@ func TestPrepareEntriesFilteringAndPrecedence(t *testing.T) {
 	if len(entries) != 4 {
 		t.Fatalf("len(entries) = %d, ожидается 4: %+v", len(entries), entries)
 	}
+	wantOrder := []seedEntry{
+		{itemID: "minecraft:slash/name", name: "Слэш"},
+		{itemID: "minecraft:test_item", name: "Предмет"},
+		{itemID: "minecraft:block_only", name: "Блок только"},
+		{itemID: "minecraft:test_item", name: "Блок"},
+	}
+	if !slices.Equal(entries, wantOrder) {
+		t.Fatalf("entries = %+v, ожидается %+v", entries, wantOrder)
+	}
+	repeated, err := prepareEntries()
+	if err != nil {
+		t.Fatalf("повторный prepareEntries: %v", err)
+	}
+	if !slices.Equal(entries, repeated) {
+		t.Fatalf("повторный prepareEntries = %+v, ожидается %+v", repeated, wantOrder)
+	}
 	testItemNames := make([]string, 0, 2)
 	for _, entry := range entries {
 		if entry.itemID == "minecraft:test_item" {
@@ -475,6 +523,68 @@ func TestPrepareEntries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPrepareEntriesDeterministicOrder(t *testing.T) {
+	original := ruJSON
+	t.Cleanup(func() {
+		ruJSON = original
+	})
+
+	ids := []string{
+		"alpha", "beta", "delta", "epsilon", "eta", "gamma",
+		"iota", "kappa", "lambda", "shared", "theta", "zeta",
+	}
+	fixture := make(map[string]string, len(ids)*2+4)
+	for _, id := range ids {
+		fixture["item.minecraft."+id] = "Предмет " + id
+		fixture["block.minecraft."+id] = "Блок " + id
+	}
+	fixture["item.minecraft.Empty"] = "Регистр"
+	fixture["block.minecraft.bad-name"] = "Дефис"
+	fixture["item.minecraft.blank"] = ""
+	fixture["other.key"] = "Другое"
+
+	raw, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatalf("собрать fixture: %v", err)
+	}
+	ruJSON = raw
+
+	want := make([]seedEntry, 0, len(ids)*2)
+	for _, id := range ids {
+		want = append(want, seedEntry{itemID: "minecraft:" + id, name: "Предмет " + id})
+	}
+	for _, id := range ids {
+		want = append(want, seedEntry{itemID: "minecraft:" + id, name: "Блок " + id})
+	}
+
+	entries, err := prepareEntries()
+	if err != nil {
+		t.Fatalf("prepareEntries: %v", err)
+	}
+	if !slices.Equal(entries, want) {
+		t.Fatalf("entries = %+v, ожидается %+v", entries, want)
+	}
+	for i := 0; i < len(ids); i++ {
+		if !strings.HasPrefix(entries[i].name, "Предмет ") {
+			t.Fatalf("запись %d = %+v, ожидается item-запись", i, entries[i])
+		}
+	}
+	for i := len(ids); i < len(entries); i++ {
+		if !strings.HasPrefix(entries[i].name, "Блок ") {
+			t.Fatalf("запись %d = %+v, ожидается block-запись", i, entries[i])
+		}
+	}
+	for i := 0; i < 20; i++ {
+		repeated, err := prepareEntries()
+		if err != nil {
+			t.Fatalf("повторный prepareEntries #%d: %v", i+1, err)
+		}
+		if !slices.Equal(repeated, entries) {
+			t.Fatalf("повторный prepareEntries #%d = %+v, ожидается %+v", i+1, repeated, entries)
+		}
 	}
 }
 

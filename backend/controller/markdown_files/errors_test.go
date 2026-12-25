@@ -84,6 +84,60 @@ func TestMarkdownErrors(t *testing.T) {
 	})
 }
 
+func TestMarkdownContentRequired(t *testing.T) {
+	const requiredMessage = "поле content обязательно"
+
+	invalidBodies := []struct {
+		name string
+		body string
+	}{
+		{"отсутствует content", `{}`},
+		{"content равен null", `{"content":null}`},
+	}
+
+	for _, tc := range invalidBodies {
+		t.Run("создание: "+tc.name, func(t *testing.T) {
+			mux, db, dir := newTestMuxWithEnv(t)
+			rec := do(t, mux, http.MethodPost, "/api/markdownfiles", tc.body)
+			assertMarkdownError(t, rec, http.StatusBadRequest, requiredMessage)
+			if countMarkdownRows(t, db) != 0 {
+				t.Fatal("строка создана при ошибке")
+			}
+			if names := markdownDirNames(t, dir); len(names) != 0 {
+				t.Fatalf("остались файлы: %v", names)
+			}
+		})
+
+		t.Run("обновление: "+tc.name, func(t *testing.T) {
+			mux, db, dir := newTestMuxWithEnv(t)
+			const original = "исходный"
+			created := do(t, mux, http.MethodPost, "/api/markdownfiles", `{"content":"`+original+`"}`)
+			if created.Code != http.StatusCreated {
+				t.Fatalf("статус создания = %d, ожидается %d", created.Code, http.StatusCreated)
+			}
+			id := decode[dto.MarkdownFileDTO](t, created).ID
+
+			rec := do(t, mux, http.MethodPut, "/api/markdownfiles/"+itoa(id), tc.body)
+			assertMarkdownError(t, rec, http.StatusBadRequest, requiredMessage)
+			if countMarkdownRows(t, db) != 1 {
+				t.Fatal("количество строк изменилось при отказе")
+			}
+			getRec := do(t, mux, http.MethodGet, "/api/markdownfiles/"+itoa(id), "")
+			if getRec.Code != http.StatusOK {
+				t.Fatalf("статус GET = %d, ожидается %d", getRec.Code, http.StatusOK)
+			}
+			got := decode[dto.MarkdownFileDTO](t, getRec)
+			if got.Content != original {
+				t.Fatalf("Content = %q, ожидается %q", got.Content, original)
+			}
+			names := markdownDirNames(t, dir)
+			if len(names) != 1 || names[0] != hashHex(original)+".md" {
+				t.Fatalf("файлы после отказа: %v", names)
+			}
+		})
+	}
+}
+
 func TestMarkdownInternalErrorMasked(t *testing.T) {
 	mux, db, dir := newTestMuxWithEnv(t)
 	if _, err := db.Exec("CREATE TRIGGER fail_secret BEFORE INSERT ON markdown_files BEGIN SELECT RAISE(ABORT, 'secret sql detail'); END"); err != nil {

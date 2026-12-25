@@ -2,6 +2,7 @@ package auth
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,9 +20,65 @@ import (
 	"backend/dto"
 	"backend/internal/testdb"
 	"backend/lib"
+	model "backend/model/auth"
 	repo "backend/repository/auth"
 	svc "backend/services/auth"
 )
+
+func validSessionToken() string {
+	raw := make([]byte, 32)
+	for i := range raw {
+		raw[i] = byte(i + 1)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func loginJSON(t *testing.T, nickname, password string) string {
+	t.Helper()
+	raw, err := json.Marshal(dto.LoginInputDTO{Nickname: nickname, Password: password})
+	if err != nil {
+		t.Fatalf("сериализовать тело входа: %v", err)
+	}
+	return string(raw)
+}
+
+func doFromIP(t *testing.T, h http.Handler, remoteAddr, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.RemoteAddr = remoteAddr
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+type blockingLoginService struct {
+	calls     atomic.Int32
+	entered   chan struct{}
+	release   chan struct{}
+	closeOnce sync.Once
+}
+
+func (s *blockingLoginService) Login(model.LoginInput) (model.User, string, time.Time, error) {
+	s.calls.Add(1)
+	s.entered <- struct{}{}
+	<-s.release
+	return model.User{}, "", time.Time{}, svc.ErrInvalidCredentials
+}
+
+func (s *blockingLoginService) Logout(string) error {
+	return nil
+}
+
+func (s *blockingLoginService) Me(string) (model.User, error) {
+	return model.User{}, svc.ErrUnauthorized
+}
+
+func (s *blockingLoginService) closeRelease() {
+	s.closeOnce.Do(func() {
+		close(s.release)
+	})
+}
 
 func newTestEnv(t *testing.T) (*http.ServeMux, *repo.AuthRepository, *sql.DB, *AuthController) {
 	t.Helper()
@@ -166,6 +225,144 @@ func TestAuthLogin(t *testing.T) {
 	})
 }
 
+func TestAuthLoginValidation(t *testing.T) {
+	baseNow := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	t.Run("невалидные значения не доходят до лимитера и БД", func(t *testing.T) {
+		mux, _, db, ctrl := newTestEnv(t)
+		ctrl.limiter = newLoginLimiter(1, 1, 15*time.Minute, func() time.Time { return baseNow })
+		if err := db.Close(); err != nil {
+			t.Fatalf("закрыть БД: %v", err)
+		}
+
+		invalid := []struct {
+			name     string
+			nickname string
+			password string
+		}{
+			{"пустой никнейм", "", "secret"},
+			{"пробельный никнейм", "   ", "secret"},
+			{"никнейм 65 rune", strings.Repeat("я", 65), "secret"},
+			{"пустой пароль", "admin", ""},
+			{"пароль 73 байта", "admin", strings.Repeat("p", 73)},
+		}
+		for _, tc := range invalid {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := do(t, mux, http.MethodPost, "/api/auth/login", loginJSON(t, tc.nickname, tc.password))
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("статус = %d, ожидается %d: %s", rec.Code, http.StatusBadRequest, rec.Body.String())
+				}
+				body := decode[map[string]string](t, rec)
+				if len(body) != 1 || body["error"] != "Укажите никнейм и пароль" {
+					t.Fatalf("тело = %v, ожидается ошибка невалидного ввода", body)
+				}
+			})
+		}
+		if n := limiterEntriesCount(ctrl.limiter); n != 0 {
+			t.Fatalf("записей лимитера после невалидного ввода = %d, ожидается 0", n)
+		}
+
+		rec := do(t, mux, http.MethodPost, "/api/auth/login", loginJSON(t, strings.Repeat("я", 64), strings.Repeat("p", 72)))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("граничные длины должны дойти до закрытой БД: статус = %d, тело = %s", rec.Code, rec.Body.String())
+		}
+		body := decode[map[string]string](t, rec)
+		if len(body) != 1 || body["error"] != "internal error" {
+			t.Fatalf("тело = %v, ожидается только internal error", body)
+		}
+		if n := limiterEntriesCount(ctrl.limiter); n != 0 {
+			t.Fatalf("записей лимитера после ошибки сервиса = %d, ожидается 0", n)
+		}
+	})
+}
+
+func TestAuthLoginConcurrentReservations(t *testing.T) {
+	const (
+		workers = 20
+		allowed = 5
+	)
+	baseNow := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	remoteAddr := "203.0.113.50:1234"
+
+	stub := &blockingLoginService{
+		entered: make(chan struct{}, workers),
+		release: make(chan struct{}),
+	}
+	t.Cleanup(stub.closeRelease)
+
+	ctrl := &AuthController{
+		svc:     stub,
+		limiter: newLoginLimiter(5, 20, 15*time.Minute, func() time.Time { return baseNow }),
+	}
+	mux := http.NewServeMux()
+	ctrl.Register(mux)
+	body := loginJSON(t, "admin", "wrong")
+
+	start := make(chan struct{})
+	results := make(chan *httptest.ResponseRecorder, workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			<-start
+			req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(body))
+			req.RemoteAddr = remoteAddr
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			results <- rec
+		}()
+	}
+	close(start)
+
+	for i := 0; i < allowed; i++ {
+		select {
+		case <-stub.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("сервис получил меньше %d параллельных вызовов", i+1)
+		}
+	}
+
+	for i := 0; i < workers-allowed; i++ {
+		select {
+		case rec := <-results:
+			if rec.Code != http.StatusTooManyRequests {
+				t.Fatalf("лишняя попытка: статус = %d, ожидается %d: %s", rec.Code, http.StatusTooManyRequests, rec.Body.String())
+			}
+			retryAfterSecondsFromHeader(t, rec)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("не дождались %d ответов 429", workers-allowed)
+		}
+	}
+
+	if got := stub.calls.Load(); got != allowed {
+		t.Fatalf("вызовов сервиса до release = %d, ожидается %d", got, allowed)
+	}
+
+	stub.closeRelease()
+
+	for i := 0; i < allowed; i++ {
+		select {
+		case rec := <-results:
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("допущенная попытка: статус = %d, ожидается %d: %s", rec.Code, http.StatusUnauthorized, rec.Body.String())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("не дождались %d ответов 401", allowed)
+		}
+	}
+
+	if got := stub.calls.Load(); got != allowed {
+		t.Fatalf("вызовов сервиса после release = %d, ожидается %d", got, allowed)
+	}
+
+	rec := doFromIP(t, mux, remoteAddr, http.MethodPost, "/api/auth/login", body)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("запрос после исчерпания лимита: статус = %d, ожидается %d", rec.Code, http.StatusTooManyRequests)
+	}
+	retryAfterSecondsFromHeader(t, rec)
+	if got := stub.calls.Load(); got != allowed {
+		t.Fatalf("заблокированный запрос дошёл до сервиса: вызовов = %d, ожидается %d", got, allowed)
+	}
+}
+
 func TestAuthLogout(t *testing.T) {
 	mux, r, _ := newTestMux(t)
 	createUser(t, r)
@@ -272,7 +469,7 @@ func TestAuthMeServiceError(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatalf("закрыть БД: %v", err)
 	}
-	cookie := &http.Cookie{Name: lib.SessionCookieName, Value: "bogus"}
+	cookie := &http.Cookie{Name: lib.SessionCookieName, Value: validSessionToken()}
 
 	rec := doWithCookie(t, mux, http.MethodGet, "/api/auth/me", cookie)
 	if rec.Code != http.StatusInternalServerError {
@@ -286,6 +483,72 @@ func TestAuthMeServiceError(t *testing.T) {
 	lower := strings.ToLower(raw)
 	if strings.Contains(lower, "sql") || strings.Contains(lower, "closed") {
 		t.Fatalf("в теле утечка внутренней ошибки: %q", raw)
+	}
+}
+
+func TestAuthMeMalformedTokenNoDB(t *testing.T) {
+	valid := validSessionToken()
+	cases := []struct {
+		name  string
+		value string
+	}{
+		{"короткий токен", "bogus"},
+		{"длинный токен", strings.Repeat("A", 5000)},
+		{"паддинг", valid[:42] + "="},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, _, db, _ := newTestEnv(t)
+			if err := db.Close(); err != nil {
+				t.Fatalf("закрыть БД: %v", err)
+			}
+			cookie := &http.Cookie{Name: lib.SessionCookieName, Value: tc.value}
+
+			rec := doWithCookie(t, mux, http.MethodGet, "/api/auth/me", cookie)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("статус = %d, ожидается %d: %s", rec.Code, http.StatusUnauthorized, rec.Body.String())
+			}
+			body := decode[map[string]string](t, rec)
+			if len(body) != 1 || body["error"] != "Требуется авторизация" {
+				t.Fatalf("тело = %v, ожидается Требуется авторизация", body)
+			}
+			cleared := sessionCookieFrom(t, rec)
+			if cleared.Value != "" || cleared.MaxAge != -1 {
+				t.Fatalf("очищающая cookie = %+v, ожидается пустое значение и MaxAge=-1", cleared)
+			}
+		})
+	}
+}
+
+func TestAuthLogoutMalformedTokenNoDB(t *testing.T) {
+	valid := validSessionToken()
+	cases := []struct {
+		name  string
+		value string
+	}{
+		{"короткий токен", "bogus"},
+		{"длинный токен", strings.Repeat("A", 5000)},
+		{"паддинг", valid[:42] + "="},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, _, db, _ := newTestEnv(t)
+			if err := db.Close(); err != nil {
+				t.Fatalf("закрыть БД: %v", err)
+			}
+			cookie := &http.Cookie{Name: lib.SessionCookieName, Value: tc.value}
+
+			rec := doWithCookie(t, mux, http.MethodPost, "/api/auth/logout", cookie)
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("статус = %d, ожидается %d: %s", rec.Code, http.StatusNoContent, rec.Body.String())
+			}
+			cleared := sessionCookieFrom(t, rec)
+			if cleared.Value != "" || cleared.MaxAge != -1 {
+				t.Fatalf("очищающая cookie = %+v, ожидается пустое значение и MaxAge=-1", cleared)
+			}
+		})
 	}
 }
 

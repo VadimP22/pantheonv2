@@ -28,7 +28,7 @@ func retry(run func() error, budget time.Duration) error {
 		if calls > 0 {
 			elapsed := time.Since(start)
 			if elapsed >= budget {
-				return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+				return fmt.Errorf("%w: %w", ErrConflict, lastErr)
 			}
 			delay := nextDelay(calls)
 			remaining := budget - elapsed
@@ -39,7 +39,7 @@ func retry(run func() error, budget time.Duration) error {
 				time.Sleep(delay)
 			}
 			if time.Since(start) >= budget {
-				return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+				return fmt.Errorf("%w: %w", ErrConflict, lastErr)
 			}
 		}
 		calls++
@@ -52,7 +52,7 @@ func retry(run func() error, budget time.Duration) error {
 		}
 		lastErr = err
 		if time.Since(start) >= budget {
-			return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+			return fmt.Errorf("%w: %w", ErrConflict, lastErr)
 		}
 	}
 }

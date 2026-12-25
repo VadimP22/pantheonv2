@@ -15,15 +15,23 @@ const (
 	taskParticipantsJoinPattern  = "POST /api/tasks/{id}/participants"
 	taskParticipantsLeavePattern = "DELETE /api/tasks/{id}/participants"
 
-	taskNotFoundMessage       = "задача не найдена"
-	participantInvalidMessage = "некорректные данные участника"
-	taskInvalidIDMessage      = "некорректный идентификатор"
-	unauthorizedMessage       = "не авторизован"
-	internalErrorMessage      = "internal error"
+	taskNotFoundMessage        = "задача не найдена"
+	participantInvalidMessage  = "некорректные данные участника"
+	participantConflictMessage = "конфликт при обновлении участников"
+	taskInvalidIDMessage       = "некорректный идентификатор"
+	unauthorizedMessage        = "не авторизован"
+	internalErrorMessage       = "internal error"
 )
 
+type taskParticipantsService interface {
+	Count(taskID int64) (int64, error)
+	IsParticipant(taskID, userID int64) (bool, error)
+	Join(taskID, userID int64) error
+	Leave(taskID, userID int64) error
+}
+
 type TaskParticipantsController struct {
-	svc *svc.TaskParticipantsService
+	svc taskParticipantsService
 }
 
 func New(s *svc.TaskParticipantsService) *TaskParticipantsController {
@@ -119,6 +127,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		lib.WriteError(w, http.StatusNotFound, errors.New(taskNotFoundMessage))
 	case errors.Is(err, svc.ErrInvalidInput):
 		lib.WriteError(w, http.StatusBadRequest, errors.New(participantInvalidMessage))
+	case errors.Is(err, svc.ErrConflict):
+		lib.WriteError(w, http.StatusConflict, errors.New(participantConflictMessage))
 	default:
 		lib.WriteError(w, http.StatusInternalServerError, errors.New(internalErrorMessage))
 	}

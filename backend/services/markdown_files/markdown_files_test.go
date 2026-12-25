@@ -78,6 +78,70 @@ func TestGetByIDNotFound(t *testing.T) {
 	}
 }
 
+func TestEmptyContentAllowed(t *testing.T) {
+	t.Run("Create принимает пустую строку", func(t *testing.T) {
+		svc, dir := newEnv(t)
+
+		created, err := svc.Create(model.CreateMarkdownFileInput{Content: ""})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if created.ID < 1 || created.Content != "" {
+			t.Fatalf("Create = %+v, ожидается положительный ID и пустой Content", created)
+		}
+		if want := hashHex(""); created.FileHash != want {
+			t.Fatalf("FileHash = %q, ожидается %q", created.FileHash, want)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, created.FileHash+".md"))
+		if err != nil {
+			t.Fatalf("прочитать файл: %v", err)
+		}
+		if len(data) != 0 {
+			t.Fatalf("размер файла = %d, ожидается 0", len(data))
+		}
+		got, err := svc.GetByID(created.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.Content != "" || got.FileHash != created.FileHash {
+			t.Fatalf("GetByID = %+v, ожидается пустой Content и FileHash %q", got, created.FileHash)
+		}
+	})
+
+	t.Run("Update принимает пустую строку", func(t *testing.T) {
+		svc, dir := newEnv(t)
+		created, err := svc.Create(model.CreateMarkdownFileInput{Content: "старое"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+
+		updated, err := svc.Update(created.ID, model.UpdateMarkdownFileInput{Content: ""})
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if updated.Content != "" {
+			t.Fatalf("Update.Content = %q, ожидается пустая строка", updated.Content)
+		}
+		if want := hashHex(""); updated.FileHash != want {
+			t.Fatalf("Update.FileHash = %q, ожидается %q", updated.FileHash, want)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, updated.FileHash+".md"))
+		if err != nil {
+			t.Fatalf("прочитать файл: %v", err)
+		}
+		if len(data) != 0 {
+			t.Fatalf("размер файла = %d, ожидается 0", len(data))
+		}
+		got, err := svc.GetByID(created.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.Content != "" || got.FileHash != updated.FileHash {
+			t.Fatalf("GetByID = %+v, ожидается пустой Content и FileHash %q", got, updated.FileHash)
+		}
+	})
+}
+
 func TestUpdate(t *testing.T) {
 	svc, _ := newEnv(t)
 

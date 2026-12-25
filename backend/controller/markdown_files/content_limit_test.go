@@ -13,6 +13,64 @@ import (
 )
 
 func TestMarkdownContentSizeLimit(t *testing.T) {
+	t.Run("создание пустого содержимого", func(t *testing.T) {
+		mux, db, dir := newTestMuxWithEnv(t)
+		rec := do(t, mux, http.MethodPost, "/api/markdownfiles", `{"content":""}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusCreated, rec.Body.String())
+		}
+		got := decode[dto.MarkdownFileDTO](t, rec)
+		if got.Content != "" {
+			t.Fatalf("Content = %q, ожидается пустая строка", got.Content)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, hashHex("")+".md"))
+		if err != nil {
+			t.Fatalf("прочитать файл: %v", err)
+		}
+		if len(data) != 0 {
+			t.Fatalf("размер файла = %d, ожидается 0", len(data))
+		}
+		if countMarkdownRows(t, db) != 1 {
+			t.Fatal("ожидается одна строка markdown_files")
+		}
+	})
+
+	t.Run("обновление на пустое содержимое", func(t *testing.T) {
+		mux, db, dir := newTestMuxWithEnv(t)
+		createdRec := do(t, mux, http.MethodPost, "/api/markdownfiles", `{"content":"исходный"}`)
+		if createdRec.Code != http.StatusCreated {
+			t.Fatalf("статус создания = %d", createdRec.Code)
+		}
+		created := decode[dto.MarkdownFileDTO](t, createdRec)
+
+		rec := do(t, mux, http.MethodPut, "/api/markdownfiles/"+itoa(created.ID), `{"content":""}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d (body=%q)", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		got := decode[dto.MarkdownFileDTO](t, rec)
+		if got.Content != "" {
+			t.Fatalf("Content = %q, ожидается пустая строка", got.Content)
+		}
+		getRec := do(t, mux, http.MethodGet, "/api/markdownfiles/"+itoa(created.ID), "")
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("статус GET = %d, ожидается %d", getRec.Code, http.StatusOK)
+		}
+		gotAfter := decode[dto.MarkdownFileDTO](t, getRec)
+		if gotAfter.Content != "" {
+			t.Fatalf("Content после GET = %q, ожидается пустая строка", gotAfter.Content)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, hashHex("")+".md"))
+		if err != nil {
+			t.Fatalf("прочитать файл: %v", err)
+		}
+		if len(data) != 0 {
+			t.Fatalf("размер файла = %d, ожидается 0", len(data))
+		}
+		if countMarkdownRows(t, db) != 1 {
+			t.Fatal("ожидается одна строка markdown_files")
+		}
+	})
+
 	t.Run("создание ровно максимум", func(t *testing.T) {
 		mux, db, dir := newTestMuxWithEnv(t)
 		content := strings.Repeat("a", markmodel.MaxContentBytes)

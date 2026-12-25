@@ -24,7 +24,14 @@ const (
 	colItemCount     = "item_count"
 	colItemTypeCount = "item_type_count"
 	colItemID        = "item_id"
+
+	colTaskStockpileID = "stockpile_id"
+	colTaskDeleted     = "deleted"
+	colTaskIsCheckbox  = "is_checkbox"
 )
+
+const queryActiveResourceTaskExists = "SELECT EXISTS (SELECT 1 FROM tasks WHERE " +
+	colTaskStockpileID + " = ? AND " + colTaskDeleted + " = 0 AND " + colTaskIsCheckbox + " = 0)"
 
 var listColumns = []string{
 	colID,
@@ -361,6 +368,13 @@ func (r *StockpilesRepository) Touch(id int64) error {
 
 func (r *StockpilesRepository) Delete(id int64) error {
 	return withTx(r.db, func(conn *sql.Conn) error {
+		var hasActiveResourceTask bool
+		if err := conn.QueryRowContext(context.Background(), queryActiveResourceTaskExists, id).Scan(&hasActiveResourceTask); err != nil {
+			return fmt.Errorf("check active resource tasks for stockpile %d: %w", id, err)
+		}
+		if hasActiveResourceTask {
+			return fmt.Errorf("%w: stockpile %d referenced by active resource tasks", ErrConflict, id)
+		}
 		if _, err := conn.ExecContext(context.Background(), `DELETE FROM stockpile_resources WHERE stockpile_id = ?`, id); err != nil {
 			return fmt.Errorf("delete stockpile resources %d: %w", id, err)
 		}

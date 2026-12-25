@@ -21,6 +21,7 @@ const (
 	msgInvalidData      = "некорректные данные"
 	msgConflict         = "конфликт изменений, повторите попытку"
 	msgMarkdownNotFound = "markdown-файл не найден"
+	msgContentRequired  = "поле content обязательно"
 )
 
 type MarkdownFilesController struct {
@@ -41,6 +42,10 @@ func (c *MarkdownFilesController) handleCreate(w http.ResponseWriter, r *http.Re
 	var in dto.CreateMarkdownFileInputDTO
 	if err := lib.DecodeJSON(r, &in); err != nil {
 		writeErrorMessage(w, http.StatusBadRequest, msgInvalidRequest)
+		return
+	}
+	if in.Content == nil {
+		writeErrorMessage(w, http.StatusBadRequest, msgContentRequired)
 		return
 	}
 	m, err := c.svc.Create(toCreateModel(in))
@@ -76,6 +81,10 @@ func (c *MarkdownFilesController) handleUpdate(w http.ResponseWriter, r *http.Re
 		writeErrorMessage(w, http.StatusBadRequest, msgInvalidRequest)
 		return
 	}
+	if in.Content == nil {
+		writeErrorMessage(w, http.StatusBadRequest, msgContentRequired)
+		return
+	}
 	m, err := c.svc.Update(id, toUpdateModel(in))
 	if err != nil {
 		writeServiceError(w, err)
@@ -106,9 +115,9 @@ func toDTO(m model.MarkdownFile) dto.MarkdownFileDTO {
 }
 
 func toCreateModel(in dto.CreateMarkdownFileInputDTO) model.CreateMarkdownFileInput {
-	return model.CreateMarkdownFileInput{Content: in.Content}
+	return model.CreateMarkdownFileInput{Content: *in.Content}
 }
 
 func toUpdateModel(in dto.UpdateMarkdownFileInputDTO) model.UpdateMarkdownFileInput {
-	return model.UpdateMarkdownFileInput{Content: in.Content}
+	return model.UpdateMarkdownFileInput{Content: *in.Content}
 }

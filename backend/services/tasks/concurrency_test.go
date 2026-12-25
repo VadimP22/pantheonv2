@@ -206,9 +206,8 @@ func TestConcurrentTaskUpdateAndStockpileDeleteFileDB(t *testing.T) {
 			<-start
 			for j := 0; j < 3; j++ {
 				if i%2 == 0 {
-					if _, err := taskSvcs[i%handles].Deposit(resourceTaskID, 1); err != nil &&
-						!errors.Is(err, ErrInvalidInput) && !errors.Is(err, ErrNotFound) {
-						errs <- err
+					if _, err := taskSvcs[i%handles].Deposit(resourceTaskID, 1); err != nil {
+						errs <- fmt.Errorf("Deposit: %w", err)
 					}
 					continue
 				}
@@ -226,8 +225,8 @@ func TestConcurrentTaskUpdateAndStockpileDeleteFileDB(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			if err := spSvcs[i].Delete(sp); err != nil {
-				errs <- err
+			if err := spSvcs[i].Delete(sp); !errors.Is(err, svcstockpiles.ErrConflict) {
+				errs <- fmt.Errorf("Delete: ожидалась ErrConflict, получено %v", err)
 			}
 		}(i)
 	}
@@ -239,12 +238,19 @@ func TestConcurrentTaskUpdateAndStockpileDeleteFileDB(t *testing.T) {
 	}
 
 	var spRows, resourceRows int
+	var resourceCount, taskItemCount int64
 	var resourceStockpile, checkboxStockpile sql.NullInt64
 	if err := admin.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", sp).Scan(&spRows); err != nil {
 		t.Fatalf("посчитать склады: %v", err)
 	}
-	if err := admin.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", sp).Scan(&resourceRows); err != nil {
-		t.Fatalf("посчитать ресурсы: %v", err)
+	if err := admin.QueryRow(
+		"SELECT COUNT(*), COALESCE(SUM(item_count), 0) FROM stockpile_resources WHERE stockpile_id = ? AND item_id = ?",
+		sp, "minecraft:stick",
+	).Scan(&resourceRows, &resourceCount); err != nil {
+		t.Fatalf("прочитать ресурсы: %v", err)
+	}
+	if err := admin.QueryRow("SELECT item_count FROM tasks WHERE id = ?", resourceTaskID).Scan(&taskItemCount); err != nil {
+		t.Fatalf("прочитать item_count задачи: %v", err)
 	}
 	if err := admin.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", resourceTaskID).Scan(&resourceStockpile); err != nil {
 		t.Fatalf("прочитать resource-задачу: %v", err)
@@ -252,8 +258,14 @@ func TestConcurrentTaskUpdateAndStockpileDeleteFileDB(t *testing.T) {
 	if err := admin.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", checkboxTaskID).Scan(&checkboxStockpile); err != nil {
 		t.Fatalf("прочитать checkbox-задачу: %v", err)
 	}
-	if spRows != 0 || resourceRows != 0 || resourceStockpile.Valid || checkboxStockpile.Valid {
-		t.Fatalf("spRows=%d resourceRows=%d resourceTask=%v checkboxTask=%v", spRows, resourceRows, resourceStockpile, checkboxStockpile)
+	if spRows != 1 ||
+		resourceRows != 1 || resourceCount != 15 || taskItemCount != 15 ||
+		!resourceStockpile.Valid || resourceStockpile.Int64 != sp ||
+		!checkboxStockpile.Valid || checkboxStockpile.Int64 != sp {
+		t.Fatalf(
+			"spRows=%d resourceRows=%d resourceCount=%d taskItemCount=%d resourceTask=%v checkboxTask=%v",
+			spRows, resourceRows, resourceCount, taskItemCount, resourceStockpile, checkboxStockpile,
+		)
 	}
 }
 

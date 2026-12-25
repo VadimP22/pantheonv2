@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"backend/dto"
 	"backend/lib"
@@ -27,17 +29,25 @@ const (
 	invalidJSONMessage        = "Некорректный формат запроса"
 	rateLimitMessage          = "Слишком много попыток входа, попробуйте позже"
 	internalErrorMessage      = "internal error"
+	loginNicknameMaxRunes     = 64
+	loginPasswordMaxBytes     = 72
 )
 
+type authService interface {
+	Login(model.LoginInput) (model.User, string, time.Time, error)
+	Logout(string) error
+	Me(string) (model.User, error)
+}
+
 type AuthController struct {
-	svc     *svc.AuthService
+	svc     authService
 	limiter *loginLimiter
 }
 
 func New(s *svc.AuthService) *AuthController {
 	return &AuthController{
 		svc:     s,
-		limiter: newLoginLimiter(loginMaxNickname, loginMaxIP, loginWindow, time.Now),
+		limiter: newLoginLimiter(loginMaxPair, loginMaxIP, loginWindow, time.Now),
 	}
 }
 
@@ -54,9 +64,18 @@ func (c *AuthController) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	trimmedNickname := strings.TrimSpace(in.Nickname)
+	if trimmedNickname == "" ||
+		utf8.RuneCountInString(trimmedNickname) > loginNicknameMaxRunes ||
+		len(in.Password) == 0 ||
+		len(in.Password) > loginPasswordMaxBytes {
+		lib.WriteError(w, http.StatusBadRequest, errors.New(invalidInputMessage))
+		return
+	}
+
 	ip := clientIP(r)
-	nickname := normalizeNickname(in.Nickname)
-	if retryAfter, blocked := c.limiter.retryAfter(ip, nickname); blocked {
+	reservation, retryAfter, blocked := c.limiter.reserve(ip, in.Nickname)
+	if blocked {
 		w.Header().Set("Retry-After", strconv.FormatInt(retryAfterSeconds(retryAfter), 10))
 		lib.WriteError(w, http.StatusTooManyRequests, errors.New(rateLimitMessage))
 		return
@@ -69,12 +88,14 @@ func (c *AuthController) handleLogin(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if errors.Is(err, svc.ErrInvalidCredentials) {
-			c.limiter.recordFailure(ip, nickname)
+			c.limiter.fail(reservation)
+		} else {
+			c.limiter.release(reservation)
 		}
 		writeServiceError(w, err)
 		return
 	}
-	c.limiter.resetNickname(nickname)
+	c.limiter.succeed(reservation)
 
 	http.SetCookie(w, sessionCookie(token, int(math.Ceil(time.Until(expiresAt).Seconds()))))
 	lib.WriteJSON(w, http.StatusOK, toDTO(user))

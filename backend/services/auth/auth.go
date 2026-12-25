@@ -18,13 +18,17 @@ import (
 )
 
 const (
-	sessionTTL         = 12 * time.Hour
-	sessionTTLRemember = 30 * 24 * time.Hour
-	sessionTokenBytes  = 32
-	dummyPasswordHash  = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
+	sessionTTL             = 12 * time.Hour
+	sessionTTLRemember     = 30 * 24 * time.Hour
+	sessionTokenBytes      = 32
+	sessionTokenEncodedLen = 43
+	dummyPasswordHash      = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
 )
 
-var comparePassword = bcrypt.CompareHashAndPassword
+var (
+	comparePassword      = bcrypt.CompareHashAndPassword
+	sessionTokenEncoding = base64.RawURLEncoding.Strict()
+)
 
 var (
 	ErrInvalidCredentials = errors.New("auth: invalid credentials")
@@ -83,7 +87,11 @@ func (s *AuthService) Login(in model.LoginInput) (model.User, string, time.Time,
 		ttl = sessionTTLRemember
 	}
 	expiresAt := now.Add(ttl)
-	if err := s.repo.CreateSession(hashToken(token), user.ID, expiresAt, now); err != nil {
+	tokenHash, ok := hashToken(token)
+	if !ok {
+		return model.User{}, "", time.Time{}, errors.New("generate session token: invalid token encoding")
+	}
+	if err := s.repo.CreateSession(tokenHash, user.ID, expiresAt, now); err != nil {
 		if errors.Is(err, repo.ErrUserNotFound) {
 			return model.User{}, "", time.Time{}, ErrInvalidCredentials
 		}
@@ -94,10 +102,10 @@ func (s *AuthService) Login(in model.LoginInput) (model.User, string, time.Time,
 }
 
 func (s *AuthService) Me(token string) (model.User, error) {
-	if token == "" {
+	hash, ok := hashToken(token)
+	if !ok {
 		return model.User{}, ErrUnauthorized
 	}
-	hash := hashToken(token)
 	user, expiresAt, err := s.repo.GetUserBySessionHash(hash)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -117,10 +125,11 @@ func (s *AuthService) Me(token string) (model.User, error) {
 }
 
 func (s *AuthService) Logout(token string) error {
-	if token == "" {
+	hash, ok := hashToken(token)
+	if !ok {
 		return nil
 	}
-	if err := s.repo.DeleteSession(hashToken(token)); err != nil {
+	if err := s.repo.DeleteSession(hash); err != nil {
 		return fmt.Errorf("delete session: %w", err)
 	}
 	return nil
@@ -134,12 +143,22 @@ func generateToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
-func hashToken(token string) string {
-	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil {
-		sum := sha256.Sum256([]byte(token))
-		return hex.EncodeToString(sum[:])
+func decodeSessionToken(token string) ([]byte, bool) {
+	if len(token) != sessionTokenEncodedLen {
+		return nil, false
+	}
+	raw, err := sessionTokenEncoding.DecodeString(token)
+	if err != nil || len(raw) != sessionTokenBytes {
+		return nil, false
+	}
+	return raw, true
+}
+
+func hashToken(token string) (string, bool) {
+	raw, ok := decodeSessionToken(token)
+	if !ok {
+		return "", false
 	}
 	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), true
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -96,10 +97,15 @@ func prepareEntries() ([]seedEntry, error) {
 
 	entries := make([]seedEntry, 0, len(kv))
 	for _, prefix := range []string{"item.", "block."} {
-		for key, name := range kv {
-			if !strings.HasPrefix(key, prefix) {
-				continue
+		keys := make([]string, 0, len(kv))
+		for key := range kv {
+			if strings.HasPrefix(key, prefix) {
+				keys = append(keys, key)
 			}
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			name := kv[key]
 			m := itemKeyRe.FindStringSubmatch(key)
 			if m == nil || name == "" {
 				continue

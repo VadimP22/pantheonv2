@@ -153,6 +153,7 @@ func withBriefLock(t *testing.T, lockDB *sql.DB, hold time.Duration, fn func() e
 }
 
 func TestBusyReadRetry(t *testing.T) {
+	setShortRetryBudgets(t, 100*time.Millisecond, 100*time.Millisecond)
 	work, lockDB, _ := newFileDB(t, 4)
 	r := New(work)
 
@@ -207,8 +208,11 @@ func TestBusyReadRetry(t *testing.T) {
 		if relErr != nil {
 			t.Fatalf("освободить блокировку: %v", relErr)
 		}
-		if !isBusyError(err) {
-			t.Fatalf("ожидалась busy-ошибка, получено %v", err)
+		if !errors.Is(err, ErrConflict) {
+			t.Fatalf("ожидалась ErrConflict, получено %v", err)
+		}
+		if isBusyError(err) || errors.Is(err, errTxState) {
+			t.Fatalf("ожидалась ErrConflict без сырой busy/errTxState, получено %v", err)
 		}
 		if errors.Is(err, ErrTaskNotFound) {
 			t.Fatalf("не ожидалась ErrTaskNotFound, получено %v", err)
@@ -277,6 +281,7 @@ func TestBusyTransactionRetry(t *testing.T) {
 }
 
 func TestBusyRetryExhausted(t *testing.T) {
+	setShortRetryBudgets(t, 60*time.Millisecond, 60*time.Millisecond)
 	work, lockDB, _ := newFileDB(t, 4)
 	r := New(work)
 
@@ -290,8 +295,11 @@ func TestBusyRetryExhausted(t *testing.T) {
 		if relErr != nil {
 			t.Fatalf("освободить блокировку: %v", relErr)
 		}
-		if !isBusyError(addErr) {
-			t.Fatalf("ожидалась busy-ошибка, получено %v", addErr)
+		if !errors.Is(addErr, ErrConflict) {
+			t.Fatalf("ожидалась ErrConflict, получено %v", addErr)
+		}
+		if isBusyError(addErr) || errors.Is(addErr, errTxState) {
+			t.Fatalf("ожидалась ErrConflict без сырой busy/errTxState, получено %v", addErr)
 		}
 		if errors.Is(addErr, ErrTaskNotFound) || errors.Is(addErr, ErrUserNotFound) {
 			t.Fatalf("не ожидался sentinel, получено %v", addErr)
@@ -327,8 +335,11 @@ func TestBusyRetryExhausted(t *testing.T) {
 		if relErr != nil {
 			t.Fatalf("освободить блокировку: %v", relErr)
 		}
-		if !isBusyError(removeErr) {
-			t.Fatalf("ожидалась busy-ошибка, получено %v", removeErr)
+		if !errors.Is(removeErr, ErrConflict) {
+			t.Fatalf("ожидалась ErrConflict, получено %v", removeErr)
+		}
+		if isBusyError(removeErr) || errors.Is(removeErr, errTxState) {
+			t.Fatalf("ожидалась ErrConflict без сырой busy/errTxState, получено %v", removeErr)
 		}
 		if n := countRows(t, work, taskID); n != 1 {
 			t.Fatalf("строк участия = %d, ожидается 1", n)
@@ -419,8 +430,8 @@ func TestBusyAddWithUncommittedUserDelete(t *testing.T) {
 	if relErr != nil {
 		t.Fatalf("закоммитить удаление пользователя: %v", relErr)
 	}
-	if addErr != nil && !errors.Is(addErr, ErrUserNotFound) && !isBusyError(addErr) {
-		t.Fatalf("Add вернул %v, ожидалась ErrUserNotFound или busy-ошибка", addErr)
+	if addErr != nil && !errors.Is(addErr, ErrUserNotFound) && !errors.Is(addErr, ErrConflict) {
+		t.Fatalf("Add вернул %v, ожидалась ErrUserNotFound или ErrConflict", addErr)
 	}
 	if n := countRows(t, work, taskID); n != 0 {
 		t.Fatalf("строк участия = %d, ожидается 0", n)
@@ -441,6 +452,7 @@ func TestBusyAddWithUncommittedUserDelete(t *testing.T) {
 }
 
 func TestConcurrentSoftDeleteMultiConnection(t *testing.T) {
+	setShortRetryBudgets(t, 150*time.Millisecond, 150*time.Millisecond)
 	work, _, path := newFileDB(t, 4)
 	cleanupDB := openFileDBAt(t, path, 1)
 	r := New(work)
@@ -474,7 +486,7 @@ func TestConcurrentSoftDeleteMultiConnection(t *testing.T) {
 				opErr := <-opCh
 				cleanupErr := <-cleanupCh
 
-				if opErr != nil && !errors.Is(opErr, ErrTaskNotFound) && !isBusyError(opErr) {
+				if opErr != nil && !errors.Is(opErr, ErrTaskNotFound) && !errors.Is(opErr, ErrConflict) {
 					t.Fatalf("итерация %d: %s вернул %v", i, op, opErr)
 				}
 				if cleanupErr != nil && !isBusyError(cleanupErr) {

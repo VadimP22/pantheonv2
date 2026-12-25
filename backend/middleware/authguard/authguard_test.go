@@ -1,15 +1,22 @@
 package authguard
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"backend/lib"
 	model "backend/model/auth"
+	authsvc "backend/services/auth"
 )
+
+const validTestCookieValue = "valid-session-cookie-token"
 
 type fakeChecker struct {
 	user  model.User
@@ -23,7 +30,7 @@ func (f *fakeChecker) Me(token string) (model.User, error) {
 		return model.User{}, f.err
 	}
 	if token == "" {
-		return model.User{}, errors.New("empty session")
+		return model.User{}, authsvc.ErrUnauthorized
 	}
 	return f.user, nil
 }
@@ -69,7 +76,7 @@ func TestAuthGuardFailsClosed(t *testing.T) {
 
 	t.Run("невалидная сессия", func(t *testing.T) {
 		s := &spy{}
-		checker := &fakeChecker{err: errors.New("invalid session")}
+		checker := &fakeChecker{err: authsvc.ErrUnauthorized}
 		h := New(checker)(s.handler())
 
 		rec := httptest.NewRecorder()
@@ -157,7 +164,7 @@ func TestAuthGuardPublicPathsRequireMethod(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &spy{}
-			h := New(&fakeChecker{err: errors.New("no session")})(s.handler())
+			h := New(&fakeChecker{err: authsvc.ErrUnauthorized})(s.handler())
 
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, request(tc.method, tc.path, ""))
@@ -178,7 +185,7 @@ func TestAuthGuardNonPublicAPIPaths(t *testing.T) {
 	for _, p := range paths {
 		t.Run(p, func(t *testing.T) {
 			s := &spy{}
-			h := New(&fakeChecker{err: errors.New("no session")})(s.handler())
+			h := New(&fakeChecker{err: authsvc.ErrUnauthorized})(s.handler())
 
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, request(http.MethodGet, p, ""))
@@ -229,7 +236,7 @@ func TestAuthGuardNonAPIPath(t *testing.T) {
 
 func TestAuthGuardExactAPIRoot(t *testing.T) {
 	s := &spy{}
-	h := New(&fakeChecker{err: errors.New("no session")})(s.handler())
+	h := New(&fakeChecker{err: authsvc.ErrUnauthorized})(s.handler())
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, request(http.MethodGet, "/api", ""))
@@ -243,7 +250,7 @@ func TestAuthGuardExactAPIRoot(t *testing.T) {
 }
 
 func TestAuthGuardUnauthorizedBody(t *testing.T) {
-	h := New(&fakeChecker{err: errors.New("no session")})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := New(&fakeChecker{err: authsvc.ErrUnauthorized})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("downstream не должен вызываться")
 	}))
 
@@ -257,7 +264,105 @@ func TestAuthGuardUnauthorizedBody(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("тело не JSON: %v", err)
 	}
-	if body["error"] == "" {
-		t.Fatalf("в теле нет непустого ключа error: %v", body)
+	if len(body) != 1 || body["error"] != "Не авторизован" {
+		t.Fatalf("тело = %v, ожидается error=\"Не авторизован\"", body)
 	}
+}
+
+func TestAuthGuardErrorClassification(t *testing.T) {
+	t.Run("обёрнутый unauthorized", func(t *testing.T) {
+		s := &spy{}
+		checker := &fakeChecker{err: fmt.Errorf("check: %w", authsvc.ErrUnauthorized)}
+		h := New(checker)(s.handler())
+
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, request(http.MethodGet, "/api/tasks", validTestCookieValue))
+
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusUnauthorized)
+		}
+		if s.called {
+			t.Fatal("downstream вызван при unauthorized")
+		}
+		var body map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("тело не JSON: %v", err)
+		}
+		if len(body) != 1 || body["error"] != "Не авторизован" {
+			t.Fatalf("тело = %v, ожидается error=\"Не авторизован\"", body)
+		}
+	})
+
+	t.Run("внутренняя ошибка маскируется и логируется", func(t *testing.T) {
+		var buf bytes.Buffer
+		prev := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() {
+			log.SetOutput(prev)
+		})
+
+		s := &spy{}
+		internalErr := errors.New("boom: secret sql")
+		h := New(&fakeChecker{err: internalErr})(s.handler())
+
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, request(http.MethodGet, "/api/tasks", validTestCookieValue))
+
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+		}
+		if s.called {
+			t.Fatal("downstream вызван при внутренней ошибке")
+		}
+		raw := rec.Body.String()
+		var body map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("тело не JSON: %v", err)
+		}
+		if len(body) != 1 || body["error"] != "internal error" {
+			t.Fatalf("тело = %v, ожидается только internal error", body)
+		}
+		if strings.Contains(raw, "boom") || strings.Contains(raw, "secret") || strings.Contains(raw, "sql") {
+			t.Fatalf("в теле утечка внутренней ошибки: %q", raw)
+		}
+		logged := buf.String()
+		if !strings.Contains(logged, internalErr.Error()) {
+			t.Fatalf("в логе нет текста ошибки: %q", logged)
+		}
+		if strings.Contains(logged, validTestCookieValue) {
+			t.Fatalf("в логе засветился токен cookie: %q", logged)
+		}
+	})
+
+	t.Run("обёрнутая внутренняя ошибка", func(t *testing.T) {
+		var buf bytes.Buffer
+		prev := log.Writer()
+		log.SetOutput(&buf)
+		t.Cleanup(func() {
+			log.SetOutput(prev)
+		})
+
+		s := &spy{}
+		h := New(&fakeChecker{err: fmt.Errorf("repo: %w", errors.New("db down"))})(s.handler())
+
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, request(http.MethodGet, "/api/tasks", validTestCookieValue))
+
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusInternalServerError)
+		}
+		if s.called {
+			t.Fatal("downstream вызван при внутренней ошибке")
+		}
+		var body map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("тело не JSON: %v", err)
+		}
+		if len(body) != 1 || body["error"] != "internal error" {
+			t.Fatalf("тело = %v, ожидается только internal error", body)
+		}
+		if !strings.Contains(buf.String(), "db down") {
+			t.Fatalf("в логе нет текста ошибки: %q", buf.String())
+		}
+	})
 }

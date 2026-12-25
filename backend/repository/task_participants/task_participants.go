@@ -24,13 +24,19 @@ const (
 	tableUsers        = "users"
 	tableParticipants = "task_participants"
 
-	busyRetryAttempts  = 8
-	busyRetryBaseDelay = 10 * time.Millisecond
+	retryBaseBackoff = 10 * time.Millisecond
+	retryMaxBackoff  = 50 * time.Millisecond
+	retryJitterMax   = 10 * time.Millisecond
 )
 
 var (
 	ErrTaskNotFound = errors.New("task_participants: task not found")
 	ErrUserNotFound = errors.New("task_participants: user not found")
+	ErrConflict     = errors.New("task_participants: conflict")
+	errTxState      = errors.New("task_participants: transaction state uncertain")
+
+	readRetryBudget  = 1 * time.Second
+	writeRetryBudget = 3 * time.Second
 )
 
 type TaskParticipantsRepository struct {
@@ -50,62 +56,131 @@ func isBusyError(err error) bool {
 	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
 }
 
-func retryBusy[T any](fn func() (T, error)) (T, error) {
-	var zero T
-	for attempt := 0; attempt < busyRetryAttempts; attempt++ {
-		result, err := fn()
-		if err == nil || !isBusyError(err) {
-			return result, err
-		}
-		if attempt == busyRetryAttempts-1 {
-			return zero, err
-		}
-		time.Sleep(busyRetryBaseDelay << uint(attempt))
+func nextDelay(attempt int) time.Duration {
+	shift := attempt - 1
+	if shift < 0 {
+		shift = 0
 	}
-	return zero, errors.New("task_participants: retry exhausted")
+	if shift > 8 {
+		shift = 8
+	}
+	d := retryBaseBackoff << uint(shift)
+	if d <= 0 || d > retryMaxBackoff {
+		d = retryMaxBackoff
+	}
+	jitter := time.Duration(time.Now().UnixNano() % int64(retryJitterMax+1))
+	return d + jitter
 }
 
-func (r *TaskParticipantsRepository) runImmediateTx(fn func(ctx context.Context, conn *sql.Conn) error) error {
-	ctx := context.Background()
+func retryBusy(ctx context.Context, budget time.Duration, run func(context.Context) error) error {
+	deadline := time.Now().Add(budget)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var lastErr error
+	for attempt := 0; ; attempt++ {
+		err := run(ctx)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, errTxState) || !isBusyError(err) {
+			return err
+		}
+		lastErr = err
+		remaining := time.Until(deadline)
+		if remaining <= 0 || ctx.Err() != nil {
+			return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+		}
+		delay := nextDelay(attempt + 1)
+		if delay > remaining {
+			delay = remaining
+		}
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+			case <-timer.C:
+			}
+		}
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			return fmt.Errorf("%w: %v", ErrConflict, lastErr)
+		}
+	}
+}
+
+func rollback(conn *sql.Conn) error {
+	_, err := conn.ExecContext(context.Background(), "ROLLBACK")
+	return err
+}
+
+func discardConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+}
+
+func (r *TaskParticipantsRepository) runImmediateTx(ctx context.Context, fn func(ctx context.Context, conn *sql.Conn) error) (err error) {
 	conn, err := r.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
 
-	committed := false
+	txActive := true
 	defer func() {
-		if committed {
+		if r := recover(); r != nil {
+			if txActive {
+				if rbErr := rollback(conn); rbErr != nil {
+					discardConn(conn)
+				}
+				txActive = false
+			}
+			panic(r)
+		}
+		if !txActive {
 			return
 		}
-		if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		if err != nil {
+			if rbErr := rollback(conn); rbErr != nil {
+				discardConn(conn)
+				err = fmt.Errorf("%w: rollback failed after %v: %v", errTxState, err, rbErr)
+			}
+			txActive = false
+			return
 		}
+		if _, cErr := conn.ExecContext(ctx, "COMMIT"); cErr != nil {
+			if rbErr := rollback(conn); rbErr != nil {
+				discardConn(conn)
+				err = fmt.Errorf("%w: commit failed after %v: %v", errTxState, cErr, rbErr)
+				txActive = false
+				return
+			}
+			txActive = false
+			err = cErr
+			return
+		}
+		txActive = false
 	}()
 
-	if err := fn(ctx, conn); err != nil {
-		return err
-	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return err
-	}
-	committed = true
-	return nil
-}
-
-func (r *TaskParticipantsRepository) runImmediateTxWithRetry(fn func(ctx context.Context, conn *sql.Conn) error) error {
-	_, err := retryBusy(func() (struct{}, error) {
-		return struct{}{}, r.runImmediateTx(fn)
-	})
+	err = fn(ctx, conn)
 	return err
 }
 
+func (r *TaskParticipantsRepository) runImmediateTxWithRetry(ctx context.Context, fn func(ctx context.Context, conn *sql.Conn) error) error {
+	return retryBusy(ctx, writeRetryBudget, func(ctx context.Context) error {
+		return r.runImmediateTx(ctx, fn)
+	})
+}
+
 func (r *TaskParticipantsRepository) CountByTask(taskID int64) (int64, error) {
-	n, err := retryBusy(func() (int64, error) {
+	var n int64
+	err := retryBusy(context.Background(), readRetryBudget, func(ctx context.Context) error {
 		query := `SELECT (
 			SELECT COUNT(*)
 			FROM ` + tableParticipants + ` AS tp
@@ -115,15 +190,11 @@ func (r *TaskParticipantsRepository) CountByTask(taskID int64) (int64, error) {
 		FROM ` + tableTasks + `
 		WHERE ` + tableTasks + `.` + colID + ` = ? AND ` + tableTasks + `.` + colDeleted + ` = 0`
 
-		var n int64
-		err := r.db.QueryRow(query, taskID).Scan(&n)
+		err := r.db.QueryRowContext(ctx, query, taskID).Scan(&n)
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, ErrTaskNotFound
+			return ErrTaskNotFound
 		}
-		if err != nil {
-			return 0, err
-		}
-		return n, nil
+		return err
 	})
 	if err != nil {
 		return 0, fmt.Errorf("count participants: %w", err)
@@ -132,7 +203,8 @@ func (r *TaskParticipantsRepository) CountByTask(taskID int64) (int64, error) {
 }
 
 func (r *TaskParticipantsRepository) IsParticipant(taskID, userID int64) (bool, error) {
-	ok, err := retryBusy(func() (bool, error) {
+	var ok bool
+	err := retryBusy(context.Background(), readRetryBudget, func(ctx context.Context) error {
 		query := `SELECT EXISTS(
 			SELECT 1
 			FROM ` + tableParticipants + ` AS tp
@@ -142,15 +214,11 @@ func (r *TaskParticipantsRepository) IsParticipant(taskID, userID int64) (bool, 
 		FROM ` + tableTasks + `
 		WHERE ` + tableTasks + `.` + colID + ` = ? AND ` + tableTasks + `.` + colDeleted + ` = 0`
 
-		var ok bool
-		err := r.db.QueryRow(query, userID, taskID).Scan(&ok)
+		err := r.db.QueryRowContext(ctx, query, userID, taskID).Scan(&ok)
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, ErrTaskNotFound
+			return ErrTaskNotFound
 		}
-		if err != nil {
-			return false, err
-		}
-		return ok, nil
+		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("check participant: %w", err)
@@ -159,7 +227,7 @@ func (r *TaskParticipantsRepository) IsParticipant(taskID, userID int64) (bool, 
 }
 
 func (r *TaskParticipantsRepository) Add(p model.Participant) error {
-	err := r.runImmediateTxWithRetry(func(ctx context.Context, conn *sql.Conn) error {
+	err := r.runImmediateTxWithRetry(context.Background(), func(ctx context.Context, conn *sql.Conn) error {
 		taskQuery := `SELECT 1 FROM ` + tableTasks + ` WHERE ` + colID + ` = ? AND ` + colDeleted + ` = 0`
 		var one int
 		err := conn.QueryRowContext(ctx, taskQuery, p.TaskID).Scan(&one)
@@ -193,7 +261,7 @@ func (r *TaskParticipantsRepository) Add(p model.Participant) error {
 }
 
 func (r *TaskParticipantsRepository) Remove(taskID, userID int64) error {
-	err := r.runImmediateTxWithRetry(func(ctx context.Context, conn *sql.Conn) error {
+	err := r.runImmediateTxWithRetry(context.Background(), func(ctx context.Context, conn *sql.Conn) error {
 		taskQuery := `SELECT 1 FROM ` + tableTasks + ` WHERE ` + colID + ` = ? AND ` + colDeleted + ` = 0`
 		var one int
 		err := conn.QueryRowContext(ctx, taskQuery, taskID).Scan(&one)

@@ -2,13 +2,18 @@ package authguard
 
 import (
 	"errors"
+	"log"
 	"net/http"
 
 	"backend/lib"
 	model "backend/model/auth"
+	authsvc "backend/services/auth"
 )
 
-const unauthorizedMessage = "Не авторизован"
+const (
+	unauthorizedMessage  = "Не авторизован"
+	internalErrorMessage = "internal error"
+)
 
 var errUnauthorized = errors.New(unauthorizedMessage)
 
@@ -52,7 +57,12 @@ func New(checker SessionChecker) func(http.Handler) http.Handler {
 
 			user, err := checker.Me(token)
 			if err != nil {
-				lib.WriteError(w, http.StatusUnauthorized, errUnauthorized)
+				if errors.Is(err, authsvc.ErrUnauthorized) {
+					lib.WriteError(w, http.StatusUnauthorized, errUnauthorized)
+					return
+				}
+				log.Printf("authguard: check session: %v", err)
+				lib.WriteError(w, http.StatusInternalServerError, errors.New(internalErrorMessage))
 				return
 			}
 

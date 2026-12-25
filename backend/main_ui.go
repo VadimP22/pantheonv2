@@ -6,8 +6,9 @@ import (
 	"net/http"
 
 	"backend/internal/webui"
+	"backend/middleware/security"
 )
 
 func wrapHandler(h http.Handler) http.Handler {
-	return webui.NewUIHandler(h, webui.Dist)
+	return security.New(webui.NewUIHandler(h, webui.Dist))
 }

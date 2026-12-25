@@ -1148,6 +1148,7 @@ func TestLinkTaskTouchesUpdatedAt(t *testing.T) {
 }
 
 func TestConcurrentBusyMapsToConflict(t *testing.T) {
+	setShortRetryBudgets(t, 40*time.Millisecond, 40*time.Millisecond)
 	r, db := newFileRepoWithBusyTimeout(t, 50)
 	projectID := createProject(t, r, "проект")
 	taskID := seedTask(t, db, 0, 0, false)
@@ -1225,6 +1226,7 @@ func TestOperationsPreservePoolBusyTimeout(t *testing.T) {
 }
 
 func TestShortDSNBusyTimeoutMapsToConflict(t *testing.T) {
+	setShortRetryBudgets(t, 40*time.Millisecond, 40*time.Millisecond)
 	path := filepath.Join(t.TempDir(), "projects_short_busy.db")
 	db := openFileDBWithBusy(t, path, 50)
 	db.SetMaxOpenConns(4)

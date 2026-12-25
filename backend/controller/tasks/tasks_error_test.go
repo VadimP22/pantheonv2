@@ -134,13 +134,23 @@ func TestTasksClosedDatabaseErrors(t *testing.T) {
 
 func TestTasksHandlerConflictErrors(t *testing.T) {
 	conflictErr := fmt.Errorf("wrapped: %w", svc.ErrConflict)
-	tests := []struct {
+	type conflictCase struct {
 		name   string
 		method string
 		target string
 		body   string
 		setup  func(*fakeTasksService)
-	}{
+	}
+	tests := []conflictCase{
+		{
+			"создание",
+			http.MethodPost,
+			"/api/tasks",
+			`{"name":"Чек","is_checkbox":true,"icon_item_name":"minecraft:stick"}`,
+			func(f *fakeTasksService) {
+				f.create = func(model.CreateTaskInput) (model.Task, error) { return model.Task{}, conflictErr }
+			},
+		},
 		{
 			"получение",
 			http.MethodGet,

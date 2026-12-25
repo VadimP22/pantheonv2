@@ -21,6 +21,7 @@ type projectsRepository interface {
 	CreateWithVersion(*model.CreateProjectInput) (string, error)
 	GetByIDWithVersion(int64) (*model.Project, string, error)
 	ListPaged(int, int, string) ([]*model.Project, error)
+	ListPagedWithTotal(int, int, string) ([]*model.Project, int64, error)
 	Count(string) (int64, error)
 	Search(string) ([]*model.Project, error)
 	Update(int64, model.UpdateProjectInput) (bool, error)
@@ -52,6 +53,9 @@ func (s *ProjectsService) CreateWithVersion(in model.CreateProjectInput) (model.
 	}
 	version, err := s.repo.CreateWithVersion(&m)
 	if err != nil {
+		if errors.Is(err, repo.ErrConcurrentUpdate) || errors.Is(err, repo.ErrVersionConflict) {
+			return model.Project{}, "", fmt.Errorf("%w: %w", ErrConflict, err)
+		}
 		return model.Project{}, "", fmt.Errorf("create project: %w", err)
 	}
 	return model.Project{
@@ -88,16 +92,43 @@ func (s *ProjectsService) GetByID(id int64) (model.Project, error) {
 	return p, err
 }
 
+func mapRepoConflict(err error) error {
+	if errors.Is(err, repo.ErrVersionConflict) || errors.Is(err, repo.ErrConcurrentUpdate) {
+		return fmt.Errorf("%w: %w", ErrConflict, err)
+	}
+	return err
+}
+
 func (s *ProjectsService) ListPaged(limit, offset int, query string) ([]*model.Project, error) {
-	return s.repo.ListPaged(limit, offset, normalizeQuery(query))
+	items, err := s.repo.ListPaged(limit, offset, normalizeQuery(query))
+	if err != nil {
+		return nil, mapRepoConflict(err)
+	}
+	return items, nil
+}
+
+func (s *ProjectsService) ListPagedWithTotal(limit, offset int, query string) ([]*model.Project, int64, error) {
+	items, total, err := s.repo.ListPagedWithTotal(limit, offset, normalizeQuery(query))
+	if err != nil {
+		return nil, 0, mapRepoConflict(err)
+	}
+	return items, total, nil
 }
 
 func (s *ProjectsService) Count(query string) (int64, error) {
-	return s.repo.Count(normalizeQuery(query))
+	total, err := s.repo.Count(normalizeQuery(query))
+	if err != nil {
+		return 0, mapRepoConflict(err)
+	}
+	return total, nil
 }
 
 func (s *ProjectsService) Search(query string) ([]*model.Project, error) {
-	return s.repo.Search(normalizeQuery(query))
+	items, err := s.repo.Search(normalizeQuery(query))
+	if err != nil {
+		return nil, mapRepoConflict(err)
+	}
+	return items, nil
 }
 
 func normalizeQuery(query string) string {

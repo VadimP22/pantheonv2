@@ -14,8 +14,9 @@ Guidelines for AI agents (and humans) working in this repository.
 - `backend/` — Go-сервис (SQLite + HTTP API);
 - `frontend/` — React SPA (Vite + TypeScript).
 
-Ветка `master`, HEAD `d473e6f`, настроен remote `origin` (`origin/master`,
-`github.com/VadimP22/pantheonv2`). В репозитории есть `docs/CODEBASE_REVIEW.md`.
+Настроен remote `origin` (`github.com/VadimP22/pantheonv2`); актуальные ветка и
+HEAD определяются через `git status`/`git log` в текущем checkout. В репозитории
+есть `docs/CODEBASE_REVIEW.md`.
 
 ## Комментарии в коде
 
@@ -77,20 +78,28 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
   и `dto`.
 - Есть общие пакеты: `backend/lib` (HTTP-хелперы, `IsAPIPath`, cookie-хелперы),
   `backend/internal/webui` (встраиваемый UI), `backend/internal/testdb`
-  (тестовая БД), `backend/middleware/authguard`, а также сиды
-  `backend/lib/langseed` и `backend/lib/adminseed`.
+  (тестовая БД), `backend/middleware/authguard`, `backend/middleware/security`,
+  а также сиды `backend/lib/langseed` и `backend/lib/adminseed`.
 - Часть фич переиспользует чужие слои: `item_completions` использует репозиторий
   `item_registry`, `global_search` — сервисы `projects`, `tasks`, `stockpiles`,
   `announcements` — репозиторий `markdown_files`.
 - Связывание вручную в `main.go`: `New(db)` → `New(repo)` → `New(svc)` →
   `Register(mux)`.
+- `security` подключается ровно один раз через `wrapHandler`: в `main_notag.go`
+  (`!ui`) — `security.New(h)`, в `main_ui.go` (`ui`) —
+  `security.New(webui.NewUIHandler(h, webui.Dist))`; security снаружи
+  `authguard`.
 - Направление зависимостей: репозиторий импортирует модель; сервис — репозиторий и
   модель; контроллер — сервис, модель и `dto`.
 
 ### Миграции
 
 - Файлы в `backend/migrations/` с именованием `NNNNNN_name.up.sql` / `.down.sql`
-  (сейчас 13 пар миграций).
+  (сейчас 15 пар миграций).
+- Миграция `000015` ограничивает `stockpile_resources.item_count` диапазоном
+  `[0, 1_000_000_000]` (`CHECK`) через пересборку таблицы с сохранением id,
+  FK и уникального индекса; down-миграция снимает `CHECK`, не восстанавливая
+  обрезанные значения.
 - Миграции применяются автоматически при старте (`m.Up()`).
 - Миграции встраиваются в бинарник при сборке (`//go:embed migrations` в package main, `backend/lib/migrations.NewSource` оборачивает source/iofs) и применяются из бинарника при старте; файлы остаются на диске для тестов (testdb использует file source).
 - После миграций при старте выполняются идемпотентные сиды: `langseed.Run(db)`
@@ -113,13 +122,20 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
   выставляется с `Secure`; в остальных случаях `Secure=false`. Cookie:
   `HttpOnly`, `SameSite=Lax`, `Path=/`. Время жизни сессии — 12 часов, при
   `remember=true` при логине — 30 дней.
+- IP клиента для лимитера входа определяется по `RemoteAddr`; поддержки
+  доверенных прокси и использования `X-Forwarded-For` нет, переменной окружения
+  для настройки прокси не предусмотрено. Поведение `adminseed`/`ADMIN_*`/`APP_ENV`
+  сохранено; администратор по умолчанию `admin/admin` остаётся предупреждением.
 - UI-статика встраивается пакетом `backend/internal/webui` под build-тегом `ui`
   (`//go:embed dist`): без тега весь тулчейн Go не требует собранного frontend,
-  бинарь с UI собирается `go build -tags ui`. Раздача — верхний диспетчер по префиксу
-  `/api` (внутри mux catch-all не вешать), SPA-fallback 200 на `index.html` для не-`/api`
-  путей, `immutable` на `assets/*`, `no-cache` на `index.html`. Пакет `backend/lib`
+  бинарь с UI собирается `go build -tags ui`. В `main_notag.go` (`!ui`)
+  `wrapHandler(h)` возвращает `security.New(h)`, в `main_ui.go` (`ui`) —
+  `security.New(webui.NewUIHandler(h, webui.Dist))`; security снаружи `webui` и
+  `authguard`. Раздача — верхний диспетчер по префиксу `/api` (внутри mux
+  catch-all не вешать), SPA-fallback 200 на `index.html` для не-`/api` путей,
+  `immutable` на `assets/*`, `no-cache` на `index.html`. Пакет `backend/lib`
   содержит `IsAPIPath` — единственный источник правды для префикса `/api`
-  (`/api` и `/api/`).
+  (`/api` и `/api/`), используется `authguard`, `security` и `webui`.
 
 ### Модель и DTO
 
@@ -142,6 +158,38 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
   `POST /api/auth/logout`, `GET /api/auth/me` и `OPTIONS`; остальные `/api`-пути
   требуют валидную сессию из cookie `pantheon_session` и кладёт пользователя в
   контекст (`lib.UserFromContext`). Не-`/api` пути middleware не трогает.
+  `401` возвращается только при отсутствующей/невалидной/истёкшей сессии
+  (`ErrUnauthorized` сервиса); внутренние ошибки — `500` с маскированным
+  ответом и записью в лог. Токен сессии проверяется строго: 43 символа
+  base64url, декодирование в 32 байта; некорректный/слишком длинный токен
+  отклоняется `401` до обращения к БД.
+- `security` (`backend/middleware/security`) — подключается через
+  `wrapHandler` ровно один раз; на всех ответах (API, не-API, статика UI,
+  отказы) выставляет `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`,
+  `Referrer-Policy: no-referrer`, а на `/api` — `Cache-Control: no-store` до
+  вызова обработчиков; `Cache-Control` статики UI (`immutable` для `assets/*`,
+  `no-cache` для `index.html`) не перезаписывается. `OPTIONS`, не-API пути и
+  безопасные методы проходят без проверок. Для небезопасных методов
+  (`POST`/`PUT`/`PATCH`/`DELETE`) на `/api`: Origin (единственное значение,
+  не `null`, корректный `http`/`https` без opaque/User/Path/RawQuery/Fragment,
+  хост сравнивается с `Host` без учёта регистра с учётом портов по умолчанию)
+  или при отсутствии Origin `Sec-Fetch-Site` только `same-origin`/`none` без
+  учёта регистра; иначе `403` JSON через `lib.WriteError` с текстом
+  `недопустимый источник запроса`. При непустом теле
+  (`ContentLength != 0 || len(TransferEncoding) > 0`) требуется ровно один
+  `Content-Type`, разбираемый `mime.ParseMediaType` как `application/json`
+  без учёта регистра (параметры допустимы), иначе `415` JSON с текстом
+  `требуется Content-Type application/json`; без тела `Content-Type` не
+  требуется; `r.Body` не читается и не подменяется. Проверки идут после
+  заголовков/`no-store` и до `authguard`: Origin/`Sec-Fetch-Site` (`403`),
+  затем Content-Type (`415`).
+- Лимитер входа: атомарная резервация/допуск до bcrypt; бакет по IP
+  (20 неудач/15 мин) и бакет по паре (IP, nickname) (5 неудач/15 мин);
+  ключи фиксированного размера с хешированием; превышение — `429` и
+  `Retry-After`; ранняя проверка длины (`400`) не учитывается; IP клиента —
+  `RemoteAddr`; поддержки доверенных прокси и `X-Forwarded-For` нет, переменной
+  окружения для настройки прокси не предусмотрено.
 - Ошибки сервиса сопоставляются с HTTP-статусами в `writeServiceError`
   (`ErrNotFound` → 404, `ErrInvalidInput` → 400; для ресурсов склада
   `ErrInsufficient` → 409).
@@ -160,6 +208,24 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
   `ErrNoUpdateFields`, когда нечего обновлять.
 - Пагинация по умолчанию: `page=1`, `page_size=6`, `max_page_size=100`.
 - Изменения в БД идут через raw SQL-запросы с параметрами (`?`).
+- Конфликты занятости/блокировки/уникальности → `409`; при ошибке rollback
+  соединение отбрасывается через `driver.ErrBadConn` (пул `database/sql`
+  уничтожает его, а не возвращает в пул). `DELETE /api/stockpiles/{id}` → `409`,
+  пока на склад ссылаются активные (не мягко удалённые) задачи.
+- Markdown `content` в DTO — `*string`: отсутствие/`null` → `400`, явная
+  пустая строка `""` допустима, в ответе `content` остаётся строкой.
+- Список проектов возвращает `items` и `total` из одного читающего снимка.
+- `task_participants` — ограниченные по времени/контексту ретраи; исчерпание
+  busy-ошибок → `409`, закрытые и прочие не-busy ошибки БД → `500`.
+- В задачах `item_registry` — единственный владелец ретрая (бюджет 1 с),
+  внешнего (мультипликативного) ретрая над ним нет; репозиторий `item_registry`
+  при исчерпании ретраев/конфликте возвращает `regrepo.ErrConflict`, сервис
+  задач отображает `regrepo.ErrConflict` в `tasks.ErrConflict`, контроллер
+  возвращает HTTP `409`. Явный непустой `item_id` валидируется даже для
+  чекбоксов, итоговый эффективный `item_id` — для ресурсной задачи и перехода
+  чекбокс→ресурс; production-код `repository/tasks` не меняется.
+- `langseed` — детерминированный отсортированный порядок, приоритет `item.*`
+  над `block.*` (`minecraft:wheat` = `Пшеница`).
 
 ## Frontend конвенции (React/TypeScript/FSD)
 
@@ -206,7 +272,14 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
   `globalSearch.ts`, `auth.ts` …); рядом
   общий хелпер `request<T>` в `http.ts` и единственный экземпляр `QueryClient`
   в `queryClient.ts`. `request<T>` бросает `Error` с сообщением из поля `error`
-  для не-2xx ответов и возвращает `undefined` для `204`.
+  для не-2xx ответов и возвращает `undefined` для `204`. Для строкового тела
+  (включая `""`) `request<T>` добавляет `Content-Type: application/json`, если
+  заголовок не задан явно (проверка без учёта регистра для plain-object,
+  `Headers` и массива кортежей); `Headers` клонируется, входные `init` и
+  контейнеры заголовков не мутируются. При уже существующем `Content-Type`
+  возвращается исходный `init` без изменений; `init === undefined`, запросы без
+  тела и нестроковые тела передаются как есть, `fetch(url, undefined)`
+  сохраняется.
 - Ключи TanStack Query — централизованно в **`src/shared/api/keys.ts`** (фабрики
   вида `{ all, list(params), detail(id) }`).
 - Сгенерированные из Go-DTO типы лежат в `src/shared/generated/dto.ts` (каталог
@@ -229,8 +302,9 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
 
 - Backend-тесты — white-box: файл объявляется в том же пакете, что и код под
   тестом (например, `package tasks`). Тесты есть у репозиториев, сервисов,
-  контроллеров, `lib`, `middleware/authguard`, `internal/webui`, а также
-  маршрутов/guard в `main_test.go`.
+  контроллеров, `lib`, `middleware/authguard`, `middleware/security`,
+  `internal/webui`, а также маршрутов/guard и обёрнутого `wrapHandler` в
+  `main_test.go`/`main_notag_test.go`.
 - Тестовая БД — in-memory SQLite через хелпер `backend/internal/testdb`
   (`testdb.New(t)`): применяются реальные миграции `backend/migrations`, схема
   создаётся только миграциями. База живёт в одном соединении
@@ -270,7 +344,11 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
 - Проверка встроенного UI выполняется тестами пакета `internal/webui` под
   тегом `ui`: `npm run build:ui`, затем `npm run test:ui` (скрипт копирует
   `frontend/dist` в `backend/internal/webui/dist` и запускает
-  `go -C backend test -tags ui ./...`).
+  `go -C backend test -tags ui ./...`). В `webui_test.go` проверяется связка
+  `security.New` + `NewUIHandler` с сохранением `Cache-Control` статики.
+- Frontend-тесты API включают `http.test.ts`, `auth.test.ts`, `projects.test.ts`
+  (инъекция `Content-Type`, сохранение точной формы опций, `Headers`/массив
+  кортежей, нестроковые тела, `undefined` для GET/bodyless).
 
 ## Команды
 

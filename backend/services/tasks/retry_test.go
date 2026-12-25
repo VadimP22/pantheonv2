@@ -6,275 +6,175 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"modernc.org/sqlite"
 
-	"backend/internal/testdb"
+	regrepo "backend/repository/item_registry"
+	tasksrepo "backend/repository/tasks"
 )
 
-func serviceSQLiteBusyError(t *testing.T) error {
+type tasksRetryFixture struct {
+	svc      *TasksService
+	lockDB   *sql.DB
+	lockConn *sql.Conn
+	locked   bool
+}
+
+func newTasksRetryFixture(t *testing.T) *tasksRetryFixture {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "busy.db")
-	db, err := sql.Open("sqlite", path)
+	path := filepath.Join(t.TempDir(), "registry-retry.db")
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(0)")
 	if err != nil {
 		t.Fatalf("открыть БД: %v", err)
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Exec("PRAGMA busy_timeout = 0"); err != nil {
-		t.Fatalf("выставить busy_timeout: %v", err)
+	if _, err := db.Exec(`CREATE TABLE item_localizations (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		lang TEXT NOT NULL,
+		item_id TEXT NOT NULL,
+		item_name TEXT NOT NULL
+	)`); err != nil {
+		t.Fatalf("создать item_localizations: %v", err)
 	}
-	if _, err := db.Exec("CREATE TABLE lock_table (v INTEGER)"); err != nil {
-		t.Fatalf("создать таблицу: %v", err)
+	if _, err := db.Exec(
+		"INSERT INTO item_localizations (lang, item_id, item_name) VALUES ('ru', 'minecraft:stick', 'Палка')",
+	); err != nil {
+		t.Fatalf("засеять предмет: %v", err)
 	}
 
-	lockDB, err := sql.Open("sqlite", path)
+	lockDB, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(0)")
 	if err != nil {
-		t.Fatalf("открыть lock БД: %v", err)
+		t.Fatalf("открыть БД блокировки: %v", err)
 	}
-	lockDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = lockDB.Close() })
 	lockConn, err := lockDB.Conn(context.Background())
 	if err != nil {
 		t.Fatalf("соединение блокировки: %v", err)
 	}
 	t.Cleanup(func() { _ = lockConn.Close() })
-	if _, err := lockConn.ExecContext(context.Background(), "BEGIN EXCLUSIVE"); err != nil {
+
+	f := &tasksRetryFixture{
+		svc:      New(tasksrepo.New(db), nil, regrepo.New(db), nil),
+		lockDB:   lockDB,
+		lockConn: lockConn,
+	}
+	t.Cleanup(func() { f.releaseLock(t) })
+	return f
+}
+
+func (f *tasksRetryFixture) acquireLock(t *testing.T) {
+	t.Helper()
+	if _, err := f.lockConn.ExecContext(context.Background(), "BEGIN EXCLUSIVE"); err != nil {
 		t.Fatalf("взять эксклюзивную блокировку: %v", err)
 	}
-
-	_, busyErr := db.Exec("INSERT INTO lock_table (v) VALUES (1)")
-	if _, err := lockConn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
-		t.Fatalf("снять блокировку: %v", err)
-	}
-	if busyErr == nil {
-		t.Fatal("ожидалась busy-ошибка")
-	}
-	var se *sqlite.Error
-	if !errors.As(busyErr, &se) {
-		t.Fatalf("ожидалась *sqlite.Error, получено %T: %v", busyErr, busyErr)
-	}
-	if se.Code()&0xff != 5 {
-		t.Fatalf("код busy = %d, ожидается база 5", se.Code())
-	}
-	if !isSQLiteBusyError(busyErr) {
-		t.Fatalf("isSQLiteBusyError(%v) = false", busyErr)
-	}
-	return busyErr
+	f.locked = true
 }
 
-func serviceSQLiteMaskedBusyError(t *testing.T) error {
+func (f *tasksRetryFixture) releaseLock(t *testing.T) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "snapshot.db")
-	db1, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatalf("открыть первую БД: %v", err)
+	if !f.locked {
+		return
 	}
-	db1.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db1.Close() })
-	var mode string
-	if err := db1.QueryRow("PRAGMA journal_mode = WAL").Scan(&mode); err != nil {
-		t.Fatalf("включить WAL: %v", err)
+	f.locked = false
+	if _, err := f.lockConn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+		t.Errorf("снять блокировку: %v", err)
 	}
-	if strings.ToLower(mode) != "wal" {
-		t.Fatalf("journal_mode = %q, ожидается wal", mode)
-	}
-	if _, err := db1.Exec("CREATE TABLE snapshot_table (v INTEGER)"); err != nil {
-		t.Fatalf("создать таблицу: %v", err)
-	}
-	if _, err := db1.Exec("INSERT INTO snapshot_table (v) VALUES (1)"); err != nil {
-		t.Fatalf("вставить строку: %v", err)
-	}
-
-	db2, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatalf("открыть вторую БД: %v", err)
-	}
-	db2.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db2.Close() })
-	reader, err := db2.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("соединение читателя: %v", err)
-	}
-	t.Cleanup(func() { _ = reader.Close() })
-	if _, err := reader.ExecContext(context.Background(), "BEGIN DEFERRED"); err != nil {
-		t.Fatalf("начать чтение: %v", err)
-	}
-	var v int
-	if err := reader.QueryRowContext(context.Background(), "SELECT v FROM snapshot_table").Scan(&v); err != nil {
-		t.Fatalf("прочитать снимок: %v", err)
-	}
-	if _, err := db1.Exec("UPDATE snapshot_table SET v = 2"); err != nil {
-		t.Fatalf("записать на первом соединении: %v", err)
-	}
-
-	_, maskedErr := reader.ExecContext(context.Background(), "UPDATE snapshot_table SET v = 3")
-	_, _ = reader.ExecContext(context.Background(), "ROLLBACK")
-	if maskedErr == nil {
-		t.Fatal("ожидалась masked busy-ошибка")
-	}
-	var se *sqlite.Error
-	if !errors.As(maskedErr, &se) {
-		t.Fatalf("ожидалась *sqlite.Error, получено %T: %v", maskedErr, maskedErr)
-	}
-	if se.Code() == 5 || se.Code()&0xff != 5 {
-		t.Fatalf("ожидался masked busy код, получено %d", se.Code())
-	}
-	if se.Code() != 517 {
-		t.Fatalf("ожидался код 517, получено %d", se.Code())
-	}
-	return maskedErr
 }
 
-func serviceSQLiteUniqueError(t *testing.T) error {
-	t.Helper()
-	db := testdb.New(t)
-	if _, err := db.Exec("CREATE TABLE u (v INTEGER UNIQUE)"); err != nil {
-		t.Fatalf("создать таблицу: %v", err)
-	}
-	if _, err := db.Exec("INSERT INTO u (v) VALUES (1)"); err != nil {
-		t.Fatalf("вставить первую строку: %v", err)
-	}
-	_, uniqueErr := db.Exec("INSERT INTO u (v) VALUES (1)")
-	if uniqueErr == nil {
-		t.Fatal("ожидалась unique-ошибка")
-	}
-	var se *sqlite.Error
-	if !errors.As(uniqueErr, &se) {
-		t.Fatalf("ожидалась *sqlite.Error, получено %T: %v", uniqueErr, uniqueErr)
-	}
-	if se.Code() != 2067 {
-		t.Fatalf("код unique = %d, ожидается 2067", se.Code())
-	}
-	return uniqueErr
-}
+func TestMapRegistryError(t *testing.T) {
+	wrapped := fmt.Errorf("wrap: %w", regrepo.ErrConflict)
+	other := errors.New("boom")
 
-func TestWithRegistryRetry(t *testing.T) {
-	t.Run("кратковременная busy-ошибка до успеха", func(t *testing.T) {
-		busyErr := serviceSQLiteBusyError(t)
-		synctest.Test(t, func(t *testing.T) {
-			calls := 0
-			start := time.Now()
-			err := withRegistryRetry(func() error {
-				calls++
-				if calls <= 2 {
-					return busyErr
-				}
-				return nil
-			})
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("withRegistryRetry: %v", err)
-			}
-			if calls != 3 {
-				t.Fatalf("вызовов callback = %d, ожидается 3", calls)
-			}
-			if elapsed != 30*time.Millisecond {
-				t.Fatalf("elapsed = %v, ожидается 30ms", elapsed)
-			}
-		})
-	})
-
-	t.Run("обычная ошибка без повтора", func(t *testing.T) {
-		sentinel := errors.New("boom")
-		calls := 0
-		err := withRegistryRetry(func() error {
-			calls++
-			return sentinel
-		})
-		if err != sentinel {
-			t.Fatalf("err = %v, ожидается исходная ошибка %v", err, sentinel)
+	t.Run("прямой конфликт", func(t *testing.T) {
+		mapped := mapRegistryError(regrepo.ErrConflict)
+		if !errors.Is(mapped, ErrConflict) {
+			t.Fatalf("mapRegistryError(%v) = %v, ожидается ErrConflict", regrepo.ErrConflict, mapped)
 		}
-		if calls != 1 {
-			t.Fatalf("вызовов callback = %d, ожидается 1", calls)
-		}
-		if errors.Is(err, ErrConflict) {
-			t.Fatalf("err = %v не должен быть ErrConflict", err)
+		if !errors.Is(mapped, regrepo.ErrConflict) {
+			t.Fatalf("mapRegistryError(%v) = %v, ожидается regrepo.ErrConflict в цепочке", regrepo.ErrConflict, mapped)
 		}
 	})
 
-	t.Run("исчерпание попыток", func(t *testing.T) {
-		busyErr := serviceSQLiteBusyError(t)
-		synctest.Test(t, func(t *testing.T) {
-			calls := 0
-			start := time.Now()
-			err := withRegistryRetry(func() error {
-				calls++
-				return busyErr
-			})
-			elapsed := time.Since(start)
-			if !errors.Is(err, ErrConflict) {
-				t.Fatalf("err = %v, ожидается ErrConflict", err)
-			}
-			if calls != registryMaxAttempts {
-				t.Fatalf("вызовов callback = %d, ожидается %d", calls, registryMaxAttempts)
-			}
-			if elapsed != 1650*time.Millisecond {
-				t.Fatalf("elapsed = %v, ожидается 1650ms", elapsed)
-			}
-		})
+	t.Run("обёрнутый конфликт", func(t *testing.T) {
+		mapped := mapRegistryError(wrapped)
+		if !errors.Is(mapped, ErrConflict) {
+			t.Fatalf("mapRegistryError(%v) = %v, ожидается ErrConflict", wrapped, mapped)
+		}
+		if !errors.Is(mapped, regrepo.ErrConflict) {
+			t.Fatalf("mapRegistryError(%v) = %v, ожидается regrepo.ErrConflict в цепочке", wrapped, mapped)
+		}
 	})
 
-	t.Run("ограничение backoff", func(t *testing.T) {
-		busyErr := serviceSQLiteBusyError(t)
-		synctest.Test(t, func(t *testing.T) {
-			calls := 0
-			start := time.Now()
-			err := withRegistryRetry(func() error {
-				calls++
-				if calls <= 5 {
-					return busyErr
-				}
-				return nil
-			})
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("withRegistryRetry: %v", err)
-			}
-			if calls != 6 {
-				t.Fatalf("вызовов callback = %d, ожидается 6", calls)
-			}
-			if elapsed != 250*time.Millisecond {
-				t.Fatalf("elapsed = %v, ожидается 250ms", elapsed)
-			}
-		})
+	t.Run("обычная ошибка", func(t *testing.T) {
+		mapped := mapRegistryError(other)
+		if mapped != other {
+			t.Fatalf("mapRegistryError(%v) = %v, ожидается исходная ошибка", other, mapped)
+		}
+		if errors.Is(mapped, ErrConflict) || errors.Is(mapped, ErrInvalidInput) {
+			t.Fatalf("mapRegistryError(%v) = %v не должен маппиться в sentinel", other, mapped)
+		}
 	})
 }
 
-func TestIsSQLiteBusyError(t *testing.T) {
-	busyErr := serviceSQLiteBusyError(t)
-	maskedErr := serviceSQLiteMaskedBusyError(t)
-	uniqueErr := serviceSQLiteUniqueError(t)
+func TestEnsureItemExistsRegistryConflictSingleRetry(t *testing.T) {
+	f := newTasksRetryFixture(t)
+	f.acquireLock(t)
 
+	start := time.Now()
+	err := f.svc.ensureItemExists("minecraft:stick")
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("err = %v, ожидается ErrConflict", err)
+	}
+	if !errors.Is(err, regrepo.ErrConflict) {
+		t.Fatalf("err = %v, ожидается regrepo.ErrConflict в цепочке", err)
+	}
 	var se *sqlite.Error
-	if !errors.As(maskedErr, &se) {
-		t.Fatalf("masked error = %T, ожидается *sqlite.Error", maskedErr)
+	if !errors.As(err, &se) {
+		t.Fatalf("err = %v, ожидается *sqlite.Error в цепочке", err)
 	}
-	if se.Code() == 5 || se.Code()&0xff != 5 || se.Code() != 517 {
-		t.Fatalf("masked busy код = %d, ожидается 517 с базой 5", se.Code())
+	if errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("err = %v не должен быть ErrInvalidInput", err)
+	}
+	if elapsed >= 5*time.Second {
+		t.Fatalf("elapsed = %v, ожидается один бюджет ретрая реестра без внешнего цикла", elapsed)
 	}
 
-	cases := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"busy-ошибка", busyErr, true},
-		{"обёрнутая busy-ошибка", fmt.Errorf("wrap: %w", busyErr), true},
-		{"busy-ошибка с расширенными битами", maskedErr, true},
-		{"unique-ошибка", uniqueErr, false},
-		{"обычная ошибка", errors.New("boom"), false},
-		{"отсутствие ошибки", nil, false},
+	f.releaseLock(t)
+	if err := f.svc.ensureItemExists("minecraft:stick"); err != nil {
+		t.Fatalf("ensureItemExists после снятия блокировки: %v", err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := isSQLiteBusyError(tc.err); got != tc.want {
-				t.Fatalf("isSQLiteBusyError(%v) = %v, ожидается %v", tc.err, got, tc.want)
-			}
-		})
+}
+
+func TestEnsureItemExistsRegistryTransientBusy(t *testing.T) {
+	f := newTasksRetryFixture(t)
+	f.acquireLock(t)
+
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		close(started)
+		done <- f.svc.ensureItemExists("minecraft:stick")
+	}()
+	<-started
+	time.Sleep(150 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("вызов завершился под блокировкой: %v", err)
+	default:
+	}
+
+	f.releaseLock(t)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ensureItemExists после снятия блокировки: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("операция не завершилась после снятия блокировки")
 	}
 }

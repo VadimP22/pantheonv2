@@ -206,6 +206,73 @@ func TestCreateCheckbox(t *testing.T) {
 	}
 }
 
+func TestCreateCheckboxItemID(t *testing.T) {
+	t.Run("неизвестный item_id отклонён", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+
+		_, err := e.svc.Create(model.CreateTaskInput{
+			Name:         "чек",
+			IsCheckbox:   true,
+			IconItemName: "minecraft:stick",
+			ItemID:       "  minecraft:unknown  ",
+		})
+		if !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+		var count int
+		if err := e.db.QueryRow("SELECT COUNT(*) FROM tasks").Scan(&count); err != nil {
+			t.Fatalf("посчитать задачи: %v", err)
+		}
+		if count != 0 {
+			t.Fatalf("задач = %d, ожидается 0", count)
+		}
+	})
+
+	t.Run("валидный item_id сохранён", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+
+		created, err := e.svc.Create(model.CreateTaskInput{
+			Name:         "чек",
+			IsCheckbox:   true,
+			IconItemName: "minecraft:stick",
+			ItemID:       "  minecraft:stick  ",
+		})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if !created.IsCheckbox || created.ItemID != "minecraft:stick" {
+			t.Fatalf("created = %+v, ожидаются checkbox и item_id=minecraft:stick", created)
+		}
+		got, err := e.svc.GetByID(created.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		if got.ItemID != "minecraft:stick" || !got.IsCheckbox {
+			t.Fatalf("got = %+v, ожидаются сохранённые item_id и checkbox", got)
+		}
+	})
+
+	t.Run("пробельный item_id допустим", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+
+		created, err := e.svc.Create(model.CreateTaskInput{
+			Name:         "чек",
+			IsCheckbox:   true,
+			IconItemName: "minecraft:stick",
+			ItemID:       "   ",
+		})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if created.ItemID != "" {
+			t.Fatalf("ItemID = %q, ожидается пустая строка", created.ItemID)
+		}
+	})
+}
+
 func TestCreateWithProject(t *testing.T) {
 	e := newEnv(t)
 	seedItem(t, e.db, "minecraft:stick")
@@ -313,6 +380,128 @@ func TestUpdateHappy(t *testing.T) {
 	if updated.ItemCount != 5 || updated.TargetItemCount != 20 {
 		t.Fatalf("счётчики = (%d, %d), ожидается (5, 20)", updated.ItemCount, updated.TargetItemCount)
 	}
+}
+
+func TestUpdateItemIDFinalValidation(t *testing.T) {
+	insertCheckbox := func(t *testing.T, db *sql.DB, iconItemName, itemID string) int64 {
+		t.Helper()
+		res, err := db.Exec(
+			`INSERT INTO tasks (name, icon_item_name, is_checkbox, done, item_id, item_count, target_item_count, deleted)
+			 VALUES ('legacy', ?, 1, 0, ?, 0, 0, 0)`,
+			iconItemName, itemID,
+		)
+		if err != nil {
+			t.Fatalf("засеять checkbox: %v", err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			t.Fatalf("id checkbox: %v", err)
+		}
+		return id
+	}
+
+	t.Run("legacy checkbox с неизвестным item_id обновляется", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+		id := insertCheckbox(t, e.db, "minecraft:stick", "minecraft:unknown")
+
+		got, err := e.svc.Update(id, model.UpdateTaskInput{Name: ptr("чек"), Done: ptr(true)})
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if got.Name != "чек" || !got.Done || got.ItemID != "minecraft:unknown" || !got.IsCheckbox {
+			t.Fatalf("got = %+v, ожидаются применённые name/done и сохранённый item_id", got)
+		}
+	})
+
+	t.Run("checkbox с неизвестным item_id не переходит в ресурсную", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+		sp := seedStockpile(t, e.db)
+		id := insertCheckbox(t, e.db, "minecraft:stick", "minecraft:unknown")
+
+		if _, err := e.svc.Update(id, model.UpdateTaskInput{
+			IsCheckbox:  ptr(false),
+			StockpileID: ptr(sp),
+		}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+		var isCheckbox int
+		var itemID string
+		var stockpileID sql.NullInt64
+		if err := e.db.QueryRow(
+			"SELECT is_checkbox, item_id, stockpile_id FROM tasks WHERE id = ?", id,
+		).Scan(&isCheckbox, &itemID, &stockpileID); err != nil {
+			t.Fatalf("прочитать задачу: %v", err)
+		}
+		if isCheckbox != 1 || itemID != "minecraft:unknown" || stockpileID.Valid {
+			t.Fatalf("после ошибки is_checkbox=%d item_id=%q stockpile=%v", isCheckbox, itemID, stockpileID)
+		}
+	})
+
+	t.Run("checkbox с пустым item_id не переходит в ресурсную", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+		sp := seedStockpile(t, e.db)
+		id := insertCheckbox(t, e.db, "minecraft:stick", "")
+
+		if _, err := e.svc.Update(id, model.UpdateTaskInput{
+			IsCheckbox:  ptr(false),
+			StockpileID: ptr(sp),
+		}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+
+	t.Run("ресурсная с неизвестным item_id отклоняет обновление", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+		id := insertRawTask(t, e.db, "minecraft:unknown", nil)
+
+		if _, err := e.svc.Update(id, model.UpdateTaskInput{Name: ptr("новое")}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+
+	t.Run("checkbox с валидным item_id переходит в ресурсную", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+		seedItem(t, e.db, "minecraft:stone")
+		sp := seedStockpile(t, e.db)
+		id := insertCheckbox(t, e.db, "minecraft:stone", "minecraft:stick")
+
+		got, err := e.svc.Update(id, model.UpdateTaskInput{
+			IsCheckbox:  ptr(false),
+			StockpileID: ptr(sp),
+		})
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		if got.IsCheckbox || got.ItemID != "minecraft:stick" || got.IconItemName != "minecraft:stick" {
+			t.Fatalf("got = %+v, ожидаются resource, item_id и синхронизированная иконка", got)
+		}
+		if got.StockpileID == nil || *got.StockpileID != sp {
+			t.Fatalf("StockpileID = %v, ожидается %d", got.StockpileID, sp)
+		}
+	})
+
+	t.Run("явный неизвестный item_id у checkbox отклонён", func(t *testing.T) {
+		e := newEnv(t)
+		seedItem(t, e.db, "minecraft:stick")
+		created, err := e.svc.Create(model.CreateTaskInput{
+			Name:         "чек",
+			IsCheckbox:   true,
+			IconItemName: "minecraft:stick",
+		})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if _, err := e.svc.Update(created.ID, model.UpdateTaskInput{
+			ItemID: ptr("minecraft:unknown"),
+		}); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
 }
 
 func TestDeleteSoftDelete(t *testing.T) {

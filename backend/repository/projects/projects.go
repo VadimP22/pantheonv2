@@ -25,6 +25,16 @@ var (
 	ErrTaskAlreadyLinked    = errors.New("projects: task already linked")
 	ErrVersionConflict      = errors.New("projects: version conflict")
 	ErrConcurrentUpdate     = errors.New("projects: concurrent update")
+	errTxState              = errors.New("projects: transaction state uncertain")
+
+	readRetryBudget  = 1 * time.Second
+	writeRetryBudget = 3 * time.Second
+)
+
+const (
+	retryBaseBackoff = 10 * time.Millisecond
+	retryMaxBackoff  = 50 * time.Millisecond
+	retryJitterMax   = 10 * time.Millisecond
 )
 
 const (
@@ -107,63 +117,227 @@ func isSQLiteUniqueConstraint(se *sqlite.Error) bool {
 		(base == sqlite3.SQLITE_CONSTRAINT && strings.Contains(se.Error(), "UNIQUE constraint failed"))
 }
 
-func mapSQLiteError(err error, uniqueAsConflict bool) error {
+func isBusySQLiteError(err error) bool {
 	var se *sqlite.Error
 	if !errors.As(err, &se) {
+		return false
+	}
+	code := se.Code() & 0xff
+	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
+}
+
+func isUniqueSQLiteError(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	return isSQLiteUniqueConstraint(se)
+}
+
+func mapQuerySQLiteError(err error, uniqueAsConflict bool) error {
+	if err == nil || errors.Is(err, errTxState) {
 		return err
 	}
-	code := se.Code()
-	base := code & 0xff
-	if base == sqlite3.SQLITE_BUSY || base == sqlite3.SQLITE_LOCKED {
-		return fmt.Errorf("%w: %v", ErrConcurrentUpdate, se)
-	}
-	if uniqueAsConflict && isSQLiteUniqueConstraint(se) {
-		return fmt.Errorf("%w: %v", ErrConcurrentUpdate, se)
+	if uniqueAsConflict && isUniqueSQLiteError(err) {
+		return fmt.Errorf("%w: %v", ErrConcurrentUpdate, err)
 	}
 	return err
 }
 
-func withImmediateTx(db *sql.DB, fn func(ctx context.Context, conn *sql.Conn) error) error {
-	ctx := context.Background()
+func mapSQLiteError(err error, uniqueAsConflict bool) error {
+	if err == nil || errors.Is(err, errTxState) {
+		return err
+	}
+	if isBusySQLiteError(err) || (uniqueAsConflict && isUniqueSQLiteError(err)) {
+		return fmt.Errorf("%w: %v", ErrConcurrentUpdate, err)
+	}
+	return err
+}
+
+func nextDelay(attempt int) time.Duration {
+	shift := attempt - 1
+	if shift < 0 {
+		shift = 0
+	}
+	if shift > 8 {
+		shift = 8
+	}
+	d := retryBaseBackoff << uint(shift)
+	if d <= 0 || d > retryMaxBackoff {
+		d = retryMaxBackoff
+	}
+	jitter := time.Duration(time.Now().UnixNano() % int64(retryJitterMax+1))
+	return d + jitter
+}
+
+func retry(ctx context.Context, budget time.Duration, run func(context.Context) error) error {
+	deadline := time.Now().Add(budget)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var lastErr error
+	for attempt := 0; ; attempt++ {
+		err := run(ctx)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, errTxState) || !isBusySQLiteError(err) {
+			return err
+		}
+		lastErr = err
+		remaining := time.Until(deadline)
+		if remaining <= 0 || ctx.Err() != nil {
+			return fmt.Errorf("%w: %v", ErrConcurrentUpdate, lastErr)
+		}
+		delay := nextDelay(attempt + 1)
+		if delay > remaining {
+			delay = remaining
+		}
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return fmt.Errorf("%w: %v", ErrConcurrentUpdate, lastErr)
+			case <-timer.C:
+			}
+		}
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			return fmt.Errorf("%w: %v", ErrConcurrentUpdate, lastErr)
+		}
+	}
+}
+
+func rollback(conn *sql.Conn) error {
+	_, err := conn.ExecContext(context.Background(), "ROLLBACK")
+	return err
+}
+
+func discardConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+}
+
+func runConnOnce(ctx context.Context, db *sql.DB, fn func(context.Context, *sql.Conn) error) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("acquire sqlite connection: %w", err)
+		return err
+	}
+	defer conn.Close()
+	return fn(ctx, conn)
+}
+
+func withConn(ctx context.Context, db *sql.DB, fn func(context.Context, *sql.Conn) error) error {
+	err := retry(ctx, readRetryBudget, func(ctx context.Context) error {
+		return runConnOnce(ctx, db, fn)
+	})
+	return mapSQLiteError(err, true)
+}
+
+func runImmediateTx(ctx context.Context, db *sql.DB, fn func(context.Context, *sql.Conn) error) (err error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		return fmt.Errorf("begin immediate transaction: %w", mapSQLiteError(err, true))
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		}
-	}()
-	if err := fn(ctx, conn); err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return fmt.Errorf("commit transaction: %w", mapSQLiteError(err, true))
-	}
-	committed = true
-	return nil
+
+	txActive := true
+	defer func() {
+		if r := recover(); r != nil {
+			if txActive {
+				if rbErr := rollback(conn); rbErr != nil {
+					discardConn(conn)
+				}
+				txActive = false
+			}
+			panic(r)
+		}
+		if !txActive {
+			return
+		}
+		if err != nil {
+			if rbErr := rollback(conn); rbErr != nil {
+				discardConn(conn)
+				err = fmt.Errorf("%w: rollback failed after %v: %v", errTxState, err, rbErr)
+			}
+			txActive = false
+			return
+		}
+		if _, cErr := conn.ExecContext(ctx, "COMMIT"); cErr != nil {
+			if rbErr := rollback(conn); rbErr != nil {
+				discardConn(conn)
+				err = fmt.Errorf("%w: commit failed after %v: %v", errTxState, cErr, rbErr)
+				txActive = false
+				return
+			}
+			txActive = false
+			err = cErr
+			return
+		}
+		txActive = false
+	}()
+
+	err = fn(ctx, conn)
+	return err
 }
 
-func withReadSnapshot(db *sql.DB, fn func(ctx context.Context, conn *sql.Conn) error) error {
-	ctx := context.Background()
+func withImmediateTx(ctx context.Context, db *sql.DB, fn func(context.Context, *sql.Conn) error) error {
+	err := retry(ctx, writeRetryBudget, func(ctx context.Context) error {
+		return runImmediateTx(ctx, db, fn)
+	})
+	return mapSQLiteError(err, true)
+}
+
+func runReadSnapshot(ctx context.Context, db *sql.DB, fn func(context.Context, *sql.Conn) error) (err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("acquire sqlite connection: %w", err)
+		return err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
-		return fmt.Errorf("begin read transaction: %w", mapSQLiteError(err, true))
+		return err
 	}
+
+	txActive := true
 	defer func() {
-		_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		if r := recover(); r != nil {
+			if txActive {
+				if rbErr := rollback(conn); rbErr != nil {
+					discardConn(conn)
+				}
+				txActive = false
+			}
+			panic(r)
+		}
+		if !txActive {
+			return
+		}
+		rbErr := rollback(conn)
+		txActive = false
+		if rbErr != nil {
+			discardConn(conn)
+			if err != nil {
+				err = fmt.Errorf("%w: rollback failed after %v: %v", errTxState, err, rbErr)
+			} else {
+				err = fmt.Errorf("%w: rollback read transaction: %v", errTxState, rbErr)
+			}
+		}
 	}()
-	return fn(ctx, conn)
+
+	err = fn(ctx, conn)
+	return err
+}
+
+func withReadSnapshot(ctx context.Context, db *sql.DB, fn func(context.Context, *sql.Conn) error) error {
+	err := retry(ctx, readRetryBudget, func(ctx context.Context) error {
+		return runReadSnapshot(ctx, db, fn)
+	})
+	return mapSQLiteError(err, true)
 }
 
 type projectVersionPayload struct {
@@ -200,11 +374,11 @@ func readProjectState(ctx context.Context, conn *sql.Conn, id int64) (*model.Pro
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "", sql.ErrNoRows
 		}
-		return nil, "", fmt.Errorf("read project %d: %w", id, mapSQLiteError(err, true))
+		return nil, "", fmt.Errorf("read project %d: %w", id, mapQuerySQLiteError(err, true))
 	}
 	rows, err := conn.QueryContext(ctx, "SELECT task_id FROM project_tasks WHERE project_id = ? ORDER BY task_id", id)
 	if err != nil {
-		return nil, "", fmt.Errorf("read project %d tasks: %w", id, mapSQLiteError(err, true))
+		return nil, "", fmt.Errorf("read project %d tasks: %w", id, mapQuerySQLiteError(err, true))
 	}
 	defer rows.Close()
 	ids := make([]int64, 0)
@@ -216,23 +390,31 @@ func readProjectState(ctx context.Context, conn *sql.Conn, id int64) (*model.Pro
 		ids = append(ids, taskID)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, "", fmt.Errorf("iterate project %d tasks: %w", id, mapSQLiteError(err, true))
+		return nil, "", fmt.Errorf("iterate project %d tasks: %w", id, mapQuerySQLiteError(err, true))
 	}
 	return p, projectVersion(p.ID, p.Name, p.Description, p.IconID, p.Priority, updatedAtRaw, ids), nil
 }
 
 func (r *ProjectsRepository) CreateWithVersion(in *model.CreateProjectInput) (string, error) {
 	now := nowRFC3339()
-	res, err := r.db.Exec(
-		"INSERT INTO projects (name, description, icon_id, priority, updated_at) VALUES (?, ?, ?, ?, ?)",
-		in.Name, in.Description, in.IconID, in.Priority, now,
-	)
+	var id int64
+	err := withImmediateTx(context.Background(), r.db, func(ctx context.Context, conn *sql.Conn) error {
+		res, err := conn.ExecContext(
+			ctx,
+			"INSERT INTO projects (name, description, icon_id, priority, updated_at) VALUES (?, ?, ?, ?, ?)",
+			in.Name, in.Description, in.IconID, in.Priority, now,
+		)
+		if err != nil {
+			return fmt.Errorf("insert project: %w", mapQuerySQLiteError(err, true))
+		}
+		id, err = res.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("insert project: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return "", fmt.Errorf("insert project: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return "", fmt.Errorf("insert project: %w", err)
+		return "", err
 	}
 	in.ID = id
 	in.UpdatedAt, _ = time.Parse(time.RFC3339, now)
@@ -247,7 +429,7 @@ func (r *ProjectsRepository) Create(in *model.CreateProjectInput) error {
 func (r *ProjectsRepository) GetByIDWithVersion(id int64) (*model.Project, string, error) {
 	var project *model.Project
 	var version string
-	err := withReadSnapshot(r.db, func(ctx context.Context, conn *sql.Conn) error {
+	err := withReadSnapshot(context.Background(), r.db, func(ctx context.Context, conn *sql.Conn) error {
 		p, v, err := readProjectState(ctx, conn, id)
 		if err != nil {
 			return err
@@ -267,6 +449,26 @@ func (r *ProjectsRepository) GetByID(id int64) (*model.Project, error) {
 	return p, err
 }
 
+func queryProjects(ctx context.Context, conn *sql.Conn, query string, args ...any) ([]*model.Project, error) {
+	rows, err := conn.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]*model.Project, 0)
+	for rows.Next() {
+		p, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapQuerySQLiteError(err, true)
+	}
+	return out, nil
+}
+
 func (r *ProjectsRepository) ListPaged(limit, offset int, query string) ([]*model.Project, error) {
 	tail := "ORDER BY " + colID + " LIMIT ? OFFSET ?"
 	args := []any{limit, offset}
@@ -274,21 +476,18 @@ func (r *ProjectsRepository) ListPaged(limit, offset int, query string) ([]*mode
 		tail = nameContainsWhere + " " + tail
 		args = append([]any{query}, args...)
 	}
-	rows, err := r.db.Query(buildSelect(tail), args...)
-	if err != nil {
-		return nil, fmt.Errorf("list projects: %w", err)
-	}
-	defer rows.Close()
-	out := make([]*model.Project, 0)
-	for rows.Next() {
-		p, err := scanProject(rows)
+	querySQL := buildSelect(tail)
+	var out []*model.Project
+	err := withConn(context.Background(), r.db, func(ctx context.Context, conn *sql.Conn) error {
+		items, err := queryProjects(ctx, conn, querySQL, args...)
 		if err != nil {
-			return nil, fmt.Errorf("list projects: %w", err)
+			return fmt.Errorf("list projects: %w", err)
 		}
-		out = append(out, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate projects: %w", err)
+		out = items
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -301,11 +500,47 @@ func (r *ProjectsRepository) Count(query string) (int64, error) {
 		args = append(args, query)
 	}
 	var total int64
-	err := r.db.QueryRow(querySQL, args...).Scan(&total)
+	err := withConn(context.Background(), r.db, func(ctx context.Context, conn *sql.Conn) error {
+		if err := conn.QueryRowContext(ctx, querySQL, args...).Scan(&total); err != nil {
+			return fmt.Errorf("count projects: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("count projects: %w", err)
+		return 0, err
 	}
 	return total, nil
+}
+
+func (r *ProjectsRepository) ListPagedWithTotal(limit, offset int, query string) ([]*model.Project, int64, error) {
+	tail := "ORDER BY " + colID + " LIMIT ? OFFSET ?"
+	pageArgs := []any{limit, offset}
+	countSQL := "SELECT COUNT(*) FROM projects"
+	countArgs := make([]any, 0, 1)
+	if query != "" {
+		tail = nameContainsWhere + " " + tail
+		pageArgs = append([]any{query}, pageArgs...)
+		countSQL += " " + nameContainsWhere
+		countArgs = append(countArgs, query)
+	}
+	pageSQL := buildSelect(tail)
+	var out []*model.Project
+	var total int64
+	err := withReadSnapshot(context.Background(), r.db, func(ctx context.Context, conn *sql.Conn) error {
+		items, err := queryProjects(ctx, conn, pageSQL, pageArgs...)
+		if err != nil {
+			return fmt.Errorf("list projects page: %w", err)
+		}
+		if err := conn.QueryRowContext(ctx, countSQL, countArgs...).Scan(&total); err != nil {
+			return fmt.Errorf("count projects: %w", err)
+		}
+		out = items
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
 func (r *ProjectsRepository) Search(query string) ([]*model.Project, error) {
@@ -315,35 +550,31 @@ func (r *ProjectsRepository) Search(query string) ([]*model.Project, error) {
 		tail = nameOrDescriptionContainsWhere + " " + tail
 		args = append(args, query, query)
 	}
-	rows, err := r.db.Query(buildSelect(tail), args...)
-	if err != nil {
-		return nil, fmt.Errorf("search projects: %w", err)
-	}
-	defer rows.Close()
-
-	out := make([]*model.Project, 0)
-	for rows.Next() {
-		p, err := scanProject(rows)
+	querySQL := buildSelect(tail)
+	var out []*model.Project
+	err := withConn(context.Background(), r.db, func(ctx context.Context, conn *sql.Conn) error {
+		items, err := queryProjects(ctx, conn, querySQL, args...)
 		if err != nil {
-			return nil, fmt.Errorf("search projects: %w", err)
+			return fmt.Errorf("search projects: %w", err)
 		}
-		out = append(out, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate projects for search: %w", err)
+		out = items
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
 func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
-	return withImmediateTx(r.db, func(ctx context.Context, conn *sql.Conn) error {
+	return withImmediateTx(context.Background(), r.db, func(ctx context.Context, conn *sql.Conn) error {
 		var exists int
 		err := conn.QueryRowContext(ctx, "SELECT 1 FROM projects WHERE "+colID+" = ?", projectID).Scan(&exists)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrProjectNotFound
 		}
 		if err != nil {
-			return fmt.Errorf("check project %d: %w", projectID, mapSQLiteError(err, true))
+			return fmt.Errorf("check project %d: %w", projectID, mapQuerySQLiteError(err, true))
 		}
 
 		var deleted int
@@ -352,7 +583,7 @@ func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
 			return fmt.Errorf("%w: %d", ErrTaskNotFound, taskID)
 		}
 		if err != nil {
-			return fmt.Errorf("check task %d: %w", taskID, mapSQLiteError(err, true))
+			return fmt.Errorf("check task %d: %w", taskID, mapQuerySQLiteError(err, true))
 		}
 
 		var owner int64
@@ -364,7 +595,7 @@ func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
 			return fmt.Errorf("%w: %d", ErrTaskInAnotherProject, taskID)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("check task %d owner: %w", taskID, mapSQLiteError(err, true))
+			return fmt.Errorf("check task %d owner: %w", taskID, mapQuerySQLiteError(err, true))
 		}
 
 		if _, err := conn.ExecContext(
@@ -376,14 +607,14 @@ func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
 			if errors.As(err, &se) && isSQLiteUniqueConstraint(se) {
 				return fmt.Errorf("%w: %d", ErrTaskAlreadyLinked, taskID)
 			}
-			return fmt.Errorf("link task: %w", mapSQLiteError(err, false))
+			return fmt.Errorf("link task: %w", mapQuerySQLiteError(err, false))
 		}
 		if _, err := conn.ExecContext(
 			ctx,
 			"UPDATE projects SET "+colUpdatedAt+" = ? WHERE "+colID+" = ?",
 			nowRFC3339(), projectID,
 		); err != nil {
-			return fmt.Errorf("touch project %d: %w", projectID, mapSQLiteError(err, true))
+			return fmt.Errorf("touch project %d: %w", projectID, mapQuerySQLiteError(err, true))
 		}
 		return nil
 	})
@@ -437,7 +668,7 @@ func (r *ProjectsRepository) Save(projectID int64, fields model.UpdateProjectInp
 	}
 	var project *model.Project
 	var version string
-	err := withImmediateTx(r.db, func(ctx context.Context, conn *sql.Conn) error {
+	err := withImmediateTx(context.Background(), r.db, func(ctx context.Context, conn *sql.Conn) error {
 		_, currentVersion, err := readProjectState(ctx, conn, projectID)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -456,12 +687,12 @@ func (r *ProjectsRepository) Save(projectID int64, fields model.UpdateProjectInp
 					return fmt.Errorf("%w: %d", ErrTaskNotFound, taskID)
 				}
 				if err != nil {
-					return fmt.Errorf("check task %d: %w", taskID, mapSQLiteError(err, true))
+					return fmt.Errorf("check task %d: %w", taskID, mapQuerySQLiteError(err, true))
 				}
 				var owner int64
 				err = conn.QueryRowContext(ctx, "SELECT project_id FROM project_tasks WHERE task_id = ?", taskID).Scan(&owner)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return fmt.Errorf("check task %d owner: %w", taskID, mapSQLiteError(err, true))
+					return fmt.Errorf("check task %d owner: %w", taskID, mapQuerySQLiteError(err, true))
 				}
 				if err == nil && owner != projectID {
 					return fmt.Errorf("%w: %d", ErrTaskInAnotherProject, taskID)
@@ -475,12 +706,12 @@ func (r *ProjectsRepository) Save(projectID int64, fields model.UpdateProjectInp
 				"UPDATE projects SET "+strings.Join(sets, ", ")+" WHERE "+colID+" = ?",
 				updateArgs...,
 			); err != nil {
-				return fmt.Errorf("update project %d: %w", projectID, mapSQLiteError(err, true))
+				return fmt.Errorf("update project %d: %w", projectID, mapQuerySQLiteError(err, true))
 			}
 		}
 		if taskIDs != nil {
 			if _, err := conn.ExecContext(ctx, "DELETE FROM project_tasks WHERE project_id = ?", projectID); err != nil {
-				return fmt.Errorf("clear project %d tasks: %w", projectID, mapSQLiteError(err, true))
+				return fmt.Errorf("clear project %d tasks: %w", projectID, mapQuerySQLiteError(err, true))
 			}
 			for _, taskID := range *taskIDs {
 				if _, err := conn.ExecContext(
@@ -488,7 +719,7 @@ func (r *ProjectsRepository) Save(projectID int64, fields model.UpdateProjectInp
 					"INSERT INTO project_tasks (project_id, task_id) VALUES (?, ?)",
 					projectID, taskID,
 				); err != nil {
-					return fmt.Errorf("link task %d to project %d: %w", taskID, projectID, mapSQLiteError(err, true))
+					return fmt.Errorf("link task %d to project %d: %w", taskID, projectID, mapQuerySQLiteError(err, true))
 				}
 			}
 		}
@@ -498,7 +729,7 @@ func (r *ProjectsRepository) Save(projectID int64, fields model.UpdateProjectInp
 			nowRFC3339(), projectID,
 		)
 		if err != nil {
-			return fmt.Errorf("touch project %d: %w", projectID, mapSQLiteError(err, true))
+			return fmt.Errorf("touch project %d: %w", projectID, mapQuerySQLiteError(err, true))
 		}
 		n, err := res.RowsAffected()
 		if err != nil {

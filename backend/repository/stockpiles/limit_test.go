@@ -3,7 +3,6 @@ package stockpiles
 import (
 	"context"
 	"database/sql"
-	"math"
 	"path/filepath"
 	"testing"
 
@@ -57,8 +56,8 @@ func TestListPagedWithTotal(t *testing.T) {
 func TestGetByIDClampsCorruptAggregate(t *testing.T) {
 	r, db := newRepo(t)
 	sp := seedStockpile(t, db, "склад")
-	seedResource(t, db, sp, "minecraft:stone", math.MaxInt64)
-	seedResource(t, db, sp, "minecraft:stick", math.MaxInt64)
+	seedResource(t, db, sp, "minecraft:stone", resourcemodel.MaxResourceCount)
+	seedResource(t, db, sp, "minecraft:stick", resourcemodel.MaxResourceCount)
 	seedResource(t, db, sp, "minecraft:dirt", 5)
 
 	got, err := r.GetByID(sp)
@@ -81,8 +80,8 @@ func TestGetByIDClampsCorruptAggregate(t *testing.T) {
 	).Scan(&stored, &kind); err != nil {
 		t.Fatalf("прочитать поврежденную строку: %v", err)
 	}
-	if stored != math.MaxInt64 || kind != "integer" {
-		t.Fatalf("исходная строка изменена: stored=%d kind=%q", stored, kind)
+	if stored != resourcemodel.MaxResourceCount || kind != "integer" {
+		t.Fatalf("исходная строка изменена: stored=%d kind=%q, ожидается %d integer", stored, kind, resourcemodel.MaxResourceCount)
 	}
 
 	items, err := r.List()

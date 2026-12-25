@@ -5,9 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
-
-	"modernc.org/sqlite"
 
 	model "backend/model/tasks"
 	regrepo "backend/repository/item_registry"
@@ -35,14 +32,9 @@ func (s *TasksService) ensureItemExists(itemID string) error {
 	if s.reg == nil {
 		return fmt.Errorf("item registry unavailable")
 	}
-	var exists bool
-	err := withRegistryRetry(func() error {
-		var err error
-		exists, err = s.reg.ExistsByItemID(itemID)
-		return err
-	})
+	exists, err := s.reg.ExistsByItemID(itemID)
 	if err != nil {
-		return fmt.Errorf("check item %q: %w", itemID, err)
+		return fmt.Errorf("check item %q: %w", itemID, mapRegistryError(err))
 	}
 	if !exists {
 		return fmt.Errorf("%w: unknown item %q", ErrInvalidInput, itemID)
@@ -50,39 +42,11 @@ func (s *TasksService) ensureItemExists(itemID string) error {
 	return nil
 }
 
-const (
-	registryMaxAttempts = 20
-	registryBaseBackoff = 10 * time.Millisecond
-	registryMaxBackoff  = 100 * time.Millisecond
-)
-
-func withRegistryRetry(fn func() error) error {
-	for attempt := 0; ; attempt++ {
-		err := fn()
-		if err == nil {
-			return nil
-		}
-		if !isSQLiteBusyError(err) {
-			return err
-		}
-		if attempt+1 >= registryMaxAttempts {
-			return fmt.Errorf("%w: %v", ErrConflict, err)
-		}
-		d := registryBaseBackoff << attempt
-		if d <= 0 || d > registryMaxBackoff {
-			d = registryMaxBackoff
-		}
-		time.Sleep(d)
+func mapRegistryError(err error) error {
+	if errors.Is(err, regrepo.ErrConflict) {
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-}
-
-func isSQLiteBusyError(err error) bool {
-	var se *sqlite.Error
-	if !errors.As(err, &se) {
-		return false
-	}
-	code := se.Code() & 0xff
-	return code == 5 || code == 6
+	return err
 }
 
 func hasStockpile(id *int64) bool {
@@ -130,6 +94,11 @@ func (s *TasksService) Create(in model.CreateTaskInput) (model.Task, error) {
 		}
 		if err := s.ensureItemExists(trimmedIcon); err != nil {
 			return model.Task{}, err
+		}
+		if trimmedItemID != "" {
+			if err := s.ensureItemExists(trimmedItemID); err != nil {
+				return model.Task{}, err
+			}
 		}
 	}
 
@@ -210,7 +179,13 @@ func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, e
 		}
 	}
 
+	current, err := s.GetByID(id)
+	if err != nil {
+		return model.Task{}, err
+	}
+
 	normalized := in
+	validatedItemID := ""
 	if in.ItemID != nil {
 		v := strings.TrimSpace(*in.ItemID)
 		normalized.ItemID = &v
@@ -218,6 +193,7 @@ func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, e
 			if err := s.ensureItemExists(v); err != nil {
 				return model.Task{}, err
 			}
+			validatedItemID = v
 		}
 	}
 	if in.IconItemName != nil {
@@ -230,11 +206,54 @@ func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, e
 		}
 	}
 
+	state := computeUpdateFinalState(current, in, normalized)
+	if !state.isCheckbox {
+		finalItemID := strings.TrimSpace(state.itemID)
+		if finalItemID == "" {
+			return model.Task{}, fmt.Errorf("%w: item_id is required for resource tasks", ErrInvalidInput)
+		}
+		if finalItemID != validatedItemID {
+			if err := s.ensureItemExists(finalItemID); err != nil {
+				return model.Task{}, err
+			}
+		}
+	}
+
 	updated, err := s.repo.UpdateAtomic(id, normalized)
 	if err != nil {
 		return model.Task{}, mapRepoError(err)
 	}
 	return updated, nil
+}
+
+type updateFinalState struct {
+	isCheckbox   bool
+	itemID       string
+	iconItemName string
+}
+
+func computeUpdateFinalState(current model.Task, in, normalized model.UpdateTaskInput) updateFinalState {
+	state := updateFinalState{
+		isCheckbox:   current.IsCheckbox,
+		itemID:       current.ItemID,
+		iconItemName: current.IconItemName,
+	}
+	if in.IsCheckbox != nil {
+		state.isCheckbox = *in.IsCheckbox
+	}
+	if normalized.ItemID != nil {
+		state.itemID = *normalized.ItemID
+	}
+	if normalized.IconItemName != nil {
+		state.iconItemName = *normalized.IconItemName
+	}
+	if !state.isCheckbox {
+		syncTrigger := normalized.ItemID != nil || (current.IsCheckbox && !state.isCheckbox)
+		if syncTrigger && (normalized.IconItemName == nil || strings.TrimSpace(state.iconItemName) == "") {
+			state.iconItemName = strings.TrimSpace(state.itemID)
+		}
+	}
+	return state
 }
 
 func mapReadError(err error) error {

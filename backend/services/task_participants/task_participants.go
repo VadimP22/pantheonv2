@@ -12,10 +12,18 @@ import (
 var (
 	ErrNotFound     = errors.New("task_participants: not found")
 	ErrInvalidInput = errors.New("task_participants: invalid input")
+	ErrConflict     = errors.New("task_participants: conflict")
 )
 
+type taskParticipantsRepository interface {
+	CountByTask(int64) (int64, error)
+	IsParticipant(int64, int64) (bool, error)
+	Add(model.Participant) error
+	Remove(int64, int64) error
+}
+
 type TaskParticipantsService struct {
-	repo *repo.TaskParticipantsRepository
+	repo taskParticipantsRepository
 }
 
 func New(r *repo.TaskParticipantsRepository, _ *svctasks.TasksService) *TaskParticipantsService {
@@ -25,6 +33,9 @@ func New(r *repo.TaskParticipantsRepository, _ *svctasks.TasksService) *TaskPart
 func mapTaskError(taskID int64, err error) error {
 	if errors.Is(err, repo.ErrTaskNotFound) {
 		return fmt.Errorf("%w: unknown task %d", ErrNotFound, taskID)
+	}
+	if errors.Is(err, repo.ErrConflict) {
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	return err
 }

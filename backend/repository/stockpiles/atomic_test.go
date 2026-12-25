@@ -9,11 +9,11 @@ import (
 	model "backend/model/stockpiles"
 )
 
-func seedTaskWithStockpile(t *testing.T, db *sql.DB, stockpileID int64) int64 {
+func seedTaskWithStockpile(t *testing.T, db *sql.DB, stockpileID int64, isCheckbox, deleted int) int64 {
 	t.Helper()
 	res, err := db.Exec(
-		"INSERT INTO tasks (name, icon_item_name, stockpile_id) VALUES ('задача', 'minecraft:stick', ?)",
-		stockpileID,
+		"INSERT INTO tasks (name, icon_item_name, is_checkbox, stockpile_id, deleted) VALUES ('задача', 'minecraft:stick', ?, ?, ?)",
+		isCheckbox, stockpileID, deleted,
 	)
 	if err != nil {
 		t.Fatalf("засеять задачу: %v", err)
@@ -52,7 +52,8 @@ func TestDeleteAtomicCleanup(t *testing.T) {
 
 			sp := seedStockpile(t, db, "склад")
 			seedResource(t, db, sp, "minecraft:stone", 5)
-			taskID := seedTaskWithStockpile(t, db, sp)
+			checkboxTaskID := seedTaskWithStockpile(t, db, sp, 1, 0)
+			deletedResourceTaskID := seedTaskWithStockpile(t, db, sp, 0, 1)
 
 			if err := r.Delete(sp); err != nil {
 				t.Fatalf("Delete: %v", err)
@@ -68,12 +69,14 @@ func TestDeleteAtomicCleanup(t *testing.T) {
 			if resources != 0 {
 				t.Fatalf("ресурсов = %d, ожидается 0", resources)
 			}
-			var stockpileID sql.NullInt64
-			if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
-				t.Fatalf("прочитать задачу: %v", err)
-			}
-			if stockpileID.Valid {
-				t.Fatalf("tasks.stockpile_id = %d, ожидается NULL", stockpileID.Int64)
+			for _, taskID := range []int64{checkboxTaskID, deletedResourceTaskID} {
+				var stockpileID sql.NullInt64
+				if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
+					t.Fatalf("прочитать задачу: %v", err)
+				}
+				if stockpileID.Valid {
+					t.Fatalf("tasks.stockpile_id задачи %d = %d, ожидается NULL", taskID, stockpileID.Int64)
+				}
 			}
 		})
 	}
@@ -83,7 +86,7 @@ func TestDeleteAtomicRollback(t *testing.T) {
 	r, db := newRepo(t)
 	sp := seedStockpile(t, db, "склад")
 	seedResource(t, db, sp, "minecraft:stone", 5)
-	taskID := seedTaskWithStockpile(t, db, sp)
+	taskID := seedTaskWithStockpile(t, db, sp, 1, 0)
 
 	if _, err := db.Exec(
 		`CREATE TRIGGER fail_task_clear BEFORE UPDATE OF stockpile_id ON tasks

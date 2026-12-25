@@ -28,8 +28,7 @@ const (
 )
 
 type projectsService interface {
-	ListPaged(limit, offset int, query string) ([]*model.Project, error)
-	Count(query string) (int64, error)
+	ListPagedWithTotal(limit, offset int, query string) ([]*model.Project, int64, error)
 	CreateWithVersion(in model.CreateProjectInput) (model.Project, string, error)
 	GetByIDWithVersion(id int64) (model.Project, string, error)
 	Save(id int64, fields model.UpdateProjectInput, taskIDs *[]int64, expectedVersion *string) (model.Project, string, error)
@@ -59,7 +58,7 @@ func (c *ProjectsController) handleList(w http.ResponseWriter, r *http.Request) 
 	}
 	query := r.URL.Query().Get("query")
 	offset := (page - 1) * pageSize
-	itemsPtr, err := c.svc.ListPaged(pageSize, offset, query)
+	itemsPtr, total, err := c.svc.ListPagedWithTotal(pageSize, offset, query)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -67,11 +66,6 @@ func (c *ProjectsController) handleList(w http.ResponseWriter, r *http.Request) 
 	items := make([]model.Project, len(itemsPtr))
 	for i, p := range itemsPtr {
 		items[i] = *p
-	}
-	total, err := c.svc.Count(query)
-	if err != nil {
-		writeServiceError(w, err)
-		return
 	}
 	totalPages := 0
 	if total > 0 {

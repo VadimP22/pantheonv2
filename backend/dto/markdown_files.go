@@ -6,9 +6,9 @@ type MarkdownFileDTO struct {
 }
 
 type CreateMarkdownFileInputDTO struct {
-	Content string `json:"content"`
+	Content *string `json:"content"`
 }
 
 type UpdateMarkdownFileInputDTO struct {
-	Content string `json:"content"`
+	Content *string `json:"content"`
 }

@@ -1421,30 +1421,25 @@ func TestDepositStoredOverflowAndCorruption(t *testing.T) {
 		assertStockpileOld(t, db, sp)
 	})
 
-	t.Run("ресурс склада с MaxInt64", func(t *testing.T) {
-		r, db, sp, taskID := setup(t)
-		if _, err := db.Exec("INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)", sp, "minecraft:stick", maxInt64); err != nil {
-			t.Fatalf("вставить ресурс: %v", err)
+	t.Run("ресурс склада с MaxInt64 отклоняется CHECK", func(t *testing.T) {
+		_, db, sp, _ := setup(t)
+		invalid := []struct {
+			item  string
+			count int64
+		}{
+			{"minecraft:maxint64", maxInt64},
+			{"minecraft:negative", -1},
+			{"minecraft:over", model.MaxItemCount + 1},
 		}
-		restoreStockpileOld(t, db, sp)
-		if _, err := r.Deposit(taskID, 1); !errors.Is(err, ErrConflict) {
-			t.Fatalf("ожидалась ErrConflict, получено %v", err)
+		for _, tc := range invalid {
+			if _, err := db.Exec(
+				"INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)",
+				sp, tc.item, tc.count,
+			); err == nil {
+				t.Fatalf("вставка %s=%d должна отклоняться CHECK", tc.item, tc.count)
+			}
 		}
-		var resourceCount int64
-		if err := db.QueryRow("SELECT item_count FROM stockpile_resources WHERE stockpile_id = ?", sp).Scan(&resourceCount); err != nil {
-			t.Fatalf("прочитать ресурс: %v", err)
-		}
-		if resourceCount != maxInt64 {
-			t.Fatalf("resourceCount = %d, ожидается MaxInt64", resourceCount)
-		}
-		var taskCount int64
-		if err := db.QueryRow("SELECT item_count FROM tasks WHERE id = ?", taskID).Scan(&taskCount); err != nil {
-			t.Fatalf("прочитать задачу: %v", err)
-		}
-		if taskCount != 0 {
-			t.Fatalf("taskCount = %d, ожидается 0", taskCount)
-		}
-		assertStockpileOld(t, db, sp)
+		assertNoResource(t, db, sp)
 	})
 
 	t.Run("ресурс склада с REAL", func(t *testing.T) {

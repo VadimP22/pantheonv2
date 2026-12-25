@@ -2,8 +2,9 @@ package auth
 
 import (
 	"database/sql"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -35,6 +36,12 @@ type benchAuthServiceSeedConfig struct {
 
 func benchAuthServiceBaseNow() time.Time {
 	return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+}
+
+func benchAuthServiceToken(index int) string {
+	raw := make([]byte, sessionTokenBytes)
+	binary.BigEndian.PutUint64(raw[len(raw)-8:], uint64(index+1))
+	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
 func benchAuthServicePasswordHash(b *testing.B, password string) string {
@@ -77,9 +84,13 @@ func benchAuthServiceSeed(b *testing.B, db *sql.DB, cfg benchAuthServiceSeedConf
 	}
 
 	for i, session := range cfg.Sessions {
+		tokenHash, ok := hashToken(session.Token)
+		if !ok {
+			b.Fatalf("некорректный токен сессии %d", i+1)
+		}
 		if _, err := tx.Exec(
 			"INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
-			hashToken(session.Token), userID,
+			tokenHash, userID,
 			session.ExpiresAt.UTC().Format(time.RFC3339),
 			session.CreatedAt.UTC().Format(time.RFC3339),
 		); err != nil {
@@ -141,7 +152,7 @@ func BenchmarkAuthServiceMe(b *testing.B) {
 	b.Run("валидная сессия", func(b *testing.B) {
 		svc, db := benchAuthServiceNew(b)
 		setupNow := time.Now().UTC().Truncate(time.Second)
-		token := "valid-bench-token"
+		token := benchAuthServiceToken(0)
 		benchAuthServiceSeed(b, db, benchAuthServiceSeedConfig{
 			Nickname:     "admin",
 			PasswordHash: "x",
@@ -169,7 +180,7 @@ func BenchmarkAuthServiceMe(b *testing.B) {
 		tokens := make([]string, b.N)
 		sessions := make([]benchAuthServiceSeedSession, b.N)
 		for i := 0; i < b.N; i++ {
-			token := fmt.Sprintf("expired#%d", i+1)
+			token := benchAuthServiceToken(i + 1)
 			tokens[i] = token
 			sessions[i] = benchAuthServiceSeedSession{
 				Token:     token,
@@ -196,7 +207,7 @@ func BenchmarkAuthServiceMe(b *testing.B) {
 
 	b.Run("отсутствующий токен", func(b *testing.B) {
 		svc, _ := benchAuthServiceNew(b)
-		token := "missing-bench-token"
+		token := benchAuthServiceToken(b.N + 1)
 
 		b.ReportAllocs()
 		b.ResetTimer()
@@ -216,7 +227,7 @@ func BenchmarkAuthServiceLogout(b *testing.B) {
 	tokens := make([]string, b.N)
 	sessions := make([]benchAuthServiceSeedSession, b.N)
 	for i := 0; i < b.N; i++ {
-		token := fmt.Sprintf("logout#%d", i+1)
+		token := benchAuthServiceToken(i + 1)
 		tokens[i] = token
 		sessions[i] = benchAuthServiceSeedSession{
 			Token:     token,

@@ -25,6 +25,10 @@ func (f *errorProjectsRepository) ListPaged(int, int, string) ([]*model.Project,
 	return nil, f.err
 }
 
+func (f *errorProjectsRepository) ListPagedWithTotal(int, int, string) ([]*model.Project, int64, error) {
+	return nil, 0, f.err
+}
+
 func (f *errorProjectsRepository) Count(string) (int64, error) {
 	return 0, f.err
 }
@@ -94,6 +98,20 @@ func TestListPagedRepositoryError(t *testing.T) {
 	}
 	if items != nil {
 		t.Fatalf("ListPaged вернул %+v, ожидался nil", items)
+	}
+}
+
+func TestListPagedWithTotalRepositoryError(t *testing.T) {
+	svc := newClosedService(t)
+	items, total, err := svc.ListPagedWithTotal(10, 0, "запрос")
+	if err == nil {
+		t.Fatal("ListPagedWithTotal: ожидалась ошибка репозитория")
+	}
+	if items != nil || total != 0 {
+		t.Fatalf("ListPagedWithTotal вернул items=%+v total=%d, ожидались nil и 0", items, total)
+	}
+	if errors.Is(err, ErrConflict) {
+		t.Fatalf("ListPagedWithTotal: ошибка не должна маппиться в ErrConflict: %v", err)
 	}
 }
 
@@ -259,6 +277,50 @@ func TestRepositorySentinelMapping(t *testing.T) {
 			wantErr: ErrConflict,
 			call: func(s *ProjectsService) (model.Project, string, error) {
 				err := s.LinkTask(1, 1)
+				return model.Project{}, "", err
+			},
+		},
+		{
+			name:    "CreateWithVersion: обёрнутый ErrConcurrentUpdate",
+			repoErr: fmt.Errorf("repo: %w", repo.ErrConcurrentUpdate),
+			wantErr: ErrConflict,
+			call: func(s *ProjectsService) (model.Project, string, error) {
+				return s.CreateWithVersion(model.CreateProjectInput{Name: "проект", Priority: 1})
+			},
+		},
+		{
+			name:    "ListPaged: обёрнутый ErrConcurrentUpdate",
+			repoErr: fmt.Errorf("repo: %w", repo.ErrConcurrentUpdate),
+			wantErr: ErrConflict,
+			call: func(s *ProjectsService) (model.Project, string, error) {
+				_, err := s.ListPaged(10, 0, "")
+				return model.Project{}, "", err
+			},
+		},
+		{
+			name:    "Count: обёрнутый ErrConcurrentUpdate",
+			repoErr: fmt.Errorf("repo: %w", repo.ErrConcurrentUpdate),
+			wantErr: ErrConflict,
+			call: func(s *ProjectsService) (model.Project, string, error) {
+				_, err := s.Count("")
+				return model.Project{}, "", err
+			},
+		},
+		{
+			name:    "Search: обёрнутый ErrVersionConflict",
+			repoErr: fmt.Errorf("repo: %w", repo.ErrVersionConflict),
+			wantErr: ErrConflict,
+			call: func(s *ProjectsService) (model.Project, string, error) {
+				_, err := s.Search("")
+				return model.Project{}, "", err
+			},
+		},
+		{
+			name:    "ListPagedWithTotal: обёрнутый ErrConcurrentUpdate",
+			repoErr: fmt.Errorf("repo: %w", repo.ErrConcurrentUpdate),
+			wantErr: ErrConflict,
+			call: func(s *ProjectsService) (model.Project, string, error) {
+				_, _, err := s.ListPagedWithTotal(10, 0, "")
 				return model.Project{}, "", err
 			},
 		},

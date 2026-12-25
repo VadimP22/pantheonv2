@@ -1,6 +1,7 @@
 package stockpiles
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -202,6 +203,117 @@ func TestDelete(t *testing.T) {
 
 	if err := svc.Delete(999); err != nil {
 		t.Fatalf("Delete отсутствующего вернул ошибку: %v", err)
+	}
+}
+
+func TestDeleteWithTaskReferences(t *testing.T) {
+	t.Run("активная ресурсная задача", func(t *testing.T) {
+		db := testdb.New(t)
+		svc := New(repo.New(db))
+		created, err := svc.Create(validStockpile())
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		if _, err := db.Exec(
+			"INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)",
+			created.ID, "minecraft:stone", 5,
+		); err != nil {
+			t.Fatalf("засеять ресурс: %v", err)
+		}
+		res, err := db.Exec(
+			"INSERT INTO tasks (name, icon_item_name, is_checkbox, stockpile_id, deleted) VALUES ('задача', 'minecraft:stick', 0, ?, 0)",
+			created.ID,
+		)
+		if err != nil {
+			t.Fatalf("засеять задачу: %v", err)
+		}
+		taskID, err := res.LastInsertId()
+		if err != nil {
+			t.Fatalf("id задачи: %v", err)
+		}
+
+		if err := svc.Delete(created.ID); !errors.Is(err, ErrConflict) {
+			t.Fatalf("Delete: ожидалась ErrConflict, получено %v", err)
+		}
+		got, err := svc.GetByID(created.ID)
+		if err != nil {
+			t.Fatalf("склад должен остаться: %v", err)
+		}
+		if got.ID != created.ID {
+			t.Fatalf("GetByID = %+v, ожидается id=%d", got, created.ID)
+		}
+		var resources int
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", created.ID).Scan(&resources); err != nil {
+			t.Fatalf("посчитать ресурсы: %v", err)
+		}
+		if resources != 1 {
+			t.Fatalf("ресурсов = %d, ожидается 1", resources)
+		}
+		var stockpileID sql.NullInt64
+		if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
+			t.Fatalf("прочитать задачу: %v", err)
+		}
+		if !stockpileID.Valid || stockpileID.Int64 != created.ID {
+			t.Fatalf("tasks.stockpile_id = %v, ожидается %d", stockpileID, created.ID)
+		}
+	})
+
+	cases := []struct {
+		name       string
+		isCheckbox int
+		deleted    int
+	}{
+		{name: "чекбоксная задача", isCheckbox: 1, deleted: 0},
+		{name: "мягко удалённая ресурсная задача", isCheckbox: 0, deleted: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testdb.New(t)
+			svc := New(repo.New(db))
+			created, err := svc.Create(validStockpile())
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			if _, err := db.Exec(
+				"INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)",
+				created.ID, "minecraft:stone", 5,
+			); err != nil {
+				t.Fatalf("засеять ресурс: %v", err)
+			}
+			res, err := db.Exec(
+				"INSERT INTO tasks (name, icon_item_name, is_checkbox, stockpile_id, deleted) VALUES ('задача', 'minecraft:stick', ?, ?, ?)",
+				tc.isCheckbox, created.ID, tc.deleted,
+			)
+			if err != nil {
+				t.Fatalf("засеять задачу: %v", err)
+			}
+			taskID, err := res.LastInsertId()
+			if err != nil {
+				t.Fatalf("id задачи: %v", err)
+			}
+
+			if err := svc.Delete(created.ID); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if _, err := svc.GetByID(created.ID); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("после Delete GetByID: ожидалась ErrNotFound, получено %v", err)
+			}
+			var resources int
+			if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", created.ID).Scan(&resources); err != nil {
+				t.Fatalf("посчитать ресурсы: %v", err)
+			}
+			if resources != 0 {
+				t.Fatalf("ресурсов = %d, ожидается 0", resources)
+			}
+			var stockpileID sql.NullInt64
+			if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
+				t.Fatalf("прочитать задачу: %v", err)
+			}
+			if stockpileID.Valid {
+				t.Fatalf("tasks.stockpile_id = %d, ожидается NULL", stockpileID.Int64)
+			}
+		})
 	}
 }
 

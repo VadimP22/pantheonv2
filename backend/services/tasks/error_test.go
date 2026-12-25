@@ -13,6 +13,19 @@ import (
 )
 
 func TestEnsureItemExistsErrors(t *testing.T) {
+	t.Run("неизвестный предмет", func(t *testing.T) {
+		db := testdb.New(t)
+		reg := regrepo.New(db)
+		svc := New(tasksrepo.New(db), nil, reg, nil)
+		err := svc.ensureItemExists("minecraft:unknown")
+		if !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("err = %v, ожидается ErrInvalidInput", err)
+		}
+		if errors.Is(err, ErrConflict) {
+			t.Fatalf("err = %v не должен быть ErrConflict", err)
+		}
+	})
+
 	t.Run("отсутствующий реестр", func(t *testing.T) {
 		db := testdb.New(t)
 		svc := New(tasksrepo.New(db), nil, nil, nil)
@@ -86,6 +99,25 @@ func TestGetByIDGenericErrorViaClosedDB(t *testing.T) {
 	}
 	if errors.Is(err, ErrConflict) {
 		t.Fatalf("err = %v не должен быть ErrConflict", err)
+	}
+	if got.ID != 0 || got.Name != "" {
+		t.Fatalf("got = %+v, ожидается нулевая задача", got)
+	}
+}
+
+func TestUpdateGenericReadErrorViaClosedDB(t *testing.T) {
+	db := testdb.New(t)
+	svc := New(tasksrepo.New(db), nil, nil, nil)
+	if err := db.Close(); err != nil {
+		t.Fatalf("закрыть БД: %v", err)
+	}
+
+	got, err := svc.Update(1, model.UpdateTaskInput{Name: ptr("x")})
+	if err == nil {
+		t.Fatal("ожидалась generic-ошибка чтения репозитория")
+	}
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("err = %v не должен маппиться в sentinel", err)
 	}
 	if got.ID != 0 || got.Name != "" {
 		t.Fatalf("got = %+v, ожидается нулевая задача", got)

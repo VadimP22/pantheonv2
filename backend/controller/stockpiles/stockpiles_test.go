@@ -63,6 +63,23 @@ func insertStockpile(t *testing.T, db *sql.DB, name string) int64 {
 	return id
 }
 
+func insertTask(t *testing.T, db *sql.DB, stockpileID int64, isCheckbox, deleted int) int64 {
+	t.Helper()
+
+	res, err := db.Exec(
+		"INSERT INTO tasks (name, icon_item_name, is_checkbox, stockpile_id, deleted) VALUES ('задача', 'minecraft:stick', ?, ?, ?)",
+		isCheckbox, stockpileID, deleted,
+	)
+	if err != nil {
+		t.Fatalf("вставить задачу: %v", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("получить id задачи: %v", err)
+	}
+	return id
+}
+
 func TestStockpilesList(t *testing.T) {
 	mux, db := newTestMux(t)
 
@@ -358,6 +375,103 @@ func TestStockpilesDelete(t *testing.T) {
 		rec := do(t, mux, http.MethodDelete, "/api/stockpiles/abc", "")
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("активная ресурсная задача", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		spID := insertStockpile(t, db, "Склад")
+		if _, err := db.Exec(
+			"INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)",
+			spID, "minecraft:stick", 5,
+		); err != nil {
+			t.Fatalf("вставить ресурс: %v", err)
+		}
+		taskID := insertTask(t, db, spID, 0, 0)
+
+		rec := do(t, mux, http.MethodDelete, "/api/stockpiles/"+itoa(spID), "")
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusConflict)
+		}
+		body := decode[map[string]string](t, rec)
+		if body["error"] != "конфликт при удалении склада" {
+			t.Fatalf("error = %q, ожидается конфликт при удалении склада", body["error"])
+		}
+		var spRows, resourceRows int
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", spID).Scan(&spRows); err != nil {
+			t.Fatalf("посчитать склады: %v", err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", spID).Scan(&resourceRows); err != nil {
+			t.Fatalf("посчитать ресурсы: %v", err)
+		}
+		if spRows != 1 || resourceRows != 1 {
+			t.Fatalf("spRows=%d resourceRows=%d, ожидается 1 и 1", spRows, resourceRows)
+		}
+		var stockpileID sql.NullInt64
+		if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
+			t.Fatalf("прочитать задачу: %v", err)
+		}
+		if !stockpileID.Valid || stockpileID.Int64 != spID {
+			t.Fatalf("tasks.stockpile_id = %v, ожидается %d", stockpileID, spID)
+		}
+	})
+
+	t.Run("чекбоксная задача", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		spID := insertStockpile(t, db, "Склад")
+		if _, err := db.Exec(
+			"INSERT INTO stockpile_resources (stockpile_id, item_id, item_count) VALUES (?, ?, ?)",
+			spID, "minecraft:stick", 5,
+		); err != nil {
+			t.Fatalf("вставить ресурс: %v", err)
+		}
+		taskID := insertTask(t, db, spID, 1, 0)
+
+		rec := do(t, mux, http.MethodDelete, "/api/stockpiles/"+itoa(spID), "")
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNoContent)
+		}
+		var spRows, resourceRows int
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", spID).Scan(&spRows); err != nil {
+			t.Fatalf("посчитать склады: %v", err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", spID).Scan(&resourceRows); err != nil {
+			t.Fatalf("посчитать ресурсы: %v", err)
+		}
+		if spRows != 0 || resourceRows != 0 {
+			t.Fatalf("spRows=%d resourceRows=%d, ожидается 0 и 0", spRows, resourceRows)
+		}
+		var stockpileID sql.NullInt64
+		if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
+			t.Fatalf("прочитать задачу: %v", err)
+		}
+		if stockpileID.Valid {
+			t.Fatalf("tasks.stockpile_id = %d, ожидается NULL", stockpileID.Int64)
+		}
+	})
+
+	t.Run("мягко удалённая ресурсная задача", func(t *testing.T) {
+		mux, db := newTestMux(t)
+		spID := insertStockpile(t, db, "Склад")
+		taskID := insertTask(t, db, spID, 0, 1)
+
+		rec := do(t, mux, http.MethodDelete, "/api/stockpiles/"+itoa(spID), "")
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNoContent)
+		}
+		var spRows int
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", spID).Scan(&spRows); err != nil {
+			t.Fatalf("посчитать склады: %v", err)
+		}
+		if spRows != 0 {
+			t.Fatalf("spRows = %d, ожидается 0", spRows)
+		}
+		var stockpileID sql.NullInt64
+		if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
+			t.Fatalf("прочитать задачу: %v", err)
+		}
+		if stockpileID.Valid {
+			t.Fatalf("tasks.stockpile_id = %d, ожидается NULL", stockpileID.Int64)
 		}
 	})
 }

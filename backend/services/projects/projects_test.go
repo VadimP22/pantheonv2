@@ -1,7 +1,6 @@
 package projects
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -235,6 +234,32 @@ func TestListPagedCountNormalize(t *testing.T) {
 	}
 	if len(secondPage) != 1 || secondPage[0].Name != "Beta" {
 		t.Fatalf("ListPaged(1, 1) = %+v, ожидается [Beta]", secondPage)
+	}
+}
+
+func TestListPagedWithTotalService(t *testing.T) {
+	svc := newService(t)
+
+	for _, name := range []string{"Alpha", "Beta", "Gamma"} {
+		if _, err := svc.Create(model.CreateProjectInput{Name: name, Priority: 1}); err != nil {
+			t.Fatalf("Create %q: %v", name, err)
+		}
+	}
+
+	items, total, err := svc.ListPagedWithTotal(2, 0, "  alpha  ")
+	if err != nil {
+		t.Fatalf("ListPagedWithTotal: %v", err)
+	}
+	if total != 1 || len(items) != 1 || items[0].Name != "Alpha" {
+		t.Fatalf("ListPagedWithTotal = items %+v, total %d, ожидается [Alpha] и 1", items, total)
+	}
+
+	items, total, err = svc.ListPagedWithTotal(2, 1, "")
+	if err != nil {
+		t.Fatalf("ListPagedWithTotal без фильтра: %v", err)
+	}
+	if total != 3 || len(items) != 2 || items[0].Name != "Beta" || items[1].Name != "Gamma" {
+		t.Fatalf("ListPagedWithTotal = items %+v, total %d, ожидается [Beta Gamma] и 3", items, total)
 	}
 }
 
@@ -774,31 +799,15 @@ func TestSaveServiceValidationAndConflict(t *testing.T) {
 }
 
 func TestLegacyConflictMapping(t *testing.T) {
-	svc, db := newFileServiceWithBusyTimeout(t, 50)
-	created, err := svc.Create(model.CreateProjectInput{Name: "проект", Priority: 1})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	taskID := seedTaskWithCounts(t, db, 0, 0, false)
+	svc := &ProjectsService{repo: &errorProjectsRepository{err: fmt.Errorf("repo: %w", repo.ErrConcurrentUpdate)}}
 
-	conn, err := db.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("Conn: %v", err)
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
-		t.Fatalf("BEGIN IMMEDIATE: %v", err)
-	}
-	if _, err := svc.Update(created.ID, model.UpdateProjectInput{Name: ptr("новое")}); !errors.Is(err, ErrConflict) || !errors.Is(err, repo.ErrConcurrentUpdate) {
+	if _, err := svc.Update(1, model.UpdateProjectInput{Name: ptr("новое")}); !errors.Is(err, ErrConflict) || !errors.Is(err, repo.ErrConcurrentUpdate) {
 		t.Fatalf("Update err = %v, ожидаются ErrConflict и ErrConcurrentUpdate", err)
 	}
-	if _, err := svc.ReplaceTasks(created.ID, []int64{}); !errors.Is(err, ErrConflict) || !errors.Is(err, repo.ErrConcurrentUpdate) {
+	if _, err := svc.ReplaceTasks(1, []int64{}); !errors.Is(err, ErrConflict) || !errors.Is(err, repo.ErrConcurrentUpdate) {
 		t.Fatalf("ReplaceTasks err = %v, ожидаются ErrConflict и ErrConcurrentUpdate", err)
 	}
-	if err := svc.LinkTask(created.ID, taskID); !errors.Is(err, ErrConflict) || !errors.Is(err, repo.ErrConcurrentUpdate) {
+	if err := svc.LinkTask(1, 1); !errors.Is(err, ErrConflict) || !errors.Is(err, repo.ErrConcurrentUpdate) {
 		t.Fatalf("LinkTask err = %v, ожидаются ErrConflict и ErrConcurrentUpdate", err)
-	}
-	if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
-		t.Fatalf("ROLLBACK: %v", err)
 	}
 }

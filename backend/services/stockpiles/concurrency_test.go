@@ -103,7 +103,7 @@ func TestConcurrentStockpileDeleteAndUpdateFileDB(t *testing.T) {
 		t.Fatalf("засеять ресурс: %v", err)
 	}
 	if _, err := admin.Exec(
-		"INSERT INTO tasks (name, icon_item_name, stockpile_id) VALUES ('задача', 'minecraft:stick', ?)",
+		"INSERT INTO tasks (name, icon_item_name, is_checkbox, stockpile_id) VALUES ('задача', 'minecraft:stick', 1, ?)",
 		spID,
 	); err != nil {
 		t.Fatalf("засеять задачу: %v", err)

@@ -81,6 +81,19 @@ func TestMarkdownCreate(t *testing.T) {
 		}
 	})
 
+	t.Run("пустое содержимое", func(t *testing.T) {
+		mux := newTestMux(t)
+
+		rec := do(t, mux, http.MethodPost, "/api/markdownfiles", `{"content":""}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusCreated)
+		}
+		got := decode[dto.MarkdownFileDTO](t, rec)
+		if got.ID == 0 || got.Content != "" {
+			t.Fatalf("ответ = %+v, ожидается непустой id и пустой контент", got)
+		}
+	})
+
 	t.Run("битый json", func(t *testing.T) {
 		mux := newTestMux(t)
 
@@ -146,6 +159,31 @@ func TestMarkdownUpdate(t *testing.T) {
 		gotAfter := decode[dto.MarkdownFileDTO](t, getRec)
 		if gotAfter.Content != "новое" {
 			t.Fatalf("GET после update: content = %q, ожидается новое", gotAfter.Content)
+		}
+	})
+
+	t.Run("пустое содержимое", func(t *testing.T) {
+		mux := newTestMux(t)
+
+		created := do(t, mux, http.MethodPost, "/api/markdownfiles", `{"content":"старое"}`)
+		id := decode[dto.MarkdownFileDTO](t, created).ID
+
+		rec := do(t, mux, http.MethodPut, "/api/markdownfiles/"+itoa(id), `{"content":""}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		got := decode[dto.MarkdownFileDTO](t, rec)
+		if got.Content != "" {
+			t.Fatalf("content = %q, ожидается пустая строка", got.Content)
+		}
+
+		getRec := do(t, mux, http.MethodGet, "/api/markdownfiles/"+itoa(id), "")
+		if getRec.Code != http.StatusOK {
+			t.Fatalf("статус GET = %d, ожидается %d", getRec.Code, http.StatusOK)
+		}
+		gotAfter := decode[dto.MarkdownFileDTO](t, getRec)
+		if gotAfter.Content != "" {
+			t.Fatalf("GET после update: content = %q, ожидается пустая строка", gotAfter.Content)
 		}
 	})
 

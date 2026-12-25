@@ -338,6 +338,83 @@ func TestDelete(t *testing.T) {
 	if err := r.Delete(id); err != nil {
 		t.Fatalf("повторный Delete: %v", err)
 	}
+
+	if err := r.Delete(999); err != nil {
+		t.Fatalf("Delete отсутствующего id: %v", err)
+	}
+}
+
+func TestDeleteBlockedByActiveResourceTask(t *testing.T) {
+	r, db := newRepo(t)
+	sp := seedStockpile(t, db, "склад")
+	seedResource(t, db, sp, "minecraft:stone", 5)
+	resourceTaskID := seedTaskWithStockpile(t, db, sp, 0, 0)
+	checkboxTaskID := seedTaskWithStockpile(t, db, sp, 1, 0)
+
+	err := r.Delete(sp)
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("Delete: ожидалась ErrConflict, получено %v", err)
+	}
+	if _, err := r.GetByID(sp); err != nil {
+		t.Fatalf("склад должен остаться: %v", err)
+	}
+	var resources int
+	if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", sp).Scan(&resources); err != nil {
+		t.Fatalf("посчитать ресурсы: %v", err)
+	}
+	if resources != 1 {
+		t.Fatalf("ресурсов = %d, ожидается 1", resources)
+	}
+	for _, taskID := range []int64{resourceTaskID, checkboxTaskID} {
+		var stockpileID sql.NullInt64
+		if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
+			t.Fatalf("прочитать задачу %d: %v", taskID, err)
+		}
+		if !stockpileID.Valid || stockpileID.Int64 != sp {
+			t.Fatalf("tasks.stockpile_id задачи %d = %v, ожидается %d", taskID, stockpileID, sp)
+		}
+	}
+}
+
+func TestDeleteAllowedWithNonBlockingTasks(t *testing.T) {
+	cases := []struct {
+		name       string
+		isCheckbox int
+		deleted    int
+	}{
+		{name: "чекбоксная задача", isCheckbox: 1, deleted: 0},
+		{name: "мягко удалённая ресурсная задача", isCheckbox: 0, deleted: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, db := newRepo(t)
+			sp := seedStockpile(t, db, "склад")
+			seedResource(t, db, sp, "minecraft:stone", 5)
+			taskID := seedTaskWithStockpile(t, db, sp, tc.isCheckbox, tc.deleted)
+
+			if err := r.Delete(sp); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if _, err := r.GetByID(sp); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("GetByID удалённого склада: err = %v, ожидается sql.ErrNoRows", err)
+			}
+			var resources int
+			if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", sp).Scan(&resources); err != nil {
+				t.Fatalf("посчитать ресурсы: %v", err)
+			}
+			if resources != 0 {
+				t.Fatalf("ресурсов = %d, ожидается 0", resources)
+			}
+			var stockpileID sql.NullInt64
+			if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
+				t.Fatalf("прочитать задачу: %v", err)
+			}
+			if stockpileID.Valid {
+				t.Fatalf("tasks.stockpile_id = %d, ожидается NULL", stockpileID.Int64)
+			}
+		})
+	}
 }
 
 func seedSearchStockpile(t *testing.T, db *sql.DB, name, dimension string) int64 {

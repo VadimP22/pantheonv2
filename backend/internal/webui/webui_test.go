@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"backend/middleware/security"
 )
 
 type fakeAPI struct {
@@ -153,4 +155,84 @@ func noIndexFiles() fstest.MapFS {
 	return fstest.MapFS{
 		"dist/assets/app.js": {Data: []byte("console.log(1)")},
 	}
+}
+
+func assertWebUISecurityHeaders(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+
+	want := map[string]string{
+		"X-Content-Type-Options":  "nosniff",
+		"X-Frame-Options":         "DENY",
+		"Content-Security-Policy": "frame-ancestors 'none'",
+		"Referrer-Policy":         "no-referrer",
+	}
+	for name, value := range want {
+		if got := rec.Header().Get(name); got != value {
+			t.Fatalf("заголовок %s = %q, ожидается %q", name, got, value)
+		}
+	}
+}
+
+func TestWebUISecurityHeadersWithMiddleware(t *testing.T) {
+	t.Run("index сохраняет no-cache", func(t *testing.T) {
+		h := security.New(NewUIHandler(&fakeAPI{code: http.StatusNoContent}, distFiles()))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		if !strings.Contains(rec.Body.String(), "<!doctype") {
+			t.Fatalf("тело не содержит index.html: %q", rec.Body.String())
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Fatalf("Cache-Control = %q, ожидается no-cache", got)
+		}
+		assertWebUISecurityHeaders(t, rec)
+	})
+
+	t.Run("assets сохраняют immutable", func(t *testing.T) {
+		h := security.New(NewUIHandler(&fakeAPI{code: http.StatusNoContent}, distFiles()))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+			t.Fatalf("Cache-Control = %q, ожидается public, max-age=31536000, immutable", got)
+		}
+		assertWebUISecurityHeaders(t, rec)
+	})
+
+	t.Run("favicon сохраняет no-cache", func(t *testing.T) {
+		h := security.New(NewUIHandler(&fakeAPI{code: http.StatusNoContent}, distFiles()))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/favicon.svg", nil))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Fatalf("Cache-Control = %q, ожидается no-cache", got)
+		}
+		assertWebUISecurityHeaders(t, rec)
+	})
+
+	t.Run("POST на не-API путь сохраняет 405 и получает заголовки", func(t *testing.T) {
+		h := security.New(NewUIHandler(&fakeAPI{code: http.StatusNoContent}, distFiles()))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusMethodNotAllowed)
+		}
+		if got := rec.Header().Get("Allow"); got != "GET, HEAD" {
+			t.Fatalf("Allow = %q, ожидается GET, HEAD", got)
+		}
+		if rec.Header().Get("Cache-Control") == "no-store" {
+			t.Fatal("не-API ответ получил Cache-Control: no-store")
+		}
+		assertWebUISecurityHeaders(t, rec)
+	})
 }

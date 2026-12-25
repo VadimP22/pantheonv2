@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 func captureBusyError(t *testing.T) error {
@@ -60,6 +62,13 @@ func TestRetryBudgetExhaustion(t *testing.T) {
 	}, 40*time.Millisecond)
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("err = %v, ожидается ErrConflict", err)
+	}
+	if !errors.Is(err, busy) {
+		t.Fatalf("err = %v, ожидается сохранённая busy-ошибка в цепочке", err)
+	}
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		t.Fatalf("err = %v, ожидается *sqlite.Error в цепочке", err)
 	}
 	if calls < 2 {
 		t.Fatalf("calls = %d, ожидается больше 1 (retry должен повторять)", calls)
