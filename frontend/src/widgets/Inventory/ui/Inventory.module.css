@@ -39,10 +39,35 @@
   margin-top: 2px;
 }
 
+.withdrawForm {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  margin-top: 18px;
+}
+
+.withdrawLabel {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.withdrawError {
+  margin: 0;
+  color: var(--error);
+  font-size: 13px;
+}
+
+.withdrawForm button {
+  width: 100%;
+}
+
 .detailActions {
   margin-top: auto;
   width: 100%;
-  padding-top: 30px;
+  padding-top: 18px;
 }
 
 .detailActions button {
@@ -54,6 +79,26 @@
   grid-template-columns: repeat(9, 72px);
   grid-template-rows: repeat(3, 76px);
   gap: 8px 6px;
+}
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.stateText {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.searchStatus {
+  margin: 0 0 12px;
+  color: var(--accent);
+  font-size: 12px;
 }
 
 .paginator {

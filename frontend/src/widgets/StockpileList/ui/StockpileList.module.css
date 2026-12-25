@@ -12,3 +12,20 @@
   grid-template-rows: repeat(2, 280px);
   gap: 16px;
 }
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.stateText {
+  margin: 0;
+}
+
+.emptyText {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
