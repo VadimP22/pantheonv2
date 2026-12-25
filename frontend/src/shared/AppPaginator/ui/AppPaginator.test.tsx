@@ -46,12 +46,26 @@ describe('AppPaginator', () => {
     [2, 1, 1],
     [2, 0, 1],
     [3, 2, 2],
+    [0, 2, 1],
+    [-1, 2, 1],
   ])('исправляет page=%d при totalPages=%d на %d', (page, totalPages, expected) => {
     const onPageChange = vi.fn()
     render(<AppPaginator page={page} totalPages={totalPages} onPageChange={onPageChange} />)
 
     expect(onPageChange).toHaveBeenCalledTimes(1)
     expect(onPageChange).toHaveBeenCalledWith(expected)
+    if (totalPages >= 2) {
+      expect(screen.getByText(`${expected} / ${totalPages}`)).toBeInTheDocument()
+    }
+  })
+
+  it('показывает исправленную страницу 1 / 2 при page=0 и блокирует Назад', () => {
+    const onPageChange = vi.fn()
+    render(<AppPaginator page={0} totalPages={2} onPageChange={onPageChange} />)
+
+    expect(onPageChange).toHaveBeenCalledWith(1)
+    expect(screen.getByText('1 / 2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '‹ Назад' })).toBeDisabled()
   })
 
   it('не вызывает onPageChange для валидных page и totalPages', () => {

@@ -55,6 +55,15 @@ async function advanceItemPickerDebounce() {
   })
 }
 
+async function flushItemPickerUpdates() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    await Promise.resolve()
+  })
+}
+
 beforeEach(() => {
   vi.useFakeTimers()
   getItemCompletionsMock.mockResolvedValue({ items: [], count: 0 })
@@ -279,7 +288,7 @@ describe('ItemPicker', () => {
     expect(input).not.toHaveAttribute('aria-invalid')
   })
 
-  it('не коммитит точный itemId при незавершённом debounce', async () => {
+  it('откладывает blur при незавершённом debounce и затем коммитит точный itemId', async () => {
     getItemCompletionsMock.mockResolvedValue({ items: ['minecraft:stick'], count: 1 })
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const { onChange } = renderItemPicker(vi.fn(), 'minecraft:chest')
@@ -288,19 +297,32 @@ describe('ItemPicker', () => {
     await user.type(input, 'minecraft:stick')
     fireEvent.blur(input)
 
-    expect(onChange).toHaveBeenCalledWith(null)
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await advanceItemPickerDebounce()
+    await flushItemPickerUpdates()
+
+    expect(onChange).toHaveBeenCalledWith('minecraft:stick')
+    expect(onChange).not.toHaveBeenCalledWith(null)
     expect(input).toHaveValue('minecraft:stick')
-    expect(input).toHaveAttribute('aria-invalid', 'true')
-    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('не использует устаревшие результаты предыдущего запроса при blur', async () => {
+    let resolveSecond!: (value: { items: string[]; count: number }) => void
+    const secondPromise = new Promise<{ items: string[]; count: number }>((resolve) => {
+      resolveSecond = resolve
+    })
     getItemCompletionsMock
       .mockResolvedValueOnce({ items: ['minecraft:stick'], count: 1 })
-      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockImplementationOnce(() => secondPromise)
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    const { onChange } = renderItemPicker()
+    const { onChange } = renderItemPicker(vi.fn(), 'minecraft:chest')
     const input = screen.getByRole('combobox')
+    await user.clear(input)
     await user.type(input, 'mine')
     await advanceItemPickerDebounce()
     await screen.findByRole('option')
@@ -309,9 +331,154 @@ describe('ItemPicker', () => {
     fireEvent.blur(input)
 
     expect(onChange).not.toHaveBeenCalledWith('minecraft:stick')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveSecond({ items: ['minecraft:stone'], count: 1 })
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(onChange).toHaveBeenCalledWith(null)
+    expect(onChange).not.toHaveBeenCalledWith('minecraft:stick')
     expect(input).toHaveValue('minecraft:stick')
     expect(input).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('коммитит точный itemId после blur во время in-flight запроса', async () => {
+    let resolveQuery!: (value: { items: string[]; count: number }) => void
+    const pending = new Promise<{ items: string[]; count: number }>((resolve) => {
+      resolveQuery = resolve
+    })
+    getItemCompletionsMock.mockImplementationOnce(() => pending)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { onChange } = renderItemPicker(vi.fn(), 'minecraft:chest')
+    const input = screen.getByRole('combobox')
+    await user.clear(input)
+    await user.type(input, 'minecraft:stone')
+    await advanceItemPickerDebounce()
+    fireEvent.blur(input)
+
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input).not.toHaveAttribute('aria-invalid')
+
+    await act(async () => {
+      resolveQuery({ items: ['minecraft:stone'], count: 1 })
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(onChange).toHaveBeenCalledWith('minecraft:stone')
+    expect(onChange).not.toHaveBeenCalledWith(null)
+    expect(input).toHaveValue('minecraft:stone')
+    expect(input).not.toHaveAttribute('aria-invalid')
+  })
+
+  it('инвалидирует после blur во время in-flight запроса с неизвестным результатом', async () => {
+    let resolveQuery!: (value: { items: string[]; count: number }) => void
+    const pending = new Promise<{ items: string[]; count: number }>((resolve) => {
+      resolveQuery = resolve
+    })
+    getItemCompletionsMock.mockImplementationOnce(() => pending)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { onChange } = renderItemPicker(vi.fn(), 'minecraft:chest')
+    const input = screen.getByRole('combobox')
+    await user.clear(input)
+    await user.type(input, 'minecraft:nope')
+    await advanceItemPickerDebounce()
+    fireEvent.blur(input)
+
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input).not.toHaveAttribute('aria-invalid')
+
+    await act(async () => {
+      resolveQuery({ items: ['minecraft:stone'], count: 1 })
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(onChange).toHaveBeenCalledWith(null)
+    expect(input).toHaveValue('minecraft:nope')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('повторный blur во время pending-валидации не отменяет её', async () => {
+    let resolveQuery!: (value: { items: string[]; count: number }) => void
+    const pending = new Promise<{ items: string[]; count: number }>((resolve) => {
+      resolveQuery = resolve
+    })
+    getItemCompletionsMock.mockImplementationOnce(() => pending)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { onChange } = renderItemPicker(vi.fn(), 'minecraft:chest')
+    const input = screen.getByRole('combobox')
+    await user.clear(input)
+    await user.type(input, 'minecraft:stone')
+    await advanceItemPickerDebounce()
+    fireEvent.blur(input)
+    fireEvent.blur(input)
+
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveQuery({ items: ['minecraft:stone'], count: 1 })
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledWith('minecraft:stone')
+    expect(onChange).not.toHaveBeenCalledWith(null)
+    expect(input).toHaveValue('minecraft:stone')
+    expect(input).not.toHaveAttribute('aria-invalid')
+  })
+
+  it('после внешней смены value ждёт свежую валидацию и сохраняет известное значение', async () => {
+    let resolveFresh!: (value: { items: string[]; count: number }) => void
+    const freshPromise = new Promise<{ items: string[]; count: number }>((resolve) => {
+      resolveFresh = resolve
+    })
+    getItemCompletionsMock
+      .mockResolvedValueOnce({ items: ['minecraft:stick'], count: 1 })
+      .mockImplementationOnce(() => freshPromise)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { onChange, rerender } = renderItemPicker(vi.fn())
+    const input = screen.getByRole('combobox')
+    await user.type(input, 'st')
+    await advanceItemPickerDebounce()
+    await screen.findByRole('option', { name: 'minecraft:stick' })
+
+    rerender('minecraft:chest')
+    fireEvent.blur(input)
+
+    expect(onChange).not.toHaveBeenCalledWith(null)
+    expect(input).not.toHaveAttribute('aria-invalid')
+
+    await advanceItemPickerDebounce()
+    await flushItemPickerUpdates()
+    expect(onChange).not.toHaveBeenCalledWith(null)
+    expect(input).not.toHaveAttribute('aria-invalid')
+
+    await act(async () => {
+      resolveFresh({ items: ['minecraft:chest'], count: 1 })
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(onChange).not.toHaveBeenCalledWith(null)
+    expect(input).toHaveValue('minecraft:chest')
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('не показывает и не выбирает устаревшие placeholder-опции до завершения нового запроса', async () => {

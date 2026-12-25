@@ -91,13 +91,23 @@ describe('Sidebar', () => {
     expect(screen.getByRole('link', { name: 'Задачи' })).not.toHaveAttribute('aria-current')
   })
 
-  it.each(['/missing/deep/path', '/projectsx'])('не активирует разделы на пути %s', (path) => {
+  it.each([
+    '/missing/deep/path',
+    '/projectsx',
+    '//',
+    '///',
+  ])('не активирует разделы на пути %s', (path) => {
     renderSidebar(path)
 
     for (const link of screen.getAllByRole('link')) {
       expect(link).not.toHaveAttribute('aria-current')
       expect(link).not.toHaveAttribute('aria-pressed')
     }
+  })
+
+  it('активирует Обзор только на точном корне /', () => {
+    renderSidebar('/')
+    expect(screen.getByRole('link', { name: 'Обзор' })).toHaveAttribute('aria-current', 'page')
   })
 
   it.each([
@@ -152,11 +162,27 @@ describe('Sidebar', () => {
     ['/stockpiles/7/deposit/minecraft:stone', 'Склады'],
     ['/stockpiles/create', 'Склады'],
     ['/announcements/create', 'Объявления'],
+    ['/projects/42/%65dit', 'Проекты'],
+    ['/tasks/5/%64eposit', 'Задачи'],
+    ['/stockpiles/7/%64eposit', 'Склады'],
+    ['/stockpiles/7/%64eposit/minecraft%3Astone', 'Склады'],
+    ['/PROJECTS/42/%45DIT', 'Проекты'],
   ])('оставляет активным известный вложенный маршрут %s', (path, sectionName) => {
     renderSidebar(path)
 
     expect(screen.getByRole('link', { name: sectionName })).toHaveAttribute('aria-current', 'page')
   })
+
+  it.each(['/projects/42/%E0%A4%A', '/tasks/%ZZ', '/stockpiles/7/%E0%A4%A/edit'])(
+    'не активирует раздел при некорректном percent-encoding %s',
+    (path) => {
+      renderSidebar(path)
+
+      for (const link of screen.getAllByRole('link')) {
+        expect(link).not.toHaveAttribute('aria-current')
+      }
+    },
+  )
 
   it('выполняет навигацию по клику', async () => {
     const user = userEvent.setup()
@@ -200,6 +226,12 @@ describe('Sidebar', () => {
       '/Tasks/Create',
       '/stockpiles//7/deposit',
       '/stockpiles/7/deposit/minecraft:stone',
+      '/projects/42/%65dit',
+      '/tasks/5/%64eposit',
+      '/stockpiles/7/%64eposit/minecraft%3Astone',
+      '/projects/42%2F99',
+      '/tasks/5%2F6/edit',
+      '/projects/%65dit',
       '/announcements/foo',
       '/missing/deep/path',
     ]

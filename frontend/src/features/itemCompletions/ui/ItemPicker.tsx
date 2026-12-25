@@ -107,6 +107,16 @@ export const ItemPicker = memo(function ItemPicker({
   const { data, isPending, isError, isSuccess, isPlaceholderData } = useItemCompletions(completionQuery, 10)
   const items = useMemo(() => data?.items ?? [], [data])
   const itemNames = data?.item_names
+  const normalizedDraft = draft.trim()
+  const draftMatchesQuery =
+    !isDebouncePending &&
+    normalizedDraft !== '' &&
+    normalizedDraft.toLowerCase() === trimmedQuery.toLowerCase() &&
+    completionQuery !== ''
+  const freshCompletionReady =
+    draftMatchesQuery && !isPlaceholderData && !isPending && isSuccess
+  const freshCompletionError =
+    draftMatchesQuery && !isPlaceholderData && isError
   const isStaleData = isDebouncePending || isPlaceholderData || isError
   const isStaleDataRef = useRef(isStaleData)
   isStaleDataRef.current = isStaleData
@@ -159,11 +169,17 @@ export const ItemPicker = memo(function ItemPicker({
   const handleBlur = useCallback(() => {
     setOpen(false)
     setActiveIndex(-1)
-    const normalizedDraft = draft.trim()
+    if (normalizedDraft === '') {
+      confirmedValueRef.current = null
+      setInvalidState(true)
+      setPendingValidation(null)
+      setQueryActive(false)
+      if (value !== null) onChange(null)
+      return
+    }
     const confirmedValue = confirmedValueRef.current
     if (
       confirmedValue != null &&
-      normalizedDraft !== '' &&
       normalizedDraft.toLowerCase() === confirmedValue.trim().toLowerCase()
     ) {
       setInvalidState(false)
@@ -172,48 +188,36 @@ export const ItemPicker = memo(function ItemPicker({
       setQueryActive(false)
       return
     }
-    if (
-      normalizedDraft === '' ||
-      normalizedDraft.toLowerCase() !== trimmedQuery.toLowerCase()
-    ) {
-      confirmedValueRef.current = null
-      setInvalidState(true)
+    if (freshCompletionReady) {
       setPendingValidation(null)
       setQueryActive(false)
+      const matchedId = findKnownItem(normalizedDraft, items, itemNames)
+      if (matchedId != null) {
+        confirmedValueRef.current = matchedId
+        setInvalidState(false)
+        setDraft(matchedId)
+        if (matchedId !== value) onChange(matchedId)
+        return
+      }
+      confirmedValueRef.current = null
+      setInvalidState(true)
       if (value !== null) onChange(null)
       return
     }
-    const dataReady = !isPlaceholderData && isSuccess
-    if (!dataReady && !isError && !isPlaceholderData && !open && !queryActive) {
-      setPendingValidation(normalizedDraft)
-      setQueryActive(true)
+    if (freshCompletionError) {
+      setPendingValidation(null)
+      setQueryActive(false)
+      confirmedValueRef.current = null
+      setInvalidState(true)
+      if (value !== null) onChange(null)
       return
     }
-    setPendingValidation(null)
-    setQueryActive(false)
-    const matchedId = dataReady
-      ? findKnownItem(normalizedDraft, items, itemNames)
-      : null
-
-    if (matchedId != null) {
-      confirmedValueRef.current = matchedId
-      setInvalidState(false)
-      setDraft(matchedId)
-      if (matchedId !== value) onChange(matchedId)
-      return
-    }
-
-    confirmedValueRef.current = null
-    setInvalidState(true)
-    if (value !== null) onChange(null)
+    setPendingValidation(normalizedDraft)
+    setQueryActive(true)
   }, [
-    draft,
-    trimmedQuery,
-    isPlaceholderData,
-    isError,
-    isSuccess,
-    open,
-    queryActive,
+    normalizedDraft,
+    freshCompletionReady,
+    freshCompletionError,
     items,
     itemNames,
     value,
@@ -223,39 +227,41 @@ export const ItemPicker = memo(function ItemPicker({
 
   useEffect(() => {
     if (pendingValidation == null) return
-    const normalizedDraft = draft.trim()
     if (
       normalizedDraft === '' ||
-      normalizedDraft.toLowerCase() !== trimmedQuery.toLowerCase() ||
-      pendingValidation.toLowerCase() !== normalizedDraft.toLowerCase()
+      normalizedDraft.toLowerCase() !== pendingValidation.toLowerCase()
     ) {
       return
     }
-    if (isPending || isPlaceholderData) return
-    if (!isError && !isSuccess) return
+    if (!draftMatchesQuery) return
+    if (freshCompletionError) {
+      setPendingValidation(null)
+      setQueryActive(false)
+      confirmedValueRef.current = null
+      setInvalidState(true)
+      if (value !== null) onChange(null)
+      return
+    }
+    if (!freshCompletionReady) return
     setPendingValidation(null)
     setQueryActive(false)
-    if (!isError) {
-      const matchedId = findKnownItem(normalizedDraft, items, itemNames)
-      if (matchedId != null) {
-        confirmedValueRef.current = matchedId
-        setInvalidState(false)
-        setDraft(matchedId)
-        if (matchedId !== value) onChange(matchedId)
-        return
-      }
+    const matchedId = findKnownItem(normalizedDraft, items, itemNames)
+    if (matchedId != null) {
+      confirmedValueRef.current = matchedId
+      setInvalidState(false)
+      setDraft(matchedId)
+      if (matchedId !== value) onChange(matchedId)
+      return
     }
     confirmedValueRef.current = null
     setInvalidState(true)
     if (value !== null) onChange(null)
   }, [
     pendingValidation,
-    draft,
-    trimmedQuery,
-    isPending,
-    isPlaceholderData,
-    isError,
-    isSuccess,
+    normalizedDraft,
+    draftMatchesQuery,
+    freshCompletionError,
+    freshCompletionReady,
     items,
     itemNames,
     value,

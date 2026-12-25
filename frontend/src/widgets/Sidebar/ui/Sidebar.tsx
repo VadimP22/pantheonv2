@@ -23,11 +23,25 @@ const sections: { id: SidebarSection; to: string; label: string; icon: IconDefin
   { id: 'stockpiles', to: '/stockpiles', label: 'Склады', icon: chestMinecart },
 ]
 
+function decodeSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment).toLowerCase()
+  } catch {
+    return null
+  }
+}
+
 function getActiveSection(pathname: string): SidebarSection | null {
-  const lower = pathname.toLowerCase()
-  const normalized = lower.length > 1 ? lower.replace(/\/+$/, '') : lower
-  if (normalized === '' || normalized === '/') return 'overview'
-  const segments = normalized.split('/').slice(1)
+  if (pathname === '/') return 'overview'
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  if (normalized === '' || normalized === '/') return null
+  const rawSegments = normalized.split('/').slice(1)
+  const segments: string[] = []
+  for (const rawSegment of rawSegments) {
+    const decoded = decodeSegment(rawSegment)
+    if (decoded === null) return null
+    segments.push(decoded)
+  }
   const [first, second, third, fourth] = segments
   const hasSecond = second !== undefined && second !== ''
   if (first === 'projects') {
