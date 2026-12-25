@@ -1,3 +1,5 @@
+import { ApiError } from '../../../shared/api/http.ts'
+
 export type SaveProjectStage = 'project' | 'tasks'
 
 export class SaveProjectError extends Error {
@@ -31,9 +33,24 @@ function isInvalidInput(text: string): boolean {
 }
 
 export function describeProjectLoadError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) return 'Проект не найден.'
   const text = errorText(error).toLowerCase()
   if (isNotFound(text)) return 'Проект не найден.'
   return 'Не удалось загрузить проект. Попробуйте обновить страницу.'
+}
+
+export function describeCreateProjectError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 400) {
+    return 'Не удалось создать проект: проверьте введённые данные.'
+  }
+  return 'Не удалось создать проект. Попробуйте ещё раз.'
+}
+
+export function describeProjectsListError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 400) {
+    return 'Не удалось загрузить проекты: проверьте параметры поиска.'
+  }
+  return 'Не удалось загрузить проекты. Попробуйте ещё раз.'
 }
 
 export function describeTasksLoadError(): string {

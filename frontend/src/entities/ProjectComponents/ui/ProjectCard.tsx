@@ -9,6 +9,7 @@ import { AppProgressBar } from '../../../shared/AppProgressBar/ui/AppProgressBar
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
 import AppTextButton from '../../../shared/AppTextButton/ui/AppTextButton.tsx'
 import { formatUpdatedAt } from '../../../shared/lib/formatUpdatedAt'
+import { formatTaskCount } from '../lib/pluralizeRu.ts'
 import type { ProjectCardProps } from './ProjectCard.types'
 import styles from './ProjectCard.module.css'
 
@@ -38,10 +39,15 @@ export const ProjectCard = memo(function ProjectCard({ item }: ProjectCardProps)
       </div>
       <div className={styles.bottomRow}>
         <div className={styles.metaLeft}>
-          <AppText>{item.task_count} задач</AppText>
+          <AppText>{formatTaskCount(item.task_count)}</AppText>
           <AppText>{formatUpdatedAt(item.updated_at)}</AppText>
         </div>
-        <AppTextButton onClick={handleOpen}>Открыть</AppTextButton>
+        <AppTextButton
+          aria-label={`Открыть проект «${item.name}»`}
+          onClick={handleOpen}
+        >
+          Открыть
+        </AppTextButton>
       </div>
     </AppCard>
   )

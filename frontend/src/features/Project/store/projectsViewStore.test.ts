@@ -19,6 +19,25 @@ describe('projectsViewStore', () => {
     expect(useProjectsViewStore.getState()).toMatchObject({ query: '', page: 3 })
   })
 
+  it('атомарно синхронизирует query и page через syncView', () => {
+    const listener = vi.fn()
+    const unsubscribe = useProjectsViewStore.subscribe(listener)
+    try {
+      useProjectsViewStore.getState().syncView('  доска  ', 4)
+      expect(useProjectsViewStore.getState()).toMatchObject({ query: 'доска', page: 4 })
+      expect(listener).toHaveBeenCalledTimes(1)
+
+      useProjectsViewStore.getState().syncView('доска', 4)
+      expect(listener).toHaveBeenCalledTimes(1)
+
+      useProjectsViewStore.getState().syncView('доска', 0)
+      expect(useProjectsViewStore.getState()).toMatchObject({ query: 'доска', page: 1 })
+      expect(listener).toHaveBeenCalledTimes(2)
+    } finally {
+      unsubscribe()
+    }
+  })
+
   it('не уведомляет подписчиков при установке тех же значений', () => {
     const listener = vi.fn()
     const unsubscribe = useProjectsViewStore.subscribe(listener)

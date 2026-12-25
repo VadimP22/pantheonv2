@@ -10,7 +10,7 @@ import AppDropDown from '../../../shared/AppDropDown/ui/AppDropDown.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppHorizontalLine from '../../../shared/AppHorizontalLine/ui/AppHorizontalLine.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
-import ItemPicker from '../../../features/itemCompletions/ui/ItemPicker.tsx'
+import ProjectIconField from '../../../features/Project/ui/ProjectIconField.tsx'
 import { useEditProject } from '../hooks/useEditProject.ts'
 import { useProjectTasks } from '../hooks/useProjectTasks.ts'
 import { useUpdateProject } from '../hooks/useUpdateProject.ts'
@@ -19,6 +19,12 @@ import {
   describeTasksLoadError,
 } from '../../../features/Project/lib/projectErrors.ts'
 import {
+  firstInvalidFormField,
+  validateProjectForm,
+  type ProjectFormErrors,
+} from '../../../features/Project/lib/projectForm.ts'
+import { parseProjectId } from '../../../features/Project/lib/projectId.ts'
+import {
   describeProjectSaveError,
   isProjectSaveConflict,
 } from '../lib/projectSaveErrors.ts'
@@ -26,6 +32,14 @@ import type { ProjectDTO, TaskDTO, UpdateProjectInputDTO } from '../../../shared
 import styles from './EditProjectPage.module.css'
 
 const FORM_ID = 'edit-project-form'
+
+const FIELD_IDS = {
+  name: 'edit-project-name',
+  description: 'edit-project-description',
+  icon: 'edit-project-icon',
+  priority: 'edit-project-priority',
+  taskSearch: 'edit-project-task-search',
+} as const
 
 const PRIORITY_OPTIONS = [
   { value: '1', label: 'Низкий' },
@@ -47,8 +61,9 @@ interface EditProjectFormProps {
 export function EditProjectPage() {
   const navigate = useNavigate()
   const params = useParams()
-  const id = Number(params.id)
-  const isValidId = Number.isFinite(id) && id > 0
+  const projectId = parseProjectId(params.id)
+  const id = projectId ?? 0
+  const isValidId = projectId != null
 
   const {
     data: project,
@@ -57,7 +72,7 @@ export function EditProjectPage() {
     isError: isProjectError,
     error: projectError,
     refetch: refetchProject,
-  } = useEditProject(id)
+  } = useEditProject(projectId)
   const projectVersion =
     project?.version != null && project.version !== '' ? project.version : null
   const projectSettled =
@@ -115,8 +130,11 @@ export function EditProjectPage() {
             ? 'Загрузка данных проекта…'
             : 'Измените параметры проекта и привязку задач.'
 
+  const isProjectLoaded = isValidId && !isProjectError && project != null
+  const cancelTarget = isProjectLoaded ? `/projects/${id}` : '/projects'
+
   const handleSave = (fields: UpdateProjectInputDTO, taskIds: number[]) => {
-    if (isSavingDisabled || projectVersion == null) return
+    if (isSavingDisabled || projectVersion == null || projectId == null) return
     const submittedVersion = projectVersion
     mutate(
       { fields, taskIds, expectedVersion: submittedVersion },
@@ -155,7 +173,7 @@ export function EditProjectPage() {
             <AppButton primary type="submit" form={FORM_ID} disabled={isSavingDisabled}>
               {'Сохранить'}
             </AppButton>
-            <AppButton onClick={() => navigate(isValidId ? `/projects/${id}` : '/projects')}>
+            <AppButton onClick={() => navigate(cancelTarget)}>
               {'Отмена'}
             </AppButton>
           </>
@@ -181,6 +199,7 @@ function EditProjectForm({ project, tasks, errorMessage, onSave }: EditProjectFo
     iconId: project.icon_id,
     priority: String(project.priority),
   })
+  const [errors, setErrors] = useState<ProjectFormErrors>({})
   const [selectedIds, setSelectedIds] = useState<number[]>(() =>
     tasks.filter((task) => task.project_id === project.id).map((task) => task.id),
   )
@@ -205,10 +224,29 @@ function EditProjectForm({ project, tasks, errorMessage, onSave }: EditProjectFo
   )
 
   const setField = useCallback(
-    (key: keyof typeof fields) => (value: string) =>
-      setFields((prev) => ({ ...prev, [key]: value })),
+    (key: keyof typeof fields) => (value: string) => {
+      setFields((prev) => ({ ...prev, [key]: value }))
+      if (key === 'name' || key === 'iconId' || key === 'priority') {
+        setErrors((prev) => {
+          if (prev[key] == null) return prev
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
+      }
+    },
     [],
   )
+
+  const focusField = useCallback((field: keyof ProjectFormErrors) => {
+    const elementId =
+      field === 'name'
+        ? FIELD_IDS.name
+        : field === 'iconId'
+          ? `${FIELD_IDS.icon}-input`
+          : FIELD_IDS.priority
+    document.getElementById(elementId)?.focus()
+  }, [])
 
   const attachedTasks = useMemo(
     () => tasks.filter((task) => selectedTaskIdSet.has(task.id)),
@@ -248,19 +286,17 @@ function EditProjectForm({ project, tasks, errorMessage, onSave }: EditProjectFo
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
-    const name = fields.name.trim()
-    if (name === '') {
-      window.alert('Название проекта не может быть пустым')
-      return
-    }
-    if (fields.iconId.trim() === '') {
-      window.alert('Укажите иконку')
+    const nextErrors = validateProjectForm(fields)
+    setErrors(nextErrors)
+    const firstInvalid = firstInvalidFormField(nextErrors)
+    if (firstInvalid != null) {
+      focusField(firstInvalid)
       return
     }
     const taskIds = [...selectedTaskIds].sort((a, b) => a - b)
     onSave(
       {
-        name,
+        name: fields.name.trim(),
         description: fields.description.trim(),
         icon_id: fields.iconId.trim(),
         priority: Number(fields.priority) as 1 | 2 | 3,
@@ -269,44 +305,62 @@ function EditProjectForm({ project, tasks, errorMessage, onSave }: EditProjectFo
     )
   }
 
+  const nameErrorId = `${FIELD_IDS.name}-error`
+  const priorityErrorId = `${FIELD_IDS.priority}-error`
+
   return (
     <>
       <AppCard secondary>
-        <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit}>
+        <form id={FORM_ID} className={styles.form} noValidate onSubmit={handleSubmit}>
           <div className={styles.field}>
-            <AppText className={styles.label}>{'Название проекта'}</AppText>
+            <label className={styles.label} htmlFor={FIELD_IDS.name}>{'Название проекта'}</label>
             <AppTextInput
+              id={FIELD_IDS.name}
               value={fields.name}
               placeholder="Название"
+              aria-invalid={errors.name != null ? true : undefined}
+              aria-describedby={errors.name != null ? nameErrorId : undefined}
               onChange={(e) => setField('name')(e.target.value)}
             />
+            {errors.name != null && (
+              <AppText id={nameErrorId} className={styles.error} role="alert">
+                {errors.name}
+              </AppText>
+            )}
           </div>
           <div className={styles.field}>
-            <AppText className={styles.label}>{'Описание'}</AppText>
+            <label className={styles.label} htmlFor={FIELD_IDS.description}>{'Описание'}</label>
             <AppTextInput
+              id={FIELD_IDS.description}
               value={fields.description}
               placeholder="Описание"
               onChange={(e) => setField('description')(e.target.value)}
             />
           </div>
+          <ProjectIconField
+            id={FIELD_IDS.icon}
+            value={fields.iconId}
+            error={errors.iconId}
+            onChange={(next) => setField('iconId')(next)}
+          />
           <div className={styles.field}>
-            <AppText className={styles.label}>{'Иконка'}</AppText>
-            <ItemPicker
-              value={fields.iconId || null}
-              onChange={(next) => setField('iconId')(next ?? '')}
-              placeholder="minecraft:iron"
-            />
-          </div>
-          <div className={styles.field}>
-            <AppText className={styles.label}>{'Приоритет'}</AppText>
+            <label className={styles.label} htmlFor={FIELD_IDS.priority}>{'Приоритет'}</label>
             <AppDropDown
+              id={FIELD_IDS.priority}
               value={fields.priority}
+              aria-invalid={errors.priority != null ? true : undefined}
+              aria-describedby={errors.priority != null ? priorityErrorId : undefined}
               onChange={(e) => setField('priority')(e.target.value)}
             >
               {PRIORITY_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </AppDropDown>
+            {errors.priority != null && (
+              <AppText id={priorityErrorId} className={styles.error} role="alert">
+                {errors.priority}
+              </AppText>
+            )}
           </div>
           {errorMessage != null && (
             <AppText className={styles.error} role="alert">{errorMessage}</AppText>
@@ -318,11 +372,11 @@ function EditProjectForm({ project, tasks, errorMessage, onSave }: EditProjectFo
         <div className={styles.tasksCard}>
           <AppTitle level={2} className={styles.cardTitle}>{'Задачи проекта'}</AppTitle>
           <div className={styles.field}>
-            <AppText className={styles.label}>{'Поиск по задачам'}</AppText>
+            <label className={styles.label} htmlFor={FIELD_IDS.taskSearch}>{'Поиск по задачам'}</label>
             <AppTextInput
+              id={FIELD_IDS.taskSearch}
               value={search}
               placeholder="Поиск по названию…"
-              aria-label="Поиск по задачам"
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
@@ -359,7 +413,11 @@ const EditableTaskRow = memo(function EditableTaskRow({
     <div className={styles.taskRow}>
       <AppMinecraftIcon name={task.icon_item_name} size={20} />
       <AppText className={styles.taskName}>{task.name}</AppText>
-      <AppButton type="button" onClick={handleAction}>
+      <AppButton
+        type="button"
+        aria-label={`${actionLabel} задачу «${task.name}»`}
+        onClick={handleAction}
+      >
         {actionLabel}
       </AppButton>
     </div>

@@ -276,13 +276,10 @@ describe('инвалидация mutation-хуков', () => {
       [
         taskKeys.lists(),
         taskKeys.details(),
-        taskKeys.allPages(),
         taskKeys.taskLink(),
-        taskKeys.editProject(),
         projectKeys.lists(),
         projectKeys.detail(42),
         projectKeys.taskLink(),
-        projectKeys.editPage(),
       ],
     )
   })

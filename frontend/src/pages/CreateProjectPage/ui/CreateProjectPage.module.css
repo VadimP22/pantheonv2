@@ -9,6 +9,20 @@
   max-width: 480px;
 }
 
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  font-weight: 600;
+  font-size: 10pt;
+  color: var(--text);
+}
+
 .error {
-  color: #b71c1c;
+  margin: 0;
+  color: var(--error);
+  font-size: 13px;
 }
