@@ -18,11 +18,16 @@ import type {
   GlobalSearchResponseDTO,
   GlobalSearchResultDTO,
 } from '../../../shared/generated/dto.ts'
+import { listProjects } from '../../../shared/api/projects.ts'
 import { searchGlobal } from '../../../shared/api/globalSearch.ts'
 import ProjectPicker from './ProjectPicker.tsx'
 
 vi.mock('../../../shared/api/globalSearch.ts', () => ({
   searchGlobal: vi.fn(),
+}))
+
+vi.mock('../../../shared/api/projects.ts', () => ({
+  listProjects: vi.fn(),
 }))
 
 vi.mock('../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx', () => ({
@@ -32,6 +37,7 @@ vi.mock('../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx', () => ({
 }))
 
 const searchGlobalMock = vi.mocked(searchGlobal)
+const listProjectsMock = vi.mocked(listProjects)
 
 const projectResults: GlobalSearchResultDTO[] = [
   {
@@ -266,6 +272,35 @@ async function flushAnimationFrame() {
 beforeEach(() => {
   searchGlobalMock.mockReset()
   searchGlobalMock.mockResolvedValue(projectResponse)
+  listProjectsMock.mockReset()
+  listProjectsMock.mockResolvedValue({
+    items: [
+      {
+        id: 42,
+        name: 'Северный аванпост',
+        description: 'Поселение у горы',
+        icon_id: 'minecraft:chest',
+        priority: 3,
+        task_count: 0,
+        progress_percent: 0,
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 7,
+        name: 'Южный форт',
+        description: '',
+        icon_id: 'minecraft:emerald',
+        priority: 1,
+        task_count: 0,
+        progress_percent: 0,
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+    ],
+    total: 2,
+    page: 1,
+    page_size: 100,
+    total_pages: 1,
+  })
 })
 
 afterEach(cleanup)
@@ -275,11 +310,17 @@ afterEach(() => {
 })
 
 describe('ProjectPicker загрузка подсказок', () => {
-  it('не отправляет запрос при пустом и пробельном вводе', async () => {
+  it('при пустом и пробельном вводе показывает список без запроса поиска', async () => {
     const { input } = renderPicker({ optional: true })
 
     expect(searchGlobalMock).not.toHaveBeenCalled()
     expect(input).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.focus(input)
+    await screen.findByText('Северный аванпост')
+    expect(listProjectsMock).toHaveBeenCalledWith({ page: 1, pageSize: 100 })
+    expect(screen.getByRole('option', { name: 'Без проекта' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Южный форт/ })).toBeInTheDocument()
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -290,8 +331,66 @@ describe('ProjectPicker загрузка подсказок', () => {
     }
 
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    expect(input).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('option', { name: /Северный аванпост/ })).toBeInTheDocument()
+  })
+
+  it('открывает все проекты по фокусу и клику для обязательного поля', async () => {
+    const user = userEvent.setup()
+    const { input } = renderPicker()
+    await user.click(input)
+
+    await screen.findByText('Северный аванпост')
+    expect(listProjectsMock).toHaveBeenCalled()
+    expect(screen.getByRole('option', { name: /Южный форт/ })).toBeInTheDocument()
+    expect(screen.queryByText('Без проекта')).not.toBeInTheDocument()
+  })
+
+  it('догружает все страницы списка проектов', async () => {
+    listProjectsMock
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: 42,
+            name: 'Северный аванпост',
+            description: '',
+            icon_id: 'minecraft:chest',
+            priority: 3,
+            task_count: 0,
+            progress_percent: 0,
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+        total: 2,
+        page: 1,
+        page_size: 100,
+        total_pages: 2,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: 7,
+            name: 'Южный форт',
+            description: '',
+            icon_id: 'minecraft:emerald',
+            priority: 1,
+            task_count: 0,
+            progress_percent: 0,
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+        total: 2,
+        page: 2,
+        page_size: 100,
+        total_pages: 2,
+      })
+    const { input } = renderPicker({ optional: true })
+    fireEvent.focus(input)
+
+    await screen.findByText('Южный форт')
+    expect(listProjectsMock).toHaveBeenCalledWith({ page: 1, pageSize: 100 })
+    expect(listProjectsMock).toHaveBeenCalledWith({ page: 2, pageSize: 100 })
+    expect(screen.getByRole('option', { name: /Северный аванпост/ })).toBeInTheDocument()
   })
 
   it('отправляет обрезанный запрос с категорией projects только после дебаунса', async () => {
@@ -491,6 +590,87 @@ describe('ProjectPicker отображение и optional', () => {
     await screen.findByText('Срочно')
 
     expect(getOptions()[0]).toHaveTextContent('Срочно')
+  })
+
+  it('показывает текущий проект первым после «Без проекта» и отмечает его выбранным', async () => {
+    const { input } = renderPicker({
+      optional: true,
+      initialValue: '7',
+      valueTitle: 'Южный форт',
+    })
+    fireEvent.focus(input)
+
+    await screen.findByText('Северный аванпост')
+    const options = getOptions()
+    expect(
+      options.map((option) =>
+        option.querySelector('[class*="optionTitle"]')?.textContent?.trim(),
+      ),
+    ).toEqual(['Без проекта', 'Южный форт', 'Северный аванпост'])
+    expect(options[0]).toHaveAttribute('aria-selected', 'false')
+    expect(options[1]).toHaveAttribute('aria-selected', 'true')
+    expect(options[2]).toHaveAttribute('aria-selected', 'false')
+  })
+
+  it('синтезирует текущий проект из valueTitle, если его нет в списке', async () => {
+    listProjectsMock.mockResolvedValueOnce({
+      items: [
+        {
+          id: 7,
+          name: 'Южный форт',
+          description: '',
+          icon_id: 'minecraft:emerald',
+          priority: 1,
+          task_count: 0,
+          progress_percent: 0,
+          updated_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 100,
+      total_pages: 1,
+    })
+    const { input } = renderPicker({
+      optional: true,
+      initialValue: '42',
+      valueTitle: 'Северный аванпост',
+    })
+    fireEvent.focus(input)
+
+    await screen.findByText('Южный форт')
+    const options = getOptions()
+    expect(
+      options.map((option) =>
+        option.querySelector('[class*="optionTitle"]')?.textContent?.trim(),
+      ),
+    ).toEqual(['Без проекта', 'Северный аванпост', 'Южный форт'])
+    expect(options[1]).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('не синтезирует текущий проект при непустом фильтре, если он не найден', async () => {
+    searchGlobalMock.mockResolvedValueOnce({
+      sections: [
+        {
+          id: 'projects',
+          title: 'Проекты',
+          results: [projectResults[1]],
+        },
+      ],
+    })
+    const { input } = renderPicker({
+      optional: true,
+      initialValue: '42',
+      valueTitle: 'Северный аванпост',
+    })
+    changeInput(input, 'юж')
+    await waitForSearchCalls(1)
+    await screen.findByText('Южный форт')
+    expect(
+      getOptions().map((option) =>
+        option.querySelector('[class*="optionTitle"]')?.textContent?.trim(),
+      ),
+    ).toEqual(['Без проекта', 'Южный форт'])
   })
 })
 
@@ -788,7 +968,27 @@ describe('ProjectPicker клавиатура и закрытие', () => {
 
     expect(escapeEvent.defaultPrevented).toBe(true)
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
-    expect(input).toHaveValue('север')
+    expect(input).toHaveValue('Северный аванпост')
+    expect(getValue()).toBe('42')
+  })
+
+  it('Escape восстанавливает выбранное название при вводе', async () => {
+    const onChangeSpy = vi.fn()
+    const { input } = renderPicker({
+      optional: true,
+      initialValue: '42',
+      valueTitle: 'Северный аванпост',
+      onChangeSpy,
+    })
+
+    changeInput(input, 'север')
+    await screen.findByText('Поселение у горы')
+
+    const escapeEvent = pressKey(input, 'Escape')
+
+    expect(escapeEvent.defaultPrevented).toBe(true)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue('Северный аванпост')
     expect(getValue()).toBe('42')
   })
 
@@ -814,7 +1014,7 @@ describe('ProjectPicker клавиатура и закрытие', () => {
     expect(onSubmitSpy).not.toHaveBeenCalled()
   })
 
-  it('Tab выбирает первый реальный проект, а не «Без проекта»', async () => {
+  it('Tab закрывает список и не выбирает первый проект', async () => {
     const onChangeSpy = vi.fn()
     const { input } = renderPicker({ optional: true, onChangeSpy })
 
@@ -823,10 +1023,11 @@ describe('ProjectPicker клавиатура и закрытие', () => {
 
     const tabEvent = pressKey(input, 'Tab')
 
-    expect(tabEvent.defaultPrevented).toBe(true)
-    expect(onChangeSpy).toHaveBeenCalledWith('42')
-    expect(getValue()).toBe('42')
-    expect(input).toHaveValue('Северный аванпост')
+    expect(tabEvent.defaultPrevented).toBe(false)
+    expect(onChangeSpy).not.toHaveBeenCalled()
+    expect(getValue()).toBe('null')
+    expect(input).toHaveValue('')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('Tab не перехватывается, если реальных проектов нет', async () => {
@@ -842,9 +1043,10 @@ describe('ProjectPicker клавиатура и закрытие', () => {
     expect(tabEvent.defaultPrevented).toBe(false)
     expect(onChangeSpy).not.toHaveBeenCalled()
     expect(getValue()).toBe('null')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
-  it('Shift+Tab не перехватывается и не выбирает проект', async () => {
+  it('Shift+Tab закрывает список и не выбирает проект', async () => {
     const onChangeSpy = vi.fn()
     const { input } = renderPicker({ optional: true, onChangeSpy })
 
@@ -856,7 +1058,8 @@ describe('ProjectPicker клавиатура и закрытие', () => {
     expect(tabEvent.defaultPrevented).toBe(false)
     expect(onChangeSpy).not.toHaveBeenCalled()
     expect(getValue()).toBe('null')
-    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    expect(input).toHaveValue('')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('выбирает «Без проекта» с клавиатуры', async () => {

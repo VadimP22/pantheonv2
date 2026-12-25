@@ -87,7 +87,7 @@ export function TasksList({ className }: TasksListProps) {
     )
   }
 
-  const totalPages = data?.total_pages ?? 1
+  const totalPages = data?.total_pages ?? 0
 
   return (
     <section className={rootClassName}>
@@ -101,7 +101,9 @@ export function TasksList({ className }: TasksListProps) {
           />
         ))}
       </div>
-      <AppPaginator page={page} totalPages={totalPages} onPageChange={setPage} />
+      {totalPages > 1 && (
+        <AppPaginator page={page} totalPages={totalPages} onPageChange={setPage} />
+      )}
     </section>
   )
 }

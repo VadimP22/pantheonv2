@@ -18,6 +18,7 @@
 }
 
 .label {
+  margin: 0;
   color: var(--text);
 }
 
@@ -25,4 +26,14 @@
   margin: 0;
   color: var(--error);
   font-size: 13px;
+}
+
+.errorState {
+  margin: 0;
+  color: var(--error);
+}
+
+.stateText {
+  margin: 0;
+  color: var(--text-secondary);
 }

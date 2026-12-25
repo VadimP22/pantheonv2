@@ -34,6 +34,8 @@ export interface StockpilePickerProps {
   disabled?: boolean
   invalid?: boolean
   ariaLabel?: string
+  ariaDescribedBy?: string
+  valueTitle?: string
 }
 
 const StockpilePickerRow = memo(function StockpilePickerRow({
@@ -91,6 +93,8 @@ export const StockpilePicker = memo(function StockpilePicker({
   disabled = false,
   invalid = false,
   ariaLabel,
+  ariaDescribedBy,
+  valueTitle,
 }: StockpilePickerProps) {
   const [selected, setSelected] = useState<SelectedStockpile | null>(null)
   const [editing, setEditing] = useState(false)
@@ -107,13 +111,24 @@ export const StockpilePicker = memo(function StockpilePicker({
     value != null && value !== '' && selected != null && selected.id === value
       ? selected
       : null
-  const displayedValue = editing ? draft : (selectedForValue?.title ?? value ?? '')
+  const displayedValue = editing
+    ? draft
+    : (selectedForValue?.title ??
+      (valueTitle !== undefined ? valueTitle : (value ?? '')))
   const displayedGlyph = editing
     ? undefined
     : normalizeGlyph(selectedForValue?.glyph)
   const searchText = open && editing && !disabled ? draft : ''
-  const { options: results, isLoading, isError, isSuccess } = useStockpileSearch(searchText)
+  const {
+    options: results,
+    isLoading,
+    isError,
+    isSuccess,
+  } = useStockpileSearch(searchText, open && !disabled)
   const stableResults = results.length === 0 ? EMPTY_RESULTS : results
+  const activeSearch = searchText.trim() !== ''
+  const showDropdown = open && !disabled
+
   const resultOptions = useMemo<PickerOption[]>(
     () =>
       stableResults.map((result) => ({
@@ -122,12 +137,53 @@ export const StockpilePicker = memo(function StockpilePicker({
       })),
     [stableResults],
   )
-  const pickerOptions = useMemo<PickerOption[]>(
-    () => (optional ? [NONE_OPTION, ...resultOptions] : resultOptions),
-    [optional, resultOptions],
+
+  const currentResultOption = useMemo<PickerOption | null>(() => {
+    if (value == null || value === '') return null
+    const found = resultOptions.find(
+      (option) => option.kind === 'stockpile' && option.result.id === value,
+    )
+    if (found != null) return found
+    if (activeSearch) return null
+    const title = selectedForValue?.title ?? valueTitle ?? value
+    if (title === '') return null
+    return {
+      kind: 'stockpile',
+      result: {
+        id: value,
+        kind: 'stockpile',
+        glyph: selected?.glyph ?? '',
+        title,
+        description: '',
+        meta: '',
+      },
+    }
+  }, [
+    activeSearch,
+    resultOptions,
+    selected?.glyph,
+    selectedForValue?.title,
+    value,
+    valueTitle,
+  ])
+
+  const otherResultOptions = useMemo<PickerOption[]>(
+    () =>
+      resultOptions.filter(
+        (option) => option.kind === 'stockpile' && option.result.id !== value,
+      ),
+    [resultOptions, value],
   )
-  const activeSearch = searchText.trim() !== ''
-  const showDropdown = open && !disabled && (optional || activeSearch)
+
+  const pickerOptions = useMemo<PickerOption[]>(
+    () => [
+      ...(optional ? [NONE_OPTION] : []),
+      ...(currentResultOption != null ? [currentResultOption] : []),
+      ...otherResultOptions,
+    ],
+    [optional, currentResultOption, otherResultOptions],
+  )
+
   const hasListbox = showDropdown && pickerOptions.length > 0
   const validActiveIndex =
     activeIndex >= 0 && activeIndex < pickerOptions.length ? activeIndex : -1
@@ -147,7 +203,6 @@ export const StockpilePicker = memo(function StockpilePicker({
 
   useEffect(() => {
     if (activeIndex >= pickerOptions.length) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setActiveIndex(-1)
     }
   }, [activeIndex, pickerOptions.length])
@@ -219,23 +274,21 @@ export const StockpilePicker = memo(function StockpilePicker({
       setEditing(true)
       setDraft(next)
       setActiveIndex(-1)
-      setOpen(!disabled && (optional || next.trim() !== ''))
+      setOpen(!disabled)
     },
-    [disabled, optional],
+    [disabled],
   )
 
   const handleFocus = useCallback(
     (event: FocusEvent<HTMLInputElement>) => {
       if (disabled) return
-      if (optional) {
-        setOpen(true)
-        setActiveIndex(-1)
-      }
+      setOpen(true)
+      setActiveIndex(-1)
       if (!editing && event.currentTarget.value !== '') {
         event.currentTarget.select()
       }
     },
-    [disabled, optional, editing],
+    [disabled, editing],
   )
 
   const handleMouseDown = useCallback(
@@ -255,12 +308,12 @@ export const StockpilePicker = memo(function StockpilePicker({
       if (input.value !== '') {
         input.select()
       }
-      if (optional && !open) {
+      if (!open) {
         setOpen(true)
         setActiveIndex(-1)
       }
     },
-    [disabled, editing, optional, open],
+    [disabled, editing, open],
   )
 
   const handleClick = useCallback(
@@ -273,11 +326,12 @@ export const StockpilePicker = memo(function StockpilePicker({
       ) {
         input.select()
       }
-      if (!optional || open) return
-      setOpen(true)
-      setActiveIndex(-1)
+      if (!open) {
+        setOpen(true)
+        setActiveIndex(-1)
+      }
     },
-    [disabled, editing, optional, open],
+    [disabled, editing, open],
   )
 
   const handleBlur = useCallback(() => {
@@ -288,12 +342,20 @@ export const StockpilePicker = memo(function StockpilePicker({
     (event: KeyboardEvent<HTMLInputElement>) => {
       if (disabled) return
 
+      if (event.key === 'Tab') {
+        if (open || editing) {
+          closeAndReset()
+        }
+        return
+      }
+
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         if (!showDropdown) return
         event.preventDefault()
         if (pickerOptions.length === 0) return
         setActiveIndex((prev) => {
-          const current = prev >= 0 && prev < pickerOptions.length ? prev : -1
+          const current =
+            prev >= 0 && prev < pickerOptions.length ? prev : -1
           if (event.key === 'ArrowDown') {
             return current < 0 ? 0 : (current + 1) % pickerOptions.length
           }
@@ -314,36 +376,10 @@ export const StockpilePicker = memo(function StockpilePicker({
         return
       }
 
-      if (event.key === 'Tab') {
-        if (event.shiftKey) {
-          if (open || editing) {
-            closeAndReset()
-          }
-          return
-        }
-        if (!showDropdown) return
-        if (validActiveIndex >= 0) {
-          const option = pickerOptions[validActiveIndex]
-          if (option != null) {
-            event.preventDefault()
-            selectOption(option)
-          }
-          return
-        }
-        const firstResult = resultOptions[0]
-        if (firstResult != null) {
-          event.preventDefault()
-          selectOption(firstResult)
-          return
-        }
-        closeAndReset()
-        return
-      }
-
       if (event.key === 'Escape') {
         if (!open && !editing) return
         event.preventDefault()
-        const restoredValue = selectedForValue?.title ?? value ?? ''
+        const restoredValue = selectedForValue?.title ?? valueTitle ?? value ?? ''
         if (restoredValue !== '') {
           selectAfterRenderRef.current = true
         }
@@ -355,13 +391,13 @@ export const StockpilePicker = memo(function StockpilePicker({
       showDropdown,
       pickerOptions,
       validActiveIndex,
-      resultOptions,
       selectOption,
       closeAndReset,
       open,
       editing,
       selectedForValue,
       value,
+      valueTitle,
     ],
   )
 
@@ -398,6 +434,7 @@ export const StockpilePicker = memo(function StockpilePicker({
           aria-controls={hasListbox ? listboxId : undefined}
           aria-activedescendant={activeOptionId}
           aria-invalid={invalid || undefined}
+          aria-describedby={ariaDescribedBy}
           autoComplete="off"
         />
       </span>
@@ -417,7 +454,11 @@ export const StockpilePicker = memo(function StockpilePicker({
                     : option.result.id === value
                 return (
                   <StockpilePickerRow
-                    key={option.kind === 'none' ? 'none' : `stockpile-${option.result.id}`}
+                    key={
+                      option.kind === 'none'
+                        ? 'none'
+                        : `stockpile-${option.result.id}`
+                    }
                     option={option}
                     optionId={`${baseId}-option-${index}`}
                     isActive={index === validActiveIndex}
@@ -428,14 +469,20 @@ export const StockpilePicker = memo(function StockpilePicker({
               })}
             </div>
           )}
-          {activeSearch && isLoading && (
-            <div className={styles.statusLine} role="status">Поиск…</div>
+          {isLoading && (
+            <div className={styles.statusLine} role="status">
+              Поиск…
+            </div>
           )}
-          {activeSearch && isError && (
-            <div className={styles.statusLine} role="status">Не удалось загрузить список</div>
+          {isError && (
+            <div className={styles.statusLine} role="status">
+              Не удалось загрузить список
+            </div>
           )}
-          {activeSearch && isSuccess && results.length === 0 && (
-            <div className={styles.statusLine} role="status">Ничего не найдено</div>
+          {isSuccess && results.length === 0 && (
+            <div className={styles.statusLine} role="status">
+              Ничего не найдено
+            </div>
           )}
         </div>
       )}

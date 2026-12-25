@@ -22,8 +22,9 @@ import type {
   TaskDTO,
   TaskPageDTO,
 } from '../../../shared/generated/dto.ts'
-import { getTask, listTasks, updateTask } from '../../../shared/api/tasks.ts'
-import { getProject, replaceProjectTasks } from '../../../shared/api/projects.ts'
+import { deleteTask, depositTask, getTask, listTasks, updateTask } from '../../../shared/api/tasks.ts'
+import { getStockpile } from '../../../shared/api/stockpile.ts'
+import { getProject, listProjects, replaceProjectTasks } from '../../../shared/api/projects.ts'
 import {
   getMyParticipation,
   getParticipantCount,
@@ -32,6 +33,7 @@ import { getItemLocalization } from '../../../shared/api/itemLocalizations.ts'
 import { searchGlobal } from '../../../shared/api/globalSearch.ts'
 import { projectKeys, taskKeys } from '../../../shared/api/keys.ts'
 import { ApiError } from '../../../shared/api/http.ts'
+import { useTasksViewStore } from '../../../features/Task/store/tasksViewStore.ts'
 import TaskOverviewPage from './TaskOverviewPage.tsx'
 
 configure({ asyncUtilTimeout: 3000 })
@@ -41,11 +43,13 @@ vi.mock('../../../shared/api/tasks.ts', () => ({
   listTasks: vi.fn(),
   depositTask: vi.fn(),
   updateTask: vi.fn(),
+  deleteTask: vi.fn(),
 }))
 
 vi.mock('../../../shared/api/projects.ts', () => ({
   getProject: vi.fn(),
   replaceProjectTasks: vi.fn(),
+  listProjects: vi.fn(),
 }))
 
 vi.mock('../../../shared/api/participants.ts', () => ({
@@ -70,8 +74,12 @@ vi.mock('../../../shared/api/globalSearch.ts', () => ({
 const getTaskMock = vi.mocked(getTask)
 const listTasksMock = vi.mocked(listTasks)
 const updateTaskMock = vi.mocked(updateTask)
+const depositTaskMock = vi.mocked(depositTask)
+const deleteTaskMock = vi.mocked(deleteTask)
 const getProjectMock = vi.mocked(getProject)
+const listProjectsMock = vi.mocked(listProjects)
 const replaceProjectTasksMock = vi.mocked(replaceProjectTasks)
+const getStockpileMock = vi.mocked(getStockpile)
 const getMyParticipationMock = vi.mocked(getMyParticipation)
 const getParticipantCountMock = vi.mocked(getParticipantCount)
 const getItemLocalizationMock = vi.mocked(getItemLocalization)
@@ -161,6 +169,7 @@ function renderPage(path = '/tasks/3') {
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
+          <Route path="tasks" element={<span data-testid="tasks-route">{'tasks'}</span>} />
           <Route path="tasks/:id" element={<TaskOverviewPage />} />
           <Route path="tasks/:id/edit" element={<span data-testid="edit-route">{'edit'}</span>} />
         </Routes>
@@ -241,7 +250,28 @@ beforeEach(() => {
   getTaskMock.mockImplementation(async () => pageTask)
   listTasksMock.mockImplementation(async () => makeTaskPage([pageTask]))
   getProjectMock.mockImplementation(async () => makeProject())
+  listProjectsMock.mockResolvedValue({
+    items: [makeProject()],
+    total: 1,
+    page: 1,
+    page_size: 100,
+    total_pages: 1,
+  })
   replaceProjectTasksMock.mockResolvedValue(makeProject())
+  getStockpileMock.mockResolvedValue({
+    id: 1,
+    name: 'Главный склад',
+    dimension: 'overworld',
+    icon_name: 'minecraft:chest',
+    x: 0,
+    y: 64,
+    z: 0,
+    updated_at: '2026-01-01T00:00:00Z',
+    item_count: 0,
+    item_type_count: 0,
+  })
+  depositTaskMock.mockImplementation(async () => pageTask)
+  deleteTaskMock.mockResolvedValue(undefined)
   getMyParticipationMock.mockResolvedValue({ is_participant: false } as ParticipantStatusDTO)
   getParticipantCountMock.mockResolvedValue({ count: 0 } as ParticipantCountDTO)
   getItemLocalizationMock.mockResolvedValue({
@@ -1201,7 +1231,123 @@ describe('TaskOverviewPage завершение и редактирование'
     deferred.reject(new Error('boom'))
     await deferred.promise.catch(() => {})
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('Ошибка: boom')
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Не удалось сохранить задачу. Попробуйте ещё раз.',
+      )
     })
+  })
+})
+
+describe('TaskOverviewPage inline-внесение, удаление и строгий id', () => {
+  it('валидирует количество inline-внесения, скрывает некорректный caption и отправляет валидное', async () => {
+    pageTask = makeTask({
+      id: 3,
+      name: 'Собрать ресурс',
+      is_checkbox: false,
+      item_id: 'minecraft:stick',
+      item_count: 5,
+      target_item_count: 64,
+      stockpile_id: 1,
+    })
+    const { user } = renderPage()
+    const input = await screen.findByLabelText('Количество')
+    const submit = screen.getByRole('button', { name: 'Внести' })
+
+    fireEvent.change(input, { target: { value: '-5' } })
+    expect(submit).toBeDisabled()
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.queryByText(/-5 предметов/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/-1 стак/)).not.toBeInTheDocument()
+    expect(screen.getByText('Количество должно быть целым числом от 1 до 1 000 000 000.')).toBeInTheDocument()
+    expect(depositTaskMock).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: '+64' }))
+    expect(input).toHaveValue(64)
+    expect(submit).toBeEnabled()
+    expect(screen.getByText('64 предмета = 1 стак')).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: '1.9' } })
+    expect(submit).toBeDisabled()
+    expect(screen.queryByText(/1\.9/)).not.toBeInTheDocument()
+    fireEvent.submit(input.closest('form') as HTMLFormElement)
+    expect(depositTaskMock).not.toHaveBeenCalled()
+
+    fireEvent.change(input, { target: { value: '2' } })
+    await user.click(submit)
+    await waitFor(() => {
+      expect(depositTaskMock).toHaveBeenCalledWith(3, { count: 2 })
+    })
+  })
+
+  it('показывает в шапке 5 действий после загрузки задачи', async () => {
+    renderPage()
+    expect(await screen.findByRole('button', { name: 'Редактировать' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Привязать к проекту' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Участвовать' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Удалить' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'К задачам' })).toBeInTheDocument()
+  })
+
+  it('удаляет задачу после подтверждения, сбрасывает страницу и переходит к списку', async () => {
+    useTasksViewStore.setState({ tab: 'all', page: 3 })
+    const { user, queryClient } = renderPage()
+    await screen.findByRole('button', { name: 'Удалить' })
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    await user.click(screen.getByRole('button', { name: 'Удалить' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Удалить задачу?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+
+    await waitFor(() => {
+      expect(deleteTaskMock).toHaveBeenCalledWith(3)
+      expect(screen.getByTestId('tasks-route')).toBeInTheDocument()
+    })
+    expect(useTasksViewStore.getState().page).toBe(1)
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: taskKeys.lists() })
+  })
+
+  it('закрывает диалог удаления без запроса и возвращает фокус', async () => {
+    const { user } = renderPage()
+    const trigger = await screen.findByRole('button', { name: 'Удалить' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    const cancel = within(dialog).getByRole('button', { name: 'Отмена' })
+    await waitFor(() => expect(cancel).toHaveFocus())
+    await user.click(cancel)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(deleteTaskMock).not.toHaveBeenCalled()
+  })
+
+  it('показывает friendly-ошибку удаления и оставляет диалог открытым', async () => {
+    deleteTaskMock.mockRejectedValueOnce(new ApiError('conflict', 409))
+    const { user } = renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Удалить' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole('alert')).toHaveTextContent(
+        'Не удалось удалить задачу из-за конфликта. Попробуйте ещё раз.',
+      )
+    })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(deleteTaskMock).toHaveBeenCalledWith(3)
+  })
+
+  it.each(['1.5', 'abc', '0'])('не запрашивает задачу для невалидного id %s', async (rawId) => {
+    renderPage(`/tasks/${rawId}`)
+    expect(
+      await screen.findByText('Некорректный идентификатор задачи.'),
+    ).toBeInTheDocument()
+    expect(getTaskMock).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Редактировать' })).not.toBeInTheDocument()
+  })
+
+  it('показывает понятную ошибку для несуществующей задачи', async () => {
+    getTaskMock.mockRejectedValueOnce(new ApiError('Задача не найдена', 404))
+    renderPage('/tasks/999')
+    expect(
+      await screen.findByText('Задача не найдена. Возможно, она была удалена.'),
+    ).toBeInTheDocument()
   })
 })
