@@ -11,6 +11,7 @@
 }
 
 .label {
+  display: block;
   font-size: 10pt;
   color: var(--text-secondary);
 }

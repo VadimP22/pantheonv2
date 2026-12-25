@@ -389,6 +389,14 @@
   color: var(--accent);
 }
 
+.sectionCapNote {
+  margin-left: 12px;
+  font-family: 'Golos Text', sans-serif;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .sectionCount {
   margin-left: auto;
   font-family: ui-monospace, 'Roboto Mono', monospace;

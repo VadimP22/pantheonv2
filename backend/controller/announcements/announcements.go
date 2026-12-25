@@ -106,6 +106,10 @@ func (c *AnnouncementsController) handleUpdate(w http.ResponseWriter, r *http.Re
 		writeErrorMessage(w, http.StatusBadRequest, msgInvalidRequest)
 		return
 	}
+	if in.Content != nil && in.MarkdownFileID != nil {
+		writeErrorMessage(w, http.StatusBadRequest, msgBothContentAndMarkdown)
+		return
+	}
 	m, err := c.svc.Update(id, toUpdateModel(in))
 	if err != nil {
 		writeServiceError(w, err)
@@ -180,5 +184,6 @@ func toUpdateModel(in dto.UpdateAnnouncementInputDTO) model.UpdateAnnouncementIn
 		Title:          in.Title,
 		Description:    in.Description,
 		MarkdownFileID: in.MarkdownFileID,
+		Content:        in.Content,
 	}
 }

@@ -407,4 +407,291 @@ describe('GlobalSearch API integration', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByTestId('pathname')).toHaveTextContent('/tasks/9')
   })
+
+  it('скрывает устаревшие результаты при смене фильтра и открывает результат нового набора', async () => {
+    const stockpileResponse: GlobalSearchResponseDTO = {
+      sections: [
+        {
+          id: 'stockpiles',
+          title: 'Склады',
+          results: [
+            {
+              id: '1',
+              kind: 'stockpile',
+              glyph: 'minecraft:chest',
+              title: 'Алмазный склад',
+              description: '',
+              meta: 'Верхний мир',
+            },
+          ],
+        },
+      ],
+    }
+    let resolveSecond: (value: GlobalSearchResponseDTO) => void = () => undefined
+    searchGlobalMock.mockResolvedValueOnce(projectResponse)
+    searchGlobalMock.mockImplementationOnce(
+      () =>
+        new Promise<GlobalSearchResponseDTO>((resolve) => {
+          resolveSecond = resolve
+        }),
+    )
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { opener } = renderGlobalSearch()
+    await user.click(opener)
+    const input = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    await user.type(input, 'северный')
+    await advanceSearchDebounce()
+    await screen.findByRole('option', { name: /Северный аванпост/ })
+
+    const filterGroup = screen.getByRole('group', { name: 'Фильтр по разделам' })
+    await user.click(within(filterGroup).getByRole('button', { name: 'Склады' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await waitFor(() => expect(searchGlobalMock).toHaveBeenCalledTimes(2))
+
+    expect(
+      screen.queryByRole('option', { name: /Северный аванпост/ }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Ищем…')
+
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(searchGlobalMock).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/')
+
+    await act(async () => {
+      resolveSecond(stockpileResponse)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    const newOption = await screen.findByRole('option', { name: /Алмазный склад/ })
+    await user.keyboard('{ArrowDown}')
+    expect(newOption).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{Enter}')
+
+    await waitFor(() =>
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/stockpiles/1'),
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('скрывает результаты старого запроса во время загрузки нового и открывает новый результат', async () => {
+    const oldResponse: GlobalSearchResponseDTO = {
+      sections: [
+        {
+          id: 'projects',
+          title: 'Проекты',
+          results: [
+            {
+              id: '1',
+              kind: 'project',
+              glyph: 'minecraft:diamond',
+              title: 'Старый проект',
+              description: '',
+            },
+          ],
+        },
+      ],
+    }
+    const newResponse: GlobalSearchResponseDTO = {
+      sections: [
+        {
+          id: 'projects',
+          title: 'Проекты',
+          results: [
+            {
+              id: '7',
+              kind: 'project',
+              glyph: 'minecraft:chest',
+              title: 'Новый проект',
+              description: '',
+            },
+          ],
+        },
+      ],
+    }
+    let resolveSecond: (value: GlobalSearchResponseDTO) => void = () => undefined
+    searchGlobalMock.mockResolvedValueOnce(oldResponse)
+    searchGlobalMock.mockImplementationOnce(
+      () =>
+        new Promise<GlobalSearchResponseDTO>((resolve) => {
+          resolveSecond = resolve
+        }),
+    )
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { opener } = renderGlobalSearch()
+    await user.click(opener)
+    const input = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    await user.type(input, 'старый')
+    await advanceSearchDebounce()
+    await screen.findByRole('option', { name: /Старый проект/ })
+
+    await user.clear(input)
+    await user.type(input, 'новый')
+    expect(screen.queryByRole('option', { name: /Старый проект/ })).not.toBeInTheDocument()
+    await advanceSearchDebounce()
+    await waitFor(() => expect(searchGlobalMock).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('option', { name: /Старый проект/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Ищем…')
+
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(searchGlobalMock).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/')
+
+    await act(async () => {
+      resolveSecond(newResponse)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    const newOption = await screen.findByRole('option', { name: /Новый проект/ })
+    await user.keyboard('{ArrowDown}')
+    expect(newOption).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{Enter}')
+
+    await waitFor(() =>
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/7'),
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('не отправляет запрос после закрытия диалога с активным фильтром', async () => {
+    searchGlobalMock.mockResolvedValueOnce(projectResponse)
+    searchGlobalMock.mockResolvedValueOnce({
+      sections: [
+        {
+          id: 'tasks',
+          title: 'Задачи',
+          results: [
+            {
+              id: '9',
+              kind: 'task',
+              glyph: 'minecraft:pickaxe',
+              title: 'Собрать алмазы',
+              description: '',
+            },
+          ],
+        },
+      ],
+    })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { opener } = renderGlobalSearch()
+    await user.click(opener)
+    const input = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    await user.type(input, 'алмаз')
+    await advanceSearchDebounce()
+    await waitFor(() => expect(searchGlobalMock).toHaveBeenCalledTimes(1))
+
+    const filterGroup = screen.getByRole('group', { name: 'Фильтр по разделам' })
+    await user.click(within(filterGroup).getByRole('button', { name: 'Задачи' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await waitFor(() => expect(searchGlobalMock).toHaveBeenCalledTimes(2))
+    await screen.findByRole('option', { name: /Собрать алмазы/ })
+
+    await user.keyboard('{Escape}')
+    await advanceSearchDebounce()
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(searchGlobalMock).toHaveBeenCalledTimes(2)
+    expect(searchGlobalMock).toHaveBeenLastCalledWith({
+      query: 'алмаз',
+      categories: ['tasks'],
+    })
+  })
+
+  it('не отправляет запрос после закрытия во время незавершённого дебаунса с активным фильтром', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { opener } = renderGlobalSearch()
+    await user.click(opener)
+
+    const filterGroup = screen.getByRole('group', { name: 'Фильтр по разделам' })
+    await user.click(within(filterGroup).getByRole('button', { name: 'Задачи' }))
+    const input = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    await user.type(input, 'алмаз')
+    await user.keyboard('{Escape}')
+    await advanceSearchDebounce()
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(searchGlobalMock).not.toHaveBeenCalled()
+  })
+
+  it('не отправляет запрос после очистки и быстрого переключения фильтра', async () => {
+    searchGlobalMock.mockResolvedValueOnce(projectResponse)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { opener } = renderGlobalSearch()
+    await user.click(opener)
+    const input = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    await user.type(input, 'алмаз')
+    await advanceSearchDebounce()
+    await waitFor(() => expect(searchGlobalMock).toHaveBeenCalledTimes(1))
+    await screen.findByRole('option', { name: /Северный аванпост/ })
+
+    await user.click(screen.getByRole('button', { name: 'Очистить запрос' }))
+    const filterGroup = screen.getByRole('group', { name: 'Фильтр по разделам' })
+    await user.click(within(filterGroup).getByRole('button', { name: 'Проекты' }))
+    await advanceSearchDebounce()
+
+    expect(searchGlobalMock).toHaveBeenCalledTimes(1)
+    expect(input).toHaveValue('')
+
+    await user.type(input, 'новый')
+    await advanceSearchDebounce()
+    await waitFor(() => expect(searchGlobalMock).toHaveBeenCalledTimes(2))
+    expect(searchGlobalMock).toHaveBeenLastCalledWith({
+      query: 'новый',
+      categories: ['projects'],
+    })
+  })
+
+  it('не отправляет запрос со старым query при смене фильтра во время дебаунса', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { opener } = renderGlobalSearch()
+    await user.click(opener)
+    const input = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    await user.type(input, 'алмаз')
+
+    const filterGroup = screen.getByRole('group', { name: 'Фильтр по разделам' })
+    await user.click(within(filterGroup).getByRole('button', { name: 'Задачи' }))
+    expect(searchGlobalMock).not.toHaveBeenCalled()
+
+    await advanceSearchDebounce()
+    await waitFor(() => expect(searchGlobalMock).toHaveBeenCalledTimes(1))
+    expect(searchGlobalMock).toHaveBeenCalledWith({
+      query: 'алмаз',
+      categories: ['tasks'],
+    })
+  })
+
+  it('показывает примечание о лимите и ограниченную сводку для 50 результатов', async () => {
+    const section = makeResultsSection(50)
+    searchGlobalMock.mockResolvedValueOnce({ sections: [section] })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { opener } = renderGlobalSearch()
+    await user.click(opener)
+    const input = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    await user.type(input, 'массовый')
+    await advanceSearchDebounce()
+
+    await screen.findByRole('option', { name: /Проект 01/ })
+    expect(screen.getByText('Показаны первые 50 совпадений')).toBeInTheDocument()
+    expect(screen.getByText('Показано 50 совпадений · 1 раздел')).toBeInTheDocument()
+  })
 })
+
+function makeResultsSection(count: number): NonNullable<GlobalSearchResponseDTO['sections']>[number] {
+  return {
+    id: 'projects',
+    title: 'Проекты',
+    results: Array.from({ length: count }, (_, index) => ({
+      id: String(index + 1),
+      kind: 'project',
+      glyph: 'minecraft:chest',
+      title: `Проект ${String(index + 1).padStart(2, '0')}`,
+      description: 'Массовый поиск',
+    })),
+  }
+}
