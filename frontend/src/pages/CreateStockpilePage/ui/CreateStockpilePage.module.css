@@ -18,10 +18,22 @@
   color: var(--text);
 }
 
+.iconLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .coords {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 16px;
+}
+
+.fieldError {
+  margin: 0;
+  color: var(--error);
+  font-size: 13px;
 }
 
 .error {

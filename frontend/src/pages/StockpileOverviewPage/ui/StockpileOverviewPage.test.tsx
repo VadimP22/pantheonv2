@@ -7,6 +7,7 @@ import '@testing-library/jest-dom/vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ItemLocalizationDTO, StockpileDTO } from '../../../shared/generated/dto.ts'
+import { ApiError } from '../../../shared/api/http.ts'
 import { getStockpile } from '../../../shared/api/stockpile.ts'
 import { listStockpileResources } from '../../../shared/api/stockpileResources.ts'
 import { getItemLocalization } from '../../../shared/api/itemLocalizations.ts'
@@ -123,37 +124,63 @@ describe('StockpileOverviewPage', () => {
     expect(aside.querySelector('svg')).toBeNull()
   })
 
-  it('не показывает сайдбар до загрузки данных склада', () => {
+  it('не показывает инвентарь, сайдбар и действие внесения до загрузки склада', () => {
     getStockpileMock.mockImplementation(() => new Promise<StockpileDTO>(() => {}))
     renderOverview()
 
     expect(screen.getByText('Загрузка данных склада…')).toBeInTheDocument()
-    expect(screen.getByText('Инвентарь')).toBeInTheDocument()
+    expect(screen.queryByText('Инвентарь')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('complementary', { name: 'Сведения о складе' }),
     ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Внести ресурс' })).not.toBeInTheDocument()
+    expect(listStockpileResourcesMock).not.toHaveBeenCalled()
   })
 
-  it('не показывает сайдбар при ошибке загрузки склада', async () => {
+  it('не показывает инвентарь, сайдбар и действие внесения при ошибке загрузки склада', async () => {
     getStockpileMock.mockRejectedValue(new Error('stockpiles: not found'))
     renderOverview()
 
-    expect(await screen.findByText(/Не удалось загрузить склад/)).toBeInTheDocument()
+    expect(await screen.findByText('Не удалось загрузить склад')).toBeInTheDocument()
+    expect(screen.queryByText('Инвентарь')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('complementary', { name: 'Сведения о складе' }),
     ).not.toBeInTheDocument()
-    expect(screen.getByText('Инвентарь')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Внести ресурс' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'К складам' })).toBeInTheDocument()
   })
 
-  it('не показывает сайдбар и не запрашивает склад при некорректном идентификаторе', () => {
+  it('показывает терминальное состояние 404 и ведёт к списку складов', async () => {
+    const user = userEvent.setup()
+    getStockpileMock.mockRejectedValue(new ApiError('склад не найден', 404))
+    renderOverview('/stockpiles/999')
+
+    expect(await screen.findByText('Склад не найден')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Склад с идентификатором 999 не найден/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Инвентарь')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('complementary', { name: 'Сведения о складе' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Внести ресурс' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'К складам' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/stockpiles')
+    })
+  })
+
+  it('не показывает инвентарь, сайдбар и действие внесения при некорректном идентификаторе', () => {
     renderOverview('/stockpiles/abc')
 
     expect(screen.getByText('Некорректный идентификатор склада.')).toBeInTheDocument()
     expect(getStockpileMock).not.toHaveBeenCalled()
+    expect(screen.queryByText('Инвентарь')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('complementary', { name: 'Сведения о складе' }),
     ).not.toBeInTheDocument()
-    expect(screen.getByText('Инвентарь')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Внести ресурс' })).not.toBeInTheDocument()
   })
 
   it('переходит на страницу внесения ресурса при клике «Внести ресурс»', async () => {
