@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import type { GlobalSearchFilterId } from '../../../entities/GlobalSearchComponents/ui/GlobalSearchDialog.tsx'
 import { searchGlobal } from '../../../shared/api/globalSearch.ts'
 import { globalSearchKeys } from '../../../shared/api/keys.ts'
@@ -14,30 +14,57 @@ const categoriesByFilter: Record<GlobalSearchFilterId, string[]> = {
   stockpiles: ['stockpiles'],
 }
 
-export function useGlobalSearch(query: string, filter: GlobalSearchFilterId) {
-  const debouncedQuery = useDebouncedValue(query, 300)
-  const trimmed = debouncedQuery.trim()
+export function useGlobalSearch(
+  query: string,
+  filter: GlobalSearchFilterId,
+  isOpen = true,
+) {
   const rawTrimmed = query.trim()
-  const isDebouncing = rawTrimmed !== trimmed
+  const debouncedQuery = useDebouncedValue(
+    query,
+    300,
+    !isOpen || rawTrimmed.length === 0,
+  )
+  const debouncedTrimmed = debouncedQuery.trim()
+  const active = isOpen && rawTrimmed.length > 0
+  const isDebouncing = active && rawTrimmed !== debouncedTrimmed
   const params: GlobalSearchRequestDTO = {
-    query: trimmed,
+    query: rawTrimmed,
     categories: categoriesByFilter[filter],
   }
 
-  const { data, isPending, isFetching, isError } = useQuery({
+  const queryResult = useQuery({
     queryKey: globalSearchKeys.search(params),
     queryFn: () => searchGlobal(params),
-    enabled: trimmed.length > 0,
-    placeholderData: keepPreviousData,
+    enabled:
+      active &&
+      !isDebouncing &&
+      debouncedTrimmed.length > 0 &&
+      rawTrimmed === debouncedTrimmed,
     staleTime: 0,
   })
 
-  const active = rawTrimmed.length > 0
-  const failed = active && !isDebouncing && isError
+  const isLoading =
+    active &&
+    (isDebouncing || queryResult.isPending || queryResult.isFetching)
+  const isFetching =
+    active && !isDebouncing && queryResult.isFetching
+  const failed =
+    active &&
+    !isDebouncing &&
+    !queryResult.isFetching &&
+    queryResult.isError
+  const settledSuccess =
+    active &&
+    !isDebouncing &&
+    !queryResult.isPending &&
+    !queryResult.isFetching &&
+    !queryResult.isError &&
+    queryResult.isSuccess
 
   return {
-    sections: active ? (data?.sections ?? []) : [],
-    isLoading: active && (isDebouncing || isPending),
+    sections: settledSuccess ? (queryResult.data?.sections ?? []) : [],
+    isLoading,
     isFetching,
     isError: failed,
     errorMessage: failed ? SEARCH_ERROR : null,

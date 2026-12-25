@@ -22,6 +22,12 @@ const DepositSpecifiedResourcePage = lazy(() => import('./pages/DepositSpecified
 const CreateTaskPage = lazy(() => import('./pages/CreateTaskPage/ui/CreateTaskPage.tsx'))
 const AnnouncementsPage = lazy(() => import('./pages/AnnouncementsPage/ui/AnnouncementsPage.tsx'))
 const CreateAnnouncementPage = lazy(() => import('./pages/CreateAnnouncementPage/ui/CreateAnnouncementPage.tsx'))
+const AnnouncementOverviewPage = lazy(
+  () => import('./pages/AnnouncementOverviewPage/ui/AnnouncementOverviewPage.tsx'),
+)
+const EditAnnouncementPage = lazy(
+  () => import('./pages/EditAnnouncementPage/ui/EditAnnouncementPage.tsx'),
+)
 const TaskDepositPage = lazy(() => import('./pages/TaskDepositPage/ui/TaskDepositPage.tsx'))
 const TaskOverviewPage = lazy(() => import('./pages/TaskOverviewPage/ui/TaskOverviewPage.tsx'))
 const EditTaskPage = lazy(() => import('./pages/EditTaskPage/ui/EditTaskPage.tsx'))
@@ -49,6 +55,14 @@ function App() {
           <Route path="tasks/:id/deposit" element={withSuspense(<TaskDepositPage />)} />
           <Route path="announcements" element={withSuspense(<AnnouncementsPage />)} />
           <Route path="announcements/create" element={withSuspense(<CreateAnnouncementPage />)} />
+          <Route
+            path="announcements/:id"
+            element={withSuspense(<AnnouncementOverviewPage />)}
+          />
+          <Route
+            path="announcements/:id/edit"
+            element={withSuspense(<EditAnnouncementPage />)}
+          />
           <Route path="stockpiles/create" element={withSuspense(<CreateStockpilePage />)} />
           <Route path="stockpiles/:id" element={withSuspense(<StockpileOverviewPage />)} />
           <Route path="stockpiles/:id/deposit" element={withSuspense(<DepositResourcePage />)} />

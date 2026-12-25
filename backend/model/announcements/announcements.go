@@ -17,4 +17,5 @@ type UpdateAnnouncementInput struct {
 	Title          *string
 	Description    *string
 	MarkdownFileID *int64
+	Content        *string
 }

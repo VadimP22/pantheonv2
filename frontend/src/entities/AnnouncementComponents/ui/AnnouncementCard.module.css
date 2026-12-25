@@ -2,19 +2,21 @@
   width: 100%;
   height: auto;
   min-height: 160px;
-  max-height: 320px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   box-sizing: border-box;
 }
 
-.root > div {
-  flex: 1;
-  min-height: 0;
+.content {
   display: flex;
   flex-direction: column;
-  padding-bottom: 12px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.titleRow {
+  display: block;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
 }
 
 .title {
@@ -28,10 +30,36 @@
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.bodyWrap {
+  position: relative;
+  max-height: 260px;
+  overflow: hidden;
 }
 
 .body {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
+  min-width: 0;
+}
+
+.actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.actionLink {
+  color: var(--accent);
+  font-size: 12pt;
+  font-weight: bold;
+  text-decoration: none;
+}
+
+.actionLink:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
 }

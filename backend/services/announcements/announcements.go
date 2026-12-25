@@ -177,40 +177,75 @@ func (s *AnnouncementService) Update(id int64, in model.UpdateAnnouncementInput)
 	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
 		return model.Announcement{}, fmt.Errorf("%w: title is required", ErrInvalidInput)
 	}
-	if in.Title == nil && in.Description == nil && in.MarkdownFileID == nil {
+	if in.Content != nil && in.MarkdownFileID != nil {
+		return model.Announcement{}, fmt.Errorf("%w: content and markdown_file_id are mutually exclusive", ErrInvalidInput)
+	}
+	if in.Content != nil {
+		if err := validateContent(*in.Content); err != nil {
+			return model.Announcement{}, err
+		}
+	}
+	if in.Title == nil && in.Description == nil && in.MarkdownFileID == nil && in.Content == nil {
 		return model.Announcement{}, ErrInvalidInput
 	}
 
 	var result model.Announcement
 	err := s.markdown.WithWriteLock(func(lm *markrepo.LockedMarkdownFileRepository) error {
+		created := false
+		newHash := ""
 		var cleanupHash string
-		err := s.repo.WithTx(func(tx *sql.Tx) error {
-			cleanupHash = ""
-			updated, hash, err := s.repo.UpdateTx(tx, id, in)
-			cleanupHash = hash
-			switch {
-			case errors.Is(err, repo.ErrNoUpdateFields):
-				return ErrInvalidInput
-			case errors.Is(err, repo.ErrMarkdownFileNotFound):
-				var markdownID int64
-				if in.MarkdownFileID != nil {
-					markdownID = *in.MarkdownFileID
+		txErr := func() (err error) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					if created {
+						_ = lm.CleanupNewFile(newHash)
+					}
+					panic(rec)
 				}
-				return fmt.Errorf("%w: unknown markdown file %d", ErrInvalidInput, markdownID)
-			case err != nil:
-				return fmt.Errorf("update announcement %d: %w", id, err)
-			case !updated:
-				return ErrNotFound
+			}()
+			return s.repo.WithTx(func(tx *sql.Tx) error {
+				cleanupHash = ""
+				updateIn := in
+				if in.Content != nil {
+					newHash = sha256Hex(*in.Content)
+					markdownID, err := lm.CreateTx(tx, newHash, *in.Content, &created)
+					if err != nil {
+						return fmt.Errorf("create markdown file: %w", err)
+					}
+					updateIn.MarkdownFileID = &markdownID
+					updateIn.Content = nil
+				}
+				updated, hash, err := s.repo.UpdateTx(tx, id, updateIn)
+				cleanupHash = hash
+				switch {
+				case errors.Is(err, repo.ErrNoUpdateFields):
+					return ErrInvalidInput
+				case errors.Is(err, repo.ErrMarkdownFileNotFound):
+					var markdownID int64
+					if updateIn.MarkdownFileID != nil {
+						markdownID = *updateIn.MarkdownFileID
+					}
+					return fmt.Errorf("%w: unknown markdown file %d", ErrInvalidInput, markdownID)
+				case err != nil:
+					return fmt.Errorf("update announcement %d: %w", id, err)
+				case !updated:
+					return ErrNotFound
+				}
+				a, err := s.repo.GetByIDTx(tx, id)
+				if err != nil {
+					return fmt.Errorf("get updated announcement %d: %w", id, err)
+				}
+				result = *a
+				return nil
+			})
+		}()
+		if txErr != nil {
+			if created {
+				if cleanupErr := lm.CleanupNewFile(newHash); cleanupErr != nil {
+					return fmt.Errorf("update announcement %d with markdown: %w", id, errors.Join(txErr, cleanupErr))
+				}
 			}
-			a, err := s.repo.GetByIDTx(tx, id)
-			if err != nil {
-				return fmt.Errorf("get updated announcement %d: %w", id, err)
-			}
-			result = *a
-			return nil
-		})
-		if err != nil {
-			return err
+			return txErr
 		}
 		if cleanupHash != "" {
 			if cleanupErr := lm.RemoveFileIfUnreferenced(cleanupHash); cleanupErr != nil {

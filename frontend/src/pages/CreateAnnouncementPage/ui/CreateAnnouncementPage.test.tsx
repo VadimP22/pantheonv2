@@ -58,7 +58,10 @@ beforeEach(() => {
   createAnnouncementMock.mockResolvedValue(createdAnnouncement)
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe('CreateAnnouncementPage', () => {
   it('создаёт объявление одним запросом с content без отдельного markdown-запроса', async () => {
@@ -137,5 +140,23 @@ describe('CreateAnnouncementPage', () => {
     })
     expect(await screen.findByText('Список объявлений')).toBeInTheDocument()
     expect(screen.getByTestId('pathname')).toHaveTextContent('/announcements')
+  })
+
+  it('показывает inline-ошибку пустого title без window.alert и фокусирует поле', async () => {
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const user = userEvent.setup()
+    renderPage()
+
+    const title = screen.getByLabelText('Название')
+    expect(title).toBeRequired()
+    await user.click(screen.getByRole('button', { name: 'Создать' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Название объявления не может быть пустым',
+    )
+    expect(title).toHaveAttribute('aria-invalid', 'true')
+    expect(title).toHaveFocus()
+    expect(createAnnouncementMock).not.toHaveBeenCalled()
+    expect(alertSpy).not.toHaveBeenCalled()
   })
 })

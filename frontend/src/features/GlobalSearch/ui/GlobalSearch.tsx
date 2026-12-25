@@ -23,7 +23,7 @@ export function GlobalSearch() {
   const [returnFocusTarget, setReturnFocusTarget] = useState<HTMLElement | null>(null)
   const searchButtonRef = useRef<HTMLButtonElement>(null)
   const navigate = useNavigate()
-  const { sections, isLoading, isFetching, isError, errorMessage } = useGlobalSearch(query, activeFilter)
+  const { sections, isLoading, isFetching, isError, errorMessage } = useGlobalSearch(query, activeFilter, isOpen)
 
   const handleOpen = useCallback(() => {
     if (isOpenRef.current) return
