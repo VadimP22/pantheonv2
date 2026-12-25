@@ -16,12 +16,17 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GlobalSearchResponseDTO } from '../../../shared/generated/dto.ts'
+import { listStockpiles } from '../../../shared/api/stockpile.ts'
 import { searchGlobal } from '../../../shared/api/globalSearch.ts'
 import StockpilePicker from './StockpilePicker.tsx'
 import type { StockpilePickerProps } from './StockpilePicker.tsx'
 
 vi.mock('../../../shared/api/globalSearch.ts', () => ({
   searchGlobal: vi.fn(),
+}))
+
+vi.mock('../../../shared/api/stockpile.ts', () => ({
+  listStockpiles: vi.fn(),
 }))
 
 vi.mock('../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx', async () => {
@@ -36,6 +41,7 @@ vi.mock('../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx', async () => 
 })
 
 const searchGlobalMock = vi.mocked(searchGlobal)
+const listStockpilesMock = vi.mocked(listStockpiles)
 
 const stockpileResponse: GlobalSearchResponseDTO = {
   sections: [
@@ -232,6 +238,39 @@ async function advanceFakeTime(ms: number) {
 beforeEach(() => {
   searchGlobalMock.mockReset()
   searchGlobalMock.mockResolvedValue({ sections: [] })
+  listStockpilesMock.mockReset()
+  listStockpilesMock.mockResolvedValue({
+    items: [
+      {
+        id: 7,
+        name: 'Северный склад',
+        dimension: 'overworld',
+        icon_name: 'minecraft:chest',
+        x: 0,
+        y: 64,
+        z: 0,
+        updated_at: '2026-01-01T00:00:00Z',
+        item_count: 0,
+        item_type_count: 0,
+      },
+      {
+        id: 9,
+        name: 'Южный склад',
+        dimension: 'nether',
+        icon_name: 'minecraft:barrel',
+        x: 0,
+        y: 64,
+        z: 0,
+        updated_at: '2026-01-01T00:00:00Z',
+        item_count: 0,
+        item_type_count: 0,
+      },
+    ],
+    total: 2,
+    page: 1,
+    page_size: 100,
+    total_pages: 1,
+  })
 })
 
 afterEach(cleanup)
@@ -241,13 +280,16 @@ afterEach(() => {
 })
 
 describe('StockpilePicker', () => {
-  it('не отправляет запрос при пустом и пробельном запросе и не открывается по фокусу без optional', async () => {
+  it('не отправляет поиск при пустом и пробельном запросе и открывает список по фокусу', async () => {
     const user = userEvent.setup()
     const { input } = renderPicker(<ControlledPicker onChange={vi.fn()} />)
 
     await user.tab()
+    await waitFor(() => {
+      expect(getOptionTexts()).toEqual(['Северный склад', 'Южный склад'])
+    })
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(listStockpilesMock).toHaveBeenCalledWith({ page: 1, pageSize: 100 })
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -257,7 +299,7 @@ describe('StockpilePicker', () => {
       vi.useRealTimers()
     }
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(getOptionTexts()).toEqual(['Северный склад', 'Южный склад'])
   })
 
   it('отправляет обрезанный запрос с категорией stockpiles после debounce и показывает только склады', async () => {
@@ -389,9 +431,11 @@ describe('StockpilePicker', () => {
     expect(input).toHaveValue('7')
 
     await user.tab()
+    await waitFor(() => {
+      expect(getOptionTexts()).toEqual(['Без склада', 'Северный склад', 'Южный склад'])
+    })
     expect(searchGlobalMock).not.toHaveBeenCalled()
-    expect(getOptions()).toHaveLength(1)
-    expect(getOptionTexts()).toEqual(['Без склада'])
+    expect(listStockpilesMock).toHaveBeenCalledWith({ page: 1, pageSize: 100 })
 
     const noneOption = screen.getByRole('option', { name: 'Без склада' })
     pointerDown(noneOption)
@@ -419,7 +463,9 @@ describe('StockpilePicker', () => {
     blurWithFocusLoss(input)
     focusInput(input)
     expect(input).toHaveValue('Северный склад')
-    expect(getOptionTexts()).toEqual(['Без склада'])
+    await waitFor(() => {
+      expect(getOptionTexts()).toEqual(['Без склада', 'Северный склад', 'Южный склад'])
+    })
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -475,7 +521,7 @@ describe('StockpilePicker', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
-  it('Tab выбирает первый результат поиска, если активная опция не выбрана', async () => {
+  it('Tab закрывает список и не выбирает первый результат поиска', async () => {
     searchGlobalMock.mockResolvedValueOnce(stockpileResponse)
     const onChange = vi.fn()
     const { input } = renderPicker(<ControlledPicker onChange={onChange} />)
@@ -483,12 +529,13 @@ describe('StockpilePicker', () => {
     changeInput(input, 'север')
     await screen.findByText('Северный склад')
     const tabEvent = pressKey(input, 'Tab')
-    expect(tabEvent.defaultPrevented).toBe(true)
-    expect(onChange).toHaveBeenCalledWith('7')
-    expect(input).toHaveValue('Северный склад')
+    expect(tabEvent.defaultPrevented).toBe(false)
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input).toHaveValue('')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
-  it('Tab в optional-режиме без активной опции закрывает список и не выбирает «Без склада», а с активной — выбирает', async () => {
+  it('Tab в optional-режиме закрывает список и не выбирает «Без склада» даже с активной опцией', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()
     const { input } = renderPicker(
@@ -505,9 +552,10 @@ describe('StockpilePicker', () => {
     focusInput(input)
     pressKey(input, 'ArrowDown')
     const secondTab = pressKey(input, 'Tab')
-    expect(secondTab.defaultPrevented).toBe(true)
-    expect(onChange).toHaveBeenCalledWith(null)
-    expect(input).toHaveValue('')
+    expect(secondTab.defaultPrevented).toBe(false)
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input).toHaveValue('7')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('закрывает список по Escape и восстанавливает отображение', async () => {
@@ -553,7 +601,9 @@ describe('StockpilePicker', () => {
     input.setSelectionRange('Северный склад'.length, 'Северный склад'.length)
     await user.click(input)
     expect(screen.getByRole('listbox')).toBeInTheDocument()
-    expect(getOptionTexts()).toEqual(['Без склада'])
+    await waitFor(() => {
+      expect(getOptionTexts()).toEqual(['Без склада', 'Северный склад', 'Южный склад'])
+    })
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
 
@@ -572,7 +622,9 @@ describe('StockpilePicker', () => {
 
     await user.click(input)
     expect(screen.getByRole('listbox')).toBeInTheDocument()
-    expect(getOptionTexts()).toEqual(['Без склада'])
+    await waitFor(() => {
+      expect(getOptionTexts()).toEqual(['Без склада', 'Северный склад', 'Южный склад'])
+    })
   })
 
   it('реалистичная последовательность мыши заменяет выбранное значение при вводе в optional-режиме', async () => {
@@ -596,7 +648,9 @@ describe('StockpilePicker', () => {
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
     expect(screen.getByRole('listbox')).toBeInTheDocument()
-    expect(getOptionTexts()).toEqual(['Без склада'])
+    await waitFor(() => {
+      expect(getOptionTexts()).toEqual(['Без склада', 'Северный склад', 'Южный склад'])
+    })
 
     releaseMouseAndClick(input)
     expect(input.selectionStart).toBe(0)
@@ -638,7 +692,10 @@ describe('StockpilePicker', () => {
     releaseMouseAndClick(input)
     expect(input.selectionStart).toBe(0)
     expect(input.selectionEnd).toBe('Северный склад'.length)
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(getOptionTexts()).toEqual(['Северный склад', 'Южный склад'])
+    })
 
     await user.keyboard('ю')
     expect(input).toHaveValue('ю')
@@ -729,7 +786,7 @@ describe('StockpilePicker', () => {
     expect(input).toHaveValue('Северный склад')
 
     changeInput(input, '')
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
 
     const escapeEvent = pressKey(input, 'Escape')
     expect(escapeEvent.defaultPrevented).toBe(true)
@@ -874,6 +931,7 @@ describe('StockpilePicker', () => {
     }
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     expect(searchGlobalMock).not.toHaveBeenCalled()
+    expect(listStockpilesMock).not.toHaveBeenCalled()
   })
 
   it('Escape при закрытом списке в режиме редактирования восстанавливает выбранный склад и иконку', async () => {
@@ -894,12 +952,13 @@ describe('StockpilePicker', () => {
     expect(
       screen.queryByTestId('stockpile-picker-icon'),
     ).not.toBeInTheDocument()
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
 
     const escapeEvent = pressKey(input, 'Escape')
     expect(escapeEvent.defaultPrevented).toBe(true)
     expect(input).toHaveValue('Северный склад')
     expect(screen.getByTestId('stockpile-picker-icon')).toBeInTheDocument()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
   it('Enter без активной опции ничего не выбирает', async () => {
@@ -1144,5 +1203,126 @@ describe('StockpilePicker', () => {
     expect(downEvent.defaultPrevented).toBe(true)
     expect(input).not.toHaveFocus()
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  })
+
+  it('открывает список по фокусу и клику для обязательного поля и не вызывает поиск', async () => {
+    const user = userEvent.setup()
+    const { input } = renderPicker(
+      <ControlledPicker ariaLabel="Целевой склад" onChange={vi.fn()} />,
+    )
+
+    await user.click(input)
+    await waitFor(() => {
+      expect(getOptionTexts()).toEqual(['Северный склад', 'Южный склад'])
+    })
+    expect(listStockpilesMock).toHaveBeenCalledWith({ page: 1, pageSize: 100 })
+    expect(searchGlobalMock).not.toHaveBeenCalled()
+  })
+
+  it('для prefilled optional показывает «Без склада», текущее значение и альтернативы', async () => {
+    const { input } = renderPicker(
+      <StockpilePicker
+        value="9"
+        valueTitle="Южный склад"
+        optional
+        onChange={vi.fn()}
+      />,
+    )
+    expect(input).toHaveValue('Южный склад')
+
+    fireEvent.focus(input)
+    await screen.findByText('Северный склад')
+    const options = getOptions()
+    expect(getOptionTexts()).toEqual(['Без склада', 'Южный склад', 'Северный склад'])
+    expect(options[0]).toHaveAttribute('aria-selected', 'false')
+    expect(options[1]).toHaveAttribute('aria-selected', 'true')
+    expect(options[2]).toHaveAttribute('aria-selected', 'false')
+  })
+
+  it('синтезирует текущий склад из valueTitle, если его нет в списке', async () => {
+    listStockpilesMock.mockResolvedValueOnce({
+      items: [
+        {
+          id: 9,
+          name: 'Южный склад',
+          dimension: 'nether',
+          icon_name: 'minecraft:barrel',
+          x: 0,
+          y: 64,
+          z: 0,
+          updated_at: '2026-01-01T00:00:00Z',
+          item_count: 0,
+          item_type_count: 0,
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 100,
+      total_pages: 1,
+    })
+    const { input } = renderPicker(
+      <StockpilePicker
+        value="7"
+        valueTitle="Северный склад"
+        optional
+        onChange={vi.fn()}
+      />,
+    )
+    fireEvent.focus(input)
+
+    await screen.findByText('Южный склад')
+    expect(getOptionTexts()).toEqual(['Без склада', 'Северный склад', 'Южный склад'])
+    expect(getOptions()[1]).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('догружает все страницы списка складов', async () => {
+    listStockpilesMock
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: 7,
+            name: 'Северный склад',
+            dimension: 'overworld',
+            icon_name: 'minecraft:chest',
+            x: 0,
+            y: 64,
+            z: 0,
+            updated_at: '2026-01-01T00:00:00Z',
+            item_count: 0,
+            item_type_count: 0,
+          },
+        ],
+        total: 2,
+        page: 1,
+        page_size: 100,
+        total_pages: 2,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: 9,
+            name: 'Южный склад',
+            dimension: 'nether',
+            icon_name: 'minecraft:barrel',
+            x: 0,
+            y: 64,
+            z: 0,
+            updated_at: '2026-01-01T00:00:00Z',
+            item_count: 0,
+            item_type_count: 0,
+          },
+        ],
+        total: 2,
+        page: 2,
+        page_size: 100,
+        total_pages: 2,
+      })
+    const { input } = renderPicker(<ControlledPicker optional onChange={vi.fn()} />)
+    fireEvent.focus(input)
+
+    await screen.findByText('Южный склад')
+    expect(listStockpilesMock).toHaveBeenCalledWith({ page: 1, pageSize: 100 })
+    expect(listStockpilesMock).toHaveBeenCalledWith({ page: 2, pageSize: 100 })
+    expect(getOptionTexts()).toEqual(['Без склада', 'Северный склад', 'Южный склад'])
   })
 })

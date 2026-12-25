@@ -17,10 +17,17 @@
 }
 
 .label {
+  margin: 0;
   font-size: 10pt;
   color: var(--text-secondary);
 }
 
+.pickerWrapper {
+  display: block;
+}
+
 .error {
-  color: var(--accent);
+  margin: 0;
+  color: var(--error);
+  font-size: 13px;
 }

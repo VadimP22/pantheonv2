@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ChangeEvent, KeyboardEvent, ReactNode } from 'react'
+import type { ChangeEvent, FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
 import AppBadge from '../../../shared/AppBadge/ui/AppBadge.tsx'
@@ -123,9 +123,8 @@ export const ProjectPicker = memo(function ProjectPicker({
   ariaLabel,
   valueTitle,
 }: ProjectPickerProps) {
-  const [draft, setDraft] = useState(() =>
-    value !== null ? valueTitle ?? '' : '',
-  )
+  const [draft, setDraft] = useState('')
+  const [editing, setEditing] = useState(false)
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -147,37 +146,30 @@ export const ProjectPicker = memo(function ProjectPicker({
         : value === selectedId
           ? selectedTitle
           : ''
-  const resolvedTitleRef = useRef(effectiveSelectedTitle)
+  const displayedValue = editing ? draft : effectiveSelectedTitle
 
   useEffect(() => {
     if (previousValueRef.current === value) return
     previousValueRef.current = value
     if (value !== null && value === selectedId) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSelectedId(null)
     setSelectedTitle('')
-    setDraft(value !== null ? valueTitle ?? '' : '')
+    setDraft('')
+    setEditing(false)
     setOpen(false)
     setActiveIndex(-1)
-  }, [value, selectedId, valueTitle])
+  }, [value, selectedId])
 
-  useEffect(() => {
-    const previousTitle = resolvedTitleRef.current
-    resolvedTitleRef.current = effectiveSelectedTitle
-    if (previousTitle === effectiveSelectedTitle) return
-    if (open) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setDraft(effectiveSelectedTitle)
-  }, [effectiveSelectedTitle, open])
-
-  const debouncedDraft = useDebounce(draft, DEBOUNCE_MS)
-  const trimmedDraft = draft.trim()
-  const trimmedDebounced = debouncedDraft.trim()
-  const isDebouncing = trimmedDraft !== trimmedDebounced
-  const showDropdown = open && trimmedDraft !== '' && !disabled
-  const activeQuery = showDropdown && !isDebouncing ? trimmedDebounced : ''
+  const rawQuery = editing ? draft : ''
+  const debouncedQuery = useDebounce(rawQuery, DEBOUNCE_MS)
+  const trimmedDraft = rawQuery.trim()
+  const trimmedDebounced = debouncedQuery.trim()
+  const isDebouncing = trimmedDraft !== '' && trimmedDraft !== trimmedDebounced
+  const showDropdown = open && !disabled
+  const hookQuery = trimmedDraft === '' ? '' : trimmedDebounced
+  const hookActive = showDropdown && !isDebouncing
   const { data, isPending, isFetching, isError, isSuccess } =
-    useProjectSuggestions(activeQuery)
+    useProjectSuggestions(hookQuery, hookActive)
 
   const projects = useMemo(
     () =>
@@ -188,9 +180,148 @@ export const ProjectPicker = memo(function ProjectPicker({
   )
 
   const isLoading = showDropdown && (isDebouncing || isPending || isFetching)
-  const showProjectRows =
-    showDropdown && !isLoading && !isError && projects.length > 0
-  const visibleProjects = showProjectRows ? projects : EMPTY_PROJECTS
+
+  useEffect(() => {
+    if (!open) return
+    const handlePointerDown = (event: Event) => {
+      const target = event.target as Node | null
+      if (rootRef.current && target && !rootRef.current.contains(target)) {
+        setOpen(false)
+        setActiveIndex(-1)
+        setEditing(false)
+        setDraft('')
+      }
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    return () => document.removeEventListener('pointerdown', handlePointerDown)
+  }, [open])
+
+  const closeAndReset = useCallback(() => {
+    setOpen(false)
+    setActiveIndex(-1)
+    setEditing(false)
+    setDraft('')
+  }, [])
+
+  const selectProject = useCallback(
+    (project: GlobalSearchResultDTO) => {
+      setSelectedId(project.id)
+      setSelectedTitle(project.title)
+      setEditing(false)
+      setDraft('')
+      setOpen(false)
+      setActiveIndex(-1)
+      onChange(project.id)
+    },
+    [onChange],
+  )
+
+  const selectOption = useCallback(
+    (option: PickerOption) => {
+      if (option.kind === 'none') {
+        setSelectedId(null)
+        setSelectedTitle('')
+        setEditing(false)
+        setDraft('')
+        setOpen(false)
+        setActiveIndex(-1)
+        onChange(null)
+        return
+      }
+      selectProject(option.project)
+    },
+    [onChange, selectProject],
+  )
+
+  const handleInputChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const next = event.target.value
+      setEditing(true)
+      setDraft(next)
+      setOpen(!disabled)
+      setActiveIndex(-1)
+    },
+    [disabled],
+  )
+
+  const handleFocus = useCallback(
+    (event: FocusEvent<HTMLInputElement>) => {
+      if (disabled) return
+      setOpen(true)
+      setActiveIndex(-1)
+      if (!editing && event.currentTarget.value !== '') {
+        event.currentTarget.select()
+      }
+    },
+    [disabled, editing],
+  )
+
+  const handleMouseDown = useCallback(
+    (event: MouseEvent<HTMLInputElement>) => {
+      if (event.button !== 0) {
+        if (!editing) {
+          event.preventDefault()
+        }
+        return
+      }
+      if (disabled || editing) return
+      event.preventDefault()
+      const input = event.currentTarget
+      if (document.activeElement !== input) {
+        input.focus()
+      }
+      if (input.value !== '') {
+        input.select()
+      }
+      if (!open) {
+        setOpen(true)
+        setActiveIndex(-1)
+      }
+    },
+    [disabled, editing, open],
+  )
+
+  const handleClick = useCallback(
+    (event: MouseEvent<HTMLInputElement>) => {
+      if (event.button !== 0 || disabled || editing) return
+      const input = event.currentTarget
+      if (
+        input.value !== '' &&
+        (input.selectionStart !== 0 || input.selectionEnd !== input.value.length)
+      ) {
+        input.select()
+      }
+      if (!open) {
+        setOpen(true)
+        setActiveIndex(-1)
+      }
+    },
+    [disabled, editing, open],
+  )
+
+  const handleBlur = useCallback(() => {
+    closeAndReset()
+  }, [closeAndReset])
+
+  const currentProject = useMemo(() => {
+    if (value === null) return null
+    const found = projects.find((project) => project.id === value)
+    if (found != null) return found
+    if (trimmedDraft === '' && effectiveSelectedTitle !== '') {
+      return {
+        id: value,
+        kind: 'project',
+        glyph: '',
+        title: effectiveSelectedTitle,
+        description: '',
+        badge: '',
+      }
+    }
+    return null
+  }, [effectiveSelectedTitle, projects, trimmedDraft, value])
+
+  const availableProjects =
+    showDropdown && !isLoading && !isError ? projects : EMPTY_PROJECTS
 
   const options = useMemo<PickerOption[]>(() => {
     if (!showDropdown) return EMPTY_OPTIONS
@@ -198,7 +329,15 @@ export const ProjectPicker = memo(function ProjectPicker({
     if (optional) {
       next.push({ kind: 'none', key: 'none-option', title: NO_PROJECT_LABEL })
     }
-    for (const project of visibleProjects) {
+    if (currentProject != null) {
+      next.push({
+        kind: 'project',
+        key: `project-${currentProject.id}`,
+        project: currentProject,
+      })
+    }
+    for (const project of availableProjects) {
+      if (currentProject != null && project.id === currentProject.id) continue
       next.push({
         kind: 'project',
         key: `project-${project.id}`,
@@ -206,13 +345,12 @@ export const ProjectPicker = memo(function ProjectPicker({
       })
     }
     return next
-  }, [showDropdown, optional, visibleProjects])
+  }, [showDropdown, optional, currentProject, availableProjects])
 
   const optionsCount = options.length
 
   useEffect(() => {
     if (activeIndex >= optionsCount) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setActiveIndex(-1)
     }
   }, [optionsCount, activeIndex])
@@ -229,19 +367,6 @@ export const ProjectPicker = memo(function ProjectPicker({
     optionsCount,
     showDropdown,
   ])
-
-  useEffect(() => {
-    if (!open) return
-    const handlePointerDown = (event: Event) => {
-      const target = event.target as Node | null
-      if (rootRef.current && target && !rootRef.current.contains(target)) {
-        setOpen(false)
-        setActiveIndex(-1)
-      }
-    }
-    document.addEventListener('pointerdown', handlePointerDown)
-    return () => document.removeEventListener('pointerdown', handlePointerDown)
-  }, [open])
 
   useLayoutEffect(() => {
     if (!showDropdown) return
@@ -371,70 +496,25 @@ export const ProjectPicker = memo(function ProjectPicker({
     projects.length,
   ])
 
-  const handleInputChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => {
-      const next = event.target.value
-      setDraft(next)
-      setOpen(next.trim() !== '' && !disabled)
-      setActiveIndex(-1)
-    },
-    [disabled],
-  )
-
-  const handleBlur = useCallback(() => {
-    setOpen(false)
-    setActiveIndex(-1)
-    setDraft(effectiveSelectedTitle)
-  }, [effectiveSelectedTitle])
-
-  const selectProject = useCallback(
-    (project: GlobalSearchResultDTO) => {
-      setSelectedId(project.id)
-      setSelectedTitle(project.title)
-      setDraft(project.title)
-      setOpen(false)
-      setActiveIndex(-1)
-      onChange(project.id)
-    },
-    [onChange],
-  )
-
-  const selectOption = useCallback(
-    (option: PickerOption) => {
-      if (option.kind === 'none') {
-        setSelectedId(null)
-        setSelectedTitle('')
-        setDraft('')
-        setOpen(false)
-        setActiveIndex(-1)
-        onChange(null)
-        return
-      }
-      selectProject(option.project)
-    },
-    [onChange, selectProject],
-  )
-
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
       if (disabled) return
       switch (event.key) {
       case 'Tab': {
-        if (!event.shiftKey && open && visibleProjects.length > 0) {
-          event.preventDefault()
-          selectProject(visibleProjects[0])
+        if (open || editing) {
+          closeAndReset()
         }
         break
       }
       case 'ArrowDown': {
-        if (!open) return
+        if (!showDropdown) return
         event.preventDefault()
         if (optionsCount === 0) return
         setActiveIndex((prev) => (prev >= optionsCount - 1 ? 0 : prev + 1))
         break
       }
       case 'ArrowUp': {
-        if (!open) return
+        if (!showDropdown) return
         event.preventDefault()
         if (optionsCount === 0) return
         setActiveIndex((prev) =>
@@ -447,7 +527,7 @@ export const ProjectPicker = memo(function ProjectPicker({
         break
       }
       case 'Enter': {
-        if (!open) return
+        if (!showDropdown) return
         event.preventDefault()
         if (activeIndex < 0 || activeIndex >= optionsCount) return
         const option = options[activeIndex]
@@ -455,10 +535,9 @@ export const ProjectPicker = memo(function ProjectPicker({
         break
       }
       case 'Escape': {
-        if (!open) return
+        if (!showDropdown && !editing) return
         event.preventDefault()
-        setOpen(false)
-        setActiveIndex(-1)
+        closeAndReset()
         break
       }
       }
@@ -466,12 +545,13 @@ export const ProjectPicker = memo(function ProjectPicker({
     [
       disabled,
       open,
-      visibleProjects,
+      editing,
+      showDropdown,
       optionsCount,
       options,
       activeIndex,
-      selectProject,
       selectOption,
+      closeAndReset,
     ],
   )
 
@@ -514,9 +594,12 @@ export const ProjectPicker = memo(function ProjectPicker({
       className={className ? `${styles.root} ${className}` : styles.root}
     >
       <AppTextInput
-        value={draft}
+        value={displayedValue}
         onChange={handleInputChange}
+        onFocus={handleFocus}
         onBlur={handleBlur}
+        onMouseDown={handleMouseDown}
+        onClick={handleClick}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
         disabled={disabled}
