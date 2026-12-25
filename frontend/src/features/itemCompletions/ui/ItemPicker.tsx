@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, ReactNode } from 'react'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
@@ -14,30 +14,57 @@ interface ItemPickerProps {
   disabled?: boolean
 }
 
-function sanitizeItemId(itemId: string): string {
-  return 'item-picker-option-' + itemId.replace(/[^A-Za-z0-9_-]/g, '_')
+function sanitizeIdPart(value: string): string {
+  return value.replace(/[^A-Za-z0-9_-]/g, '_')
+}
+
+function rowIdFor(baseId: string, itemId: string): string {
+  return `${baseId}-option-${sanitizeIdPart(itemId)}`
+}
+
+function findKnownItem(
+  normalizedDraft: string,
+  items: string[],
+  itemNames: Record<string, string> | undefined,
+): string | null {
+  const needle = normalizedDraft.trim().toLowerCase()
+  if (needle === '') return null
+  const idMatch = items.find((itemId) => itemId.trim().toLowerCase() === needle)
+  if (idMatch != null) return idMatch
+  return (
+    items.find(
+      (itemId) => (itemNames?.[itemId] ?? '').trim().toLowerCase() === needle,
+    ) ?? null
+  )
 }
 
 interface ItemPickerRowProps {
+  id: string
   itemId: string
   name: string
   active: boolean
+  selected: boolean
   onSelect: (itemId: string) => void
 }
 
 const ItemPickerRow = memo(function ItemPickerRow({
+  id,
   itemId,
   name,
   active,
+  selected,
   onSelect,
 }: ItemPickerRowProps) {
-  const rowId = sanitizeItemId(itemId)
   return (
     <div
-      id={rowId}
+      id={id}
       role="option"
+      aria-selected={selected}
       className={`${styles.item} ${active ? styles.itemHighlighted : ''}`}
-      onPointerDown={(e) => { e.preventDefault(); onSelect(itemId); }}
+      onPointerDown={(e) => {
+        e.preventDefault()
+        onSelect(itemId)
+      }}
     >
       <AppMinecraftIcon name={itemId} size={16} />
       <span className={styles.itemName}>{name}</span>
@@ -55,95 +82,149 @@ export const ItemPicker = memo(function ItemPicker({
   const [draft, setDraft] = useState(value ?? '')
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
+  const [invalid, setInvalid] = useState(false)
   const rootRef = useRef<HTMLSpanElement>(null)
   const previousValueRef = useRef(value)
+  const invalidRef = useRef(false)
+  const baseId = useId().replace(/[^A-Za-z0-9_-]/g, '_')
+  const listboxId = `${baseId}-listbox`
+  const errorId = `${baseId}-error`
 
-  const displayValue = draft
+  const setInvalidState = useCallback((next: boolean) => {
+    invalidRef.current = next
+    setInvalid(next)
+  }, [])
 
   const debouncedQuery = useDebounce(draft, 200)
   const trimmedQuery = debouncedQuery.trim()
-  const activeQuery = open ? trimmedQuery : ''
-  const { data, isPending, isError, isSuccess } = useItemCompletions(activeQuery, 10)
+  const { data, isPending, isError, isSuccess, isPlaceholderData } = useItemCompletions(trimmedQuery, 10)
   const items = useMemo(() => data?.items ?? [], [data])
   const itemNames = data?.item_names
 
   useEffect(() => {
     if (previousValueRef.current === value) return
     previousValueRef.current = value
+    if (value === null && invalidRef.current) return
     setDraft(value ?? '')
-  }, [value])
+    setInvalidState(false)
+  }, [value, setInvalidState])
 
-  const handleInputChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
-    const next = e.target.value;
-    setDraft(next);
-    setOpen(next.trim() !== '' && !disabled);
-  }, [disabled])
+  const handleInputChange = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      const next = e.target.value
+      setDraft(next)
+      setInvalidState(false)
+      setOpen(next.trim() !== '' && !disabled)
+      setActiveIndex(-1)
+    },
+    [disabled, setInvalidState],
+  )
+
+  const selectItem = useCallback(
+    (itemId: string) => {
+      onChange(itemId)
+      setDraft(itemId)
+      setOpen(false)
+      setActiveIndex(-1)
+      setInvalidState(false)
+    },
+    [onChange, setInvalidState],
+  )
 
   const handleBlur = useCallback(() => {
-    setOpen(false);
-    setDraft(value ?? '');
-    setActiveIndex(-1);
-  }, [value])
-
-  const handleItemClick = useCallback((itemId: string) => {
-    onChange(itemId);
-    setOpen(false);
-    setActiveIndex(-1);
-    setDraft(itemId);
-  }, [onChange])
-
-  const handleKeyDown = useCallback((e: KeyboardEvent<HTMLInputElement>) => {
-    if (disabled) return
-
-    switch (e.key) {
-      case 'Tab': {
-        if (open && trimmedQuery !== '' && items.length >= 1) {
-          e.preventDefault()
-          onChange(items[0])
-          setOpen(false)
-          setActiveIndex(-1)
-          setDraft(items[0])
-        }
-        break
-      }
-      case 'ArrowDown': {
-        if (!open) return
-        e.preventDefault()
-        if (items.length === 0) return
-        setActiveIndex(prev => prev >= items.length - 1 ? 0 : prev + 1)
-        break
-      }
-      case 'ArrowUp': {
-        if (!open) return
-        e.preventDefault()
-        if (items.length === 0) return
-        setActiveIndex(prev => {
-          if (prev >= items.length) return items.length - 1
-          return prev <= 0 ? items.length - 1 : prev - 1
-        })
-        break
-      }
-      case 'Enter': {
-        if (!open) return
-        e.preventDefault()
-        if (activeIndex >= 0 && items.length > activeIndex) {
-          const itemId = items[activeIndex]
-          onChange(itemId)
-          setOpen(false)
-          setActiveIndex(-1)
-          setDraft(itemId)
-        }
-        break
-      }
-      case 'Escape': {
-        if (!open) return
-        e.preventDefault()
-        setOpen(false)
-        setActiveIndex(-1)
-        break
-      }
+    setOpen(false)
+    setActiveIndex(-1)
+    const normalizedDraft = draft.trim()
+    const currentValue = value?.trim() ?? ''
+    if (
+      normalizedDraft !== '' &&
+      currentValue !== '' &&
+      normalizedDraft.toLowerCase() === currentValue.toLowerCase()
+    ) {
+      setInvalidState(false)
+      setDraft(value ?? normalizedDraft)
+      return
     }
-  }, [activeIndex, disabled, items, onChange, open, trimmedQuery])
+    const debounceSettled =
+      normalizedDraft !== '' &&
+      normalizedDraft.toLowerCase() === trimmedQuery.toLowerCase()
+    const dataReady = debounceSettled && !isPlaceholderData && isSuccess
+    const matchedId = dataReady
+      ? findKnownItem(normalizedDraft, items, itemNames)
+      : null
+
+    if (matchedId != null) {
+      setInvalidState(false)
+      setDraft(matchedId)
+      if (matchedId !== value) onChange(matchedId)
+      return
+    }
+
+    setInvalidState(true)
+    if (value !== null) onChange(null)
+  }, [
+    draft,
+    trimmedQuery,
+    isPlaceholderData,
+    isSuccess,
+    items,
+    itemNames,
+    value,
+    onChange,
+    setInvalidState,
+  ])
+
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLInputElement>) => {
+      if (disabled) return
+
+      switch (e.key) {
+        case 'Tab': {
+          if (open) {
+            setOpen(false)
+            setActiveIndex(-1)
+          }
+          break
+        }
+        case 'ArrowDown': {
+          if (!open) return
+          e.preventDefault()
+          if (items.length === 0) return
+          setActiveIndex((prev) =>
+            prev >= items.length - 1 ? 0 : prev + 1,
+          )
+          break
+        }
+        case 'ArrowUp': {
+          if (!open) return
+          e.preventDefault()
+          if (items.length === 0) return
+          setActiveIndex((prev) => {
+            if (prev >= items.length) return items.length - 1
+            return prev <= 0 ? items.length - 1 : prev - 1
+          })
+          break
+        }
+        case 'Enter': {
+          if (!open) return
+          e.preventDefault()
+          if (activeIndex >= 0 && items.length > activeIndex) {
+            const itemId = items[activeIndex]
+            if (itemId != null) selectItem(itemId)
+          }
+          break
+        }
+        case 'Escape': {
+          if (!open) return
+          e.preventDefault()
+          setOpen(false)
+          setActiveIndex(-1)
+          break
+        }
+      }
+    },
+    [activeIndex, disabled, items, open, selectItem],
+  )
 
   useEffect(() => {
     if (activeIndex >= items.length) {
@@ -152,66 +233,78 @@ export const ItemPicker = memo(function ItemPicker({
   }, [items, activeIndex])
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) return
     const onPointer = (e: Event) => {
-      const target = e.target as Node | null;
+      const target = e.target as Node | null
       if (rootRef.current && target && !rootRef.current.contains(target)) {
-        setOpen(false);
-        setActiveIndex(-1);
+        setOpen(false)
+        setActiveIndex(-1)
       }
-    };
-    document.addEventListener('pointerdown', onPointer);
-    return () => document.removeEventListener('pointerdown', onPointer);
-  }, [open]);
+    }
+    document.addEventListener('pointerdown', onPointer)
+    return () => document.removeEventListener('pointerdown', onPointer)
+  }, [open])
 
-  const showDropdown = open && trimmedQuery !== '' && !disabled;
+  const showDropdown = open && trimmedQuery !== '' && !disabled
+  const activeItemId =
+    showDropdown && activeIndex >= 0 && items.length > activeIndex
+      ? items[activeIndex]
+      : undefined
+  const activeDescendant =
+    activeItemId != null ? rowIdFor(baseId, activeItemId) : undefined
 
-  let dropdownContent: ReactNode = null;
+  let dropdownContent: ReactNode = null
   if (showDropdown) {
     if (isPending && items.length === 0) {
-      dropdownContent = <div className={styles.statusLine}>Поиск…</div>;
+      dropdownContent = <div className={styles.statusLine}>Поиск…</div>
     } else if (isError) {
-      dropdownContent = <div className={styles.statusLine}>Не удалось загрузить список</div>;
+      dropdownContent = <div className={styles.statusLine}>Не удалось загрузить список</div>
     } else if (isSuccess && items.length === 0) {
-      dropdownContent = <div className={styles.statusLine}>Ничего не найдено</div>;
+      dropdownContent = <div className={styles.statusLine}>Ничего не найдено</div>
     } else if (items.length > 0) {
       dropdownContent = (
-        <div className={styles.dropdown} role="listbox" id="item-picker-dropdown">
+        <div className={styles.dropdown} role="listbox" id={listboxId}>
           {items.map((itemId, index) => (
             <ItemPickerRow
               key={itemId}
+              id={rowIdFor(baseId, itemId)}
               itemId={itemId}
               name={itemNames?.[itemId] ?? itemId}
               active={activeIndex === index}
-              onSelect={handleItemClick}
+              selected={value === itemId}
+              onSelect={selectItem}
             />
           ))}
         </div>
-      );
+      )
     }
   }
 
   return (
     <span ref={rootRef} className={`${styles.root} ${className ?? ''}`}>
       <AppTextInput
-        value={displayValue}
+        value={draft}
         onChange={handleInputChange}
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
         disabled={disabled}
         role="combobox"
-        aria-expanded={open && showDropdown}
-        aria-activedescendant={
-          activeIndex >= 0 && items.length > activeIndex
-            ? sanitizeItemId(items[activeIndex])
-            : undefined
-        }
-        aria-controls={showDropdown ? 'item-picker-dropdown' : undefined}
+        aria-autocomplete="list"
+        aria-expanded={showDropdown}
+        aria-controls={showDropdown ? listboxId : undefined}
+        aria-activedescendant={activeDescendant}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? errorId : undefined}
       />
+      {invalid && (
+        <span id={errorId} className={styles.error} role="alert">
+          Выберите предмет из списка
+        </span>
+      )}
       {showDropdown && dropdownContent}
     </span>
-  );
+  )
 })
 
-export default ItemPicker;
+export default ItemPicker

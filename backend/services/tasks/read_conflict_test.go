@@ -50,9 +50,9 @@ func TestTaskReadMethodsMapBusyExhaustionToConflict(t *testing.T) {
 		name string
 		call func() error
 	}{
-		{"ListPage", func() error { _, err := svc.ListPage(10, 0, 1, false, nil); return err }},
-		{"ListPage mine", func() error { _, err := svc.ListPage(10, 0, 1, true, nil); return err }},
-		{"ListPage project", func() error { _, err := svc.ListPage(10, 0, 1, false, &projectID); return err }},
+		{"ListPage", func() error { _, err := svc.ListPage(10, 0, 1, false, nil, nil); return err }},
+		{"ListPage mine", func() error { _, err := svc.ListPage(10, 0, 1, true, nil, nil); return err }},
+		{"ListPage project", func() error { _, err := svc.ListPage(10, 0, 1, false, &projectID, nil); return err }},
 		{"Search", func() error { _, err := svc.Search("x"); return err }},
 	}
 
@@ -88,7 +88,7 @@ func TestTaskReadMethodsMapBusyExhaustionToConflict(t *testing.T) {
 			t.Errorf("%s: err = %v, ожидается ErrConflict", res.name, res.err)
 		}
 	}
-	if _, err := svc.ListPage(10, 0, 1, false, nil); err != nil {
+	if _, err := svc.ListPage(10, 0, 1, false, nil, nil); err != nil {
 		t.Fatalf("ListPage после снятия блокировки: %v", err)
 	}
 }

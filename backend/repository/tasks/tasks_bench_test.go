@@ -216,7 +216,7 @@ func BenchmarkTasksListPaged(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		page, err := repo.ListPage(50, 0, 0, false, nil)
+		page, err := repo.ListPage(50, 0, 0, false, nil, nil)
 		if err != nil {
 			b.Fatalf("ListPage: %v", err)
 		}
@@ -231,7 +231,7 @@ func BenchmarkTasksCount(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		page, err := repo.ListPage(1, 0, 0, false, nil)
+		page, err := repo.ListPage(1, 0, 0, false, nil, nil)
 		if err != nil {
 			b.Fatalf("ListPage: %v", err)
 		}

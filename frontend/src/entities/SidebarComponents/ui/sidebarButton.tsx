@@ -1,8 +1,10 @@
 import { memo } from 'react'
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import type { ReactNode } from 'react'
 import styles from './sidebarButton.module.css'
 
-export interface SidebarButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface SidebarButtonProps {
+  to: string
   label: string
   icon?: ReactNode
   selected?: boolean
@@ -10,22 +12,21 @@ export interface SidebarButtonProps extends ButtonHTMLAttributes<HTMLButtonEleme
 }
 
 export const SidebarButton = memo(function SidebarButton({
+  to,
   label,
   icon,
   selected = false,
   className,
-  ...rest
 }: SidebarButtonProps) {
   let rootClassName = styles.root
   if (selected) rootClassName += ` ${styles.selected}`
   if (className) rootClassName += ` ${className}`
 
   return (
-    <button
-      type="button"
+    <Link
+      to={to}
       className={rootClassName}
-      aria-pressed={selected}
-      {...rest}
+      aria-current={selected ? 'page' : undefined}
     >
       {(icon != null || label != null) && (
         <span className={styles.content}>
@@ -33,7 +34,7 @@ export const SidebarButton = memo(function SidebarButton({
           {label}
         </span>
       )}
-    </button>
+    </Link>
   )
 })
 

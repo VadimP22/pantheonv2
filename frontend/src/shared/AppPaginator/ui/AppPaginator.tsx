@@ -10,6 +10,8 @@ export interface AppPaginatorProps {
 }
 
 export function AppPaginator({ page, totalPages, onPageChange, className }: AppPaginatorProps) {
+  if (totalPages <= 1) return null
+
   const rootClassName = className ? `${styles.paginator} ${className}` : styles.paginator
 
   return (

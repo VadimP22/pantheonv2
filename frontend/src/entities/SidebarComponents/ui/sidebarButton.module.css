@@ -12,8 +12,8 @@
   color: var(--text-on-dark);
   text-align: left;
   border: none;
-  outline: none;
   appearance: none;
+  text-decoration: none;
   transition:
     background-color 100ms ease,
     color 100ms ease;
@@ -21,6 +21,11 @@
 
 .root:not(.selected):hover {
   background: var(--hover-nav);
+}
+
+.root:focus-visible {
+  outline: 2px solid var(--focus-ring-on-dark);
+  outline-offset: 2px;
 }
 
 .content {

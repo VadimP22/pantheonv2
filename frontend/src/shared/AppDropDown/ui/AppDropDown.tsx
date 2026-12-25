@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { SelectHTMLAttributes, ReactNode } from 'react'
 import styles from './AppDropDown.module.css'
 
@@ -6,15 +7,17 @@ export interface AppDropDownProps extends SelectHTMLAttributes<HTMLSelectElement
   placeholder?: string
 }
 
-export function AppDropDown({ label, placeholder, className, children, ...rest }: AppDropDownProps) {
+export function AppDropDown({ label, placeholder, className, children, id, ...rest }: AppDropDownProps) {
+  const generatedId = useId()
+  const selectId = id ?? generatedId
   const rootClassName = className ? `${styles.root} ${className}` : styles.root
 
   return (
     <span className={rootClassName}>
-      {label ? <span className={styles.label}>{label}</span> : null}
+      {label ? <label className={styles.label} htmlFor={selectId}>{label}</label> : null}
       <span className={styles.selectWrapper}>
         <span className={styles.topEdge} aria-hidden="true" />
-        <select className={styles.select} {...rest}>
+        <select id={selectId} className={styles.select} {...rest}>
           {placeholder ? <option value="">{placeholder}</option> : null}
           {children}
         </select>

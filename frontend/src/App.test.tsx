@@ -139,12 +139,59 @@ describe('App routing', () => {
     expect(document.body).not.toHaveTextContent('Страница не найдена')
   })
 
-  it('оставляет /login публичным и не запрашивает текущего пользователя', async () => {
+  it('проверяет login-маршрут по контракту авторизации', async () => {
+    renderApp('/login')
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('pathname').textContent).toBe('/')
+      },
+      { timeout: 5000 },
+    )
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/me', undefined)
+
+    cleanup()
+    fetchMock.mockClear()
+    fetchMock.mockImplementation(async (input) => {
+      const url = getRequestUrl(input)
+      if (url === '/api/auth/me') {
+        return jsonResponse({ error: 'unauthorized' }, 401)
+      }
+      return jsonResponse({ error: 'not found' }, 404)
+    })
     renderApp('/login')
 
     expect(await screen.findByText('Войти в штаб', {}, { timeout: 5000 })).toBeInTheDocument()
-    expect(document.body).not.toHaveTextContent('Страница не найдена')
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/login')
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/me', undefined)
+
+    cleanup()
+    fetchMock.mockClear()
+    fetchMock.mockImplementation(async (input) => {
+      const url = getRequestUrl(input)
+      if (url === '/api/auth/me') {
+        return jsonResponse({ error: 'server error' }, 500)
+      }
+      return jsonResponse({ error: 'not found' }, 404)
+    })
+    renderApp('/login')
+
+    expect(await screen.findByText('Войти в штаб', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/login')
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/me', undefined)
+
+    cleanup()
+    stubAuthenticatedFetch()
+    fetchMock.mockClear()
+    renderApp('/login?from=%2Fprojects')
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('pathname')).toHaveTextContent('/projects')
+      },
+      { timeout: 5000 },
+    )
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/me', undefined)
   })
 
   it('сохраняет существующий защищённый маршрут', async () => {

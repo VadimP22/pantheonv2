@@ -56,8 +56,13 @@
   cursor: pointer;
 }
 
-.logout:hover {
+.logout:hover:not(:disabled) {
   background: var(--hover-nav);
+}
+
+.logout:focus-visible {
+  outline: 2px solid var(--focus-ring-on-dark);
+  outline-offset: 2px;
 }
 
 .logout:disabled {
