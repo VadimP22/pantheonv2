@@ -85,7 +85,7 @@ func projectTaskIDs(t *testing.T, db *sql.DB, projectID int64) []int64 {
 	t.Helper()
 
 	rows, err := db.Query(
-		"SELECT task_id FROM project_tasks WHERE project_id = ? ORDER BY task_id",
+		"SELECT task_id FROM project_tasks WHERE project_id = ? AND deleted = 0 ORDER BY task_id",
 		projectID,
 	)
 	if err != nil {
@@ -430,7 +430,7 @@ func TestLinkTask(t *testing.T) {
 
 	var count int
 	if err := db.QueryRow(
-		"SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND task_id = ?",
+		"SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND task_id = ? AND deleted = 0",
 		projectID, taskID,
 	).Scan(&count); err != nil {
 		t.Fatalf("посчитать связи: %v", err)
@@ -719,7 +719,7 @@ func countProjectTaskLinks(t *testing.T, db *sql.DB, projectID int64) int {
 
 	var count int
 	if err := db.QueryRow(
-		"SELECT COUNT(*) FROM project_tasks WHERE project_id = ?",
+		"SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND deleted = 0",
 		projectID,
 	).Scan(&count); err != nil {
 		t.Fatalf("посчитать связи проекта: %v", err)
@@ -732,7 +732,7 @@ func isTaskLinkedToProject(t *testing.T, db *sql.DB, projectID, taskID int64) bo
 
 	var count int
 	if err := db.QueryRow(
-		"SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND task_id = ?",
+		"SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND task_id = ? AND deleted = 0",
 		projectID, taskID,
 	).Scan(&count); err != nil {
 		t.Fatalf("проверить связь задачи: %v", err)

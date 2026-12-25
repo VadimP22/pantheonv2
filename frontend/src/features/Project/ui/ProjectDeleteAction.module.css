@@ -1,0 +1,71 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--bg-sidebar);
+  opacity: 0.66;
+  backdrop-filter: blur(16px);
+}
+
+.root {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(480px, 100%);
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: 24px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  box-shadow: 0 24px 56px color-mix(in srgb, var(--bg-sidebar) 65%, transparent);
+  color: var(--text);
+}
+
+.root:focus {
+  outline: none;
+}
+
+.title {
+  margin: 0;
+  font-size: 23px;
+  line-height: 1.2;
+}
+
+.description {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.status {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.error {
+  margin: 0;
+  color: var(--error);
+  font-size: 13px;
+}
+
+.trigger {
+  color: var(--danger);
+}

@@ -48,3 +48,7 @@ export function replaceProjectTasks(
     body: JSON.stringify(input),
   })
 }
+
+export async function deleteProject(id: number): Promise<void> {
+  await request<void>(`/api/projects/${id}`, { method: 'DELETE' })
+}

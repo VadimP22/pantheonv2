@@ -29,7 +29,7 @@ func TestDeleteCleanup(t *testing.T) {
 			t.Fatalf("Delete первого: %v", err)
 		}
 		var count int
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", mdID).Scan(&count); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", mdID).Scan(&count); err != nil {
 			t.Fatalf("посчитать markdown_files: %v", err)
 		}
 		if count != 1 {
@@ -42,17 +42,17 @@ func TestDeleteCleanup(t *testing.T) {
 		if err := svc.Delete(second.ID); err != nil {
 			t.Fatalf("Delete второго: %v", err)
 		}
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", mdID).Scan(&count); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", mdID).Scan(&count); err != nil {
 			t.Fatalf("посчитать markdown_files после второго удаления: %v", err)
 		}
 		if count != 0 {
-			t.Fatalf("markdown_files после второго удаления = %d, ожидается 0", count)
+			t.Fatalf("активных markdown_files после второго удаления = %d, ожидается 0", count)
 		}
-		if _, err := os.Stat(filePath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("файл не удалён после последней ссылки: %v", err)
+		if _, err := os.Stat(filePath); err != nil {
+			t.Fatalf("файл удалён после последней ссылки: %v", err)
 		}
-		if entries := dirEntries(t, dir); len(entries) != 0 {
-			t.Fatalf("остались файлы: %v", entries)
+		if entries := dirEntries(t, dir); len(entries) != 1 {
+			t.Fatalf("файл должен остаться: %v", entries)
 		}
 	})
 
@@ -76,10 +76,10 @@ func TestDeleteCleanup(t *testing.T) {
 			t.Fatalf("Delete первого: %v", err)
 		}
 		var firstCount, secondCount int
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", firstMarkdown).Scan(&firstCount); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", firstMarkdown).Scan(&firstCount); err != nil {
 			t.Fatalf("посчитать первую строку: %v", err)
 		}
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", secondMarkdown).Scan(&secondCount); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", secondMarkdown).Scan(&secondCount); err != nil {
 			t.Fatalf("посчитать вторую строку: %v", err)
 		}
 		if firstCount != 0 || secondCount != 1 {
@@ -92,17 +92,17 @@ func TestDeleteCleanup(t *testing.T) {
 		if err := svc.Delete(ann2.ID); err != nil {
 			t.Fatalf("Delete второго: %v", err)
 		}
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", secondMarkdown).Scan(&secondCount); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", secondMarkdown).Scan(&secondCount); err != nil {
 			t.Fatalf("посчитать вторую строку после удаления: %v", err)
 		}
 		if secondCount != 0 {
-			t.Fatalf("вторая строка markdown_files осталась: %d", secondCount)
+			t.Fatalf("активная вторая строка markdown_files осталась: %d", secondCount)
 		}
-		if _, err := os.Stat(filePath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("общий файл не удалён после последней строки: %v", err)
+		if _, err := os.Stat(filePath); err != nil {
+			t.Fatalf("общий файл удалён после последней строки: %v", err)
 		}
-		if entries := dirEntries(t, dir); len(entries) != 0 {
-			t.Fatalf("остались файлы: %v", entries)
+		if entries := dirEntries(t, dir); len(entries) != 1 {
+			t.Fatalf("файл должен остаться: %v", entries)
 		}
 	})
 
@@ -113,7 +113,7 @@ func TestDeleteCleanup(t *testing.T) {
 			t.Fatalf("CreateWithMarkdownContent: %v", err)
 		}
 		filePath := filepath.Join(dir, sha256Hex("содержимое")+".md")
-		if _, err := db.Exec("CREATE TRIGGER fail_delete BEFORE DELETE ON announcements BEGIN SELECT RAISE(ABORT, 'delete blocked'); END"); err != nil {
+		if _, err := db.Exec("CREATE TRIGGER fail_delete BEFORE UPDATE OF deleted ON announcements BEGIN SELECT RAISE(ABORT, 'delete blocked'); END"); err != nil {
 			t.Fatalf("создать триггер: %v", err)
 		}
 		err = svc.Delete(created.ID)
@@ -156,23 +156,26 @@ func TestUpdateMarkdownCleanup(t *testing.T) {
 		if updated.MarkdownFileID != secondMarkdown {
 			t.Fatalf("MarkdownFileID = %d, ожидается %d", updated.MarkdownFileID, secondMarkdown)
 		}
-		var firstCount, secondCount int
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", firstMarkdown).Scan(&firstCount); err != nil {
+		var firstActive, firstDeleted, secondActive int
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", firstMarkdown).Scan(&firstActive); err != nil {
 			t.Fatalf("посчитать первый markdown: %v", err)
 		}
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", secondMarkdown).Scan(&secondCount); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 1", firstMarkdown).Scan(&firstDeleted); err != nil {
+			t.Fatalf("посчитать удалённый первый markdown: %v", err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", secondMarkdown).Scan(&secondActive); err != nil {
 			t.Fatalf("посчитать второй markdown: %v", err)
 		}
-		if firstCount != 0 || secondCount != 1 {
-			t.Fatalf("markdown_files: first=%d second=%d, ожидается 0 и 1", firstCount, secondCount)
+		if firstActive != 0 || firstDeleted != 1 || secondActive != 1 {
+			t.Fatalf("markdown_files: firstActive=%d firstDeleted=%d secondActive=%d, ожидается 0 и 1 и 1", firstActive, firstDeleted, secondActive)
 		}
-		if _, err := os.Stat(filepath.Join(dir, sha256Hex("первый")+".md")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("старый файл не удалён: %v", err)
+		if _, err := os.Stat(filepath.Join(dir, sha256Hex("первый")+".md")); err != nil {
+			t.Fatalf("старый файл удалён: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, sha256Hex("второй")+".md")); err != nil {
 			t.Fatalf("новый файл отсутствует: %v", err)
 		}
-		if entries := dirEntries(t, dir); len(entries) != 1 {
+		if entries := dirEntries(t, dir); len(entries) != 2 {
 			t.Fatalf("файлы в каталоге: %v", entries)
 		}
 	})
@@ -195,11 +198,11 @@ func TestUpdateMarkdownCleanup(t *testing.T) {
 			t.Fatalf("Update первого: %v", err)
 		}
 		var count int
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", firstMarkdown).Scan(&count); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", firstMarkdown).Scan(&count); err != nil {
 			t.Fatalf("посчитать markdown_files: %v", err)
 		}
 		if count != 1 {
-			t.Fatalf("старая строка удалена при общей ссылке: %d", count)
+			t.Fatalf("активная старая строка удалена при общей ссылке: %d", count)
 		}
 		if _, err := os.Stat(firstFile); err != nil {
 			t.Fatalf("старый файл удалён при общей ссылке: %v", err)
@@ -208,14 +211,14 @@ func TestUpdateMarkdownCleanup(t *testing.T) {
 		if _, err := svc.Update(second.ID, model.UpdateAnnouncementInput{MarkdownFileID: ptr(secondMarkdown)}); err != nil {
 			t.Fatalf("Update второго: %v", err)
 		}
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", firstMarkdown).Scan(&count); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", firstMarkdown).Scan(&count); err != nil {
 			t.Fatalf("посчитать markdown_files после второй смены: %v", err)
 		}
 		if count != 0 {
-			t.Fatalf("старая строка не удалена: %d", count)
+			t.Fatalf("активная старая строка не удалена: %d", count)
 		}
-		if _, err := os.Stat(firstFile); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("старый файл не удалён: %v", err)
+		if _, err := os.Stat(firstFile); err != nil {
+			t.Fatalf("старый файл удалён: %v", err)
 		}
 	})
 
@@ -234,10 +237,10 @@ func TestUpdateMarkdownCleanup(t *testing.T) {
 			t.Fatalf("Update: %v", err)
 		}
 		var firstCount, neighborCount int
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", firstMarkdown).Scan(&firstCount); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", firstMarkdown).Scan(&firstCount); err != nil {
 			t.Fatalf("посчитать первую строку: %v", err)
 		}
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", neighborMarkdown).Scan(&neighborCount); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", neighborMarkdown).Scan(&neighborCount); err != nil {
 			t.Fatalf("посчитать строку-соседа: %v", err)
 		}
 		if firstCount != 0 || neighborCount != 1 {
@@ -255,8 +258,8 @@ func TestUpdateMarkdownCleanup(t *testing.T) {
 		if err := svc.Delete(neighborAnnouncement.ID); err != nil {
 			t.Fatalf("Delete соседа: %v", err)
 		}
-		if _, err := os.Stat(sharedFile); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("общий файл не удалён после последней строки: %v", err)
+		if _, err := os.Stat(sharedFile); err != nil {
+			t.Fatalf("общий файл удалён после последней строки: %v", err)
 		}
 	})
 
@@ -340,8 +343,8 @@ func TestUpdateMarkdownCleanup(t *testing.T) {
 func openAnnouncementConflictSchema(t *testing.T, db *sql.DB) {
 	t.Helper()
 	statements := []string{
-		"CREATE TABLE markdown_files (id INTEGER PRIMARY KEY AUTOINCREMENT, file_hash TEXT NOT NULL DEFAULT '')",
-		"CREATE TABLE announcements (id INTEGER PRIMARY KEY AUTOINCREMENT, markdown_file_id INTEGER NOT NULL REFERENCES markdown_files(id), title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '')",
+		"CREATE TABLE markdown_files (id INTEGER PRIMARY KEY AUTOINCREMENT, file_hash TEXT NOT NULL DEFAULT '', deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)))",
+		"CREATE TABLE announcements (id INTEGER PRIMARY KEY AUTOINCREMENT, markdown_file_id INTEGER NOT NULL REFERENCES markdown_files(id), title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)))",
 	}
 	for _, stmt := range statements {
 		if _, err := db.Exec(stmt); err != nil {

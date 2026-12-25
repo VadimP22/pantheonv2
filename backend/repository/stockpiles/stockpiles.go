@@ -21,6 +21,7 @@ const (
 	colY             = "y"
 	colZ             = "z"
 	colUpdatedAt     = "updated_at"
+	colDeleted       = "deleted"
 	colItemCount     = "item_count"
 	colItemTypeCount = "item_type_count"
 	colItemID        = "item_id"
@@ -82,7 +83,7 @@ func (r *StockpilesRepository) Create(s *model.Stockpile) error {
 }
 
 func (r *StockpilesRepository) GetByID(id int64) (*model.Stockpile, error) {
-	query := buildSelect("WHERE " + colID + " = ?")
+	query := buildSelect("AND " + colID + " = ?")
 
 	var out model.Stockpile
 	err := withConn(r.db, func(conn *sql.Conn) error {
@@ -131,7 +132,7 @@ func (r *StockpilesRepository) List() ([]model.Stockpile, error) {
 }
 
 func (r *StockpilesRepository) Count() (int64, error) {
-	const query = `SELECT COUNT(*) FROM stockpiles`
+	const query = `SELECT COUNT(*) FROM stockpiles WHERE ` + colDeleted + ` = 0`
 
 	var n int64
 	err := withConn(r.db, func(conn *sql.Conn) error {
@@ -176,7 +177,7 @@ func (r *StockpilesRepository) ListPaged(limit, offset int) ([]model.Stockpile, 
 
 func (r *StockpilesRepository) ListPagedWithTotal(limit, offset int) ([]model.Stockpile, int64, error) {
 	query := buildSelect("ORDER BY " + colID + " LIMIT ? OFFSET ?")
-	const countQuery = `SELECT COUNT(*) FROM stockpiles`
+	const countQuery = `SELECT COUNT(*) FROM stockpiles WHERE ` + colDeleted + ` = 0`
 
 	var out []model.Stockpile
 	var total int64
@@ -289,7 +290,7 @@ func (r *StockpilesRepository) Update(id int64, in model.UpdateStockpileInput) (
 	sets = append(sets, colUpdatedAt+" = ?")
 	args = append(args, formatTime(time.Now()))
 
-	query := "UPDATE stockpiles SET " + strings.Join(sets, ", ") + " WHERE id = ?"
+	query := "UPDATE stockpiles SET " + strings.Join(sets, ", ") + " WHERE id = ? AND " + colDeleted + " = 0"
 	args = append(args, id)
 
 	var updated bool
@@ -319,7 +320,7 @@ func (r *StockpilesRepository) UpdateReturning(id int64, in model.UpdateStockpil
 
 	sets = append(sets, colUpdatedAt+" = ?")
 	args = append(args, formatTime(time.Now()))
-	query := "UPDATE stockpiles SET " + strings.Join(sets, ", ") + " WHERE id = ?"
+	query := "UPDATE stockpiles SET " + strings.Join(sets, ", ") + " WHERE id = ? AND " + colDeleted + " = 0"
 	args = append(args, id)
 
 	var out model.Stockpile
@@ -337,7 +338,7 @@ func (r *StockpilesRepository) UpdateReturning(id int64, in model.UpdateStockpil
 		}
 		updated, err := scanStockpile(conn.QueryRowContext(
 			context.Background(),
-			buildSelect("WHERE "+colID+" = ?"),
+			buildSelect("AND "+colID+" = ?"),
 			id,
 		))
 		if err != nil {
@@ -356,7 +357,7 @@ func (r *StockpilesRepository) UpdateReturning(id int64, in model.UpdateStockpil
 }
 
 func (r *StockpilesRepository) Touch(id int64) error {
-	const query = `UPDATE stockpiles SET ` + colUpdatedAt + ` = ? WHERE id = ?`
+	const query = `UPDATE stockpiles SET ` + colUpdatedAt + ` = ? WHERE id = ? AND ` + colDeleted + ` = 0`
 
 	return withTx(r.db, func(conn *sql.Conn) error {
 		if _, err := conn.ExecContext(context.Background(), query, formatTime(time.Now()), id); err != nil {
@@ -375,13 +376,13 @@ func (r *StockpilesRepository) Delete(id int64) error {
 		if hasActiveResourceTask {
 			return fmt.Errorf("%w: stockpile %d referenced by active resource tasks", ErrConflict, id)
 		}
-		if _, err := conn.ExecContext(context.Background(), `DELETE FROM stockpile_resources WHERE stockpile_id = ?`, id); err != nil {
+		if _, err := conn.ExecContext(context.Background(), `UPDATE stockpile_resources SET deleted = 1 WHERE stockpile_id = ? AND deleted = 0`, id); err != nil {
 			return fmt.Errorf("delete stockpile resources %d: %w", id, err)
 		}
 		if _, err := conn.ExecContext(context.Background(), `UPDATE tasks SET stockpile_id = NULL WHERE stockpile_id = ?`, id); err != nil {
 			return fmt.Errorf("clear task stockpiles %d: %w", id, err)
 		}
-		if _, err := conn.ExecContext(context.Background(), `DELETE FROM stockpiles WHERE id = ?`, id); err != nil {
+		if _, err := conn.ExecContext(context.Background(), `UPDATE stockpiles SET deleted = 1 WHERE id = ? AND deleted = 0`, id); err != nil {
 			return fmt.Errorf("delete stockpile %d: %w", id, err)
 		}
 		return nil
@@ -389,7 +390,7 @@ func (r *StockpilesRepository) Delete(id int64) error {
 }
 
 func buildSelect(tail string) string {
-	const from = "FROM stockpiles"
+	const from = "FROM stockpiles WHERE " + colDeleted + " = 0"
 	cols := append([]string{
 		colID, colName, colDimension, colIconName, colX, colY, colZ, colUpdatedAt,
 	}, itemCountExpr(), itemTypeCountExpr())
@@ -402,14 +403,14 @@ func buildSelect(tail string) string {
 func itemCountExpr() string {
 	return fmt.Sprintf("("+
 		"SELECT COALESCE(SUM(MIN(MAX(r.%s, 0), %d)), 0) "+
-		"FROM stockpile_resources r WHERE r.stockpile_id = stockpiles.id"+
+		"FROM stockpile_resources r WHERE r.stockpile_id = stockpiles.id AND r.deleted = 0"+
 		") AS %s", colItemCount, resourcemodel.MaxResourceCount, colItemCount)
 }
 
 func itemTypeCountExpr() string {
 	return "(" +
 		"SELECT COALESCE(COUNT(DISTINCT r." + colItemID + "), 0) " +
-		"FROM stockpile_resources r WHERE r.stockpile_id = stockpiles.id" +
+		"FROM stockpile_resources r WHERE r.stockpile_id = stockpiles.id AND r.deleted = 0" +
 		") AS " + colItemTypeCount
 }
 

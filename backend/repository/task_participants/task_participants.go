@@ -185,7 +185,7 @@ func (r *TaskParticipantsRepository) CountByTask(taskID int64) (int64, error) {
 			SELECT COUNT(*)
 			FROM ` + tableParticipants + ` AS tp
 			JOIN ` + tableUsers + ` ON ` + tableUsers + `.` + colID + ` = tp.` + colUserID + `
-			WHERE tp.` + colTaskID + ` = ` + tableTasks + `.` + colID + `
+			WHERE tp.` + colTaskID + ` = ` + tableTasks + `.` + colID + ` AND tp.` + colDeleted + ` = 0
 		)
 		FROM ` + tableTasks + `
 		WHERE ` + tableTasks + `.` + colID + ` = ? AND ` + tableTasks + `.` + colDeleted + ` = 0`
@@ -209,7 +209,7 @@ func (r *TaskParticipantsRepository) IsParticipant(taskID, userID int64) (bool, 
 			SELECT 1
 			FROM ` + tableParticipants + ` AS tp
 			JOIN ` + tableUsers + ` ON ` + tableUsers + `.` + colID + ` = tp.` + colUserID + `
-			WHERE tp.` + colTaskID + ` = ` + tableTasks + `.` + colID + ` AND tp.` + colUserID + ` = ?
+			WHERE tp.` + colTaskID + ` = ` + tableTasks + `.` + colID + ` AND tp.` + colUserID + ` = ? AND tp.` + colDeleted + ` = 0
 		)
 		FROM ` + tableTasks + `
 		WHERE ` + tableTasks + `.` + colID + ` = ? AND ` + tableTasks + `.` + colDeleted + ` = 0`
@@ -248,7 +248,7 @@ func (r *TaskParticipantsRepository) Add(p model.Participant) error {
 		}
 
 		insertQuery := `INSERT INTO ` + tableParticipants + ` (` + colTaskID + `, ` + colUserID + `) VALUES (?, ?)
-			ON CONFLICT (` + colTaskID + `, ` + colUserID + `) DO NOTHING`
+			ON CONFLICT (` + colTaskID + `, ` + colUserID + `) WHERE ` + colDeleted + ` = 0 DO NOTHING`
 		if _, err := conn.ExecContext(ctx, insertQuery, p.TaskID, p.UserID); err != nil {
 			return err
 		}
@@ -272,7 +272,7 @@ func (r *TaskParticipantsRepository) Remove(taskID, userID int64) error {
 			return err
 		}
 
-		deleteQuery := `DELETE FROM ` + tableParticipants + ` WHERE ` + colTaskID + ` = ? AND ` + colUserID + ` = ?`
+		deleteQuery := `UPDATE ` + tableParticipants + ` SET ` + colDeleted + ` = 1 WHERE ` + colTaskID + ` = ? AND ` + colUserID + ` = ? AND ` + colDeleted + ` = 0`
 		if _, err := conn.ExecContext(ctx, deleteQuery, taskID, userID); err != nil {
 			return err
 		}

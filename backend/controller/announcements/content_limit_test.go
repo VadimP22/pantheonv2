@@ -22,8 +22,17 @@ func sha256Hex(s string) string {
 func countRows(t *testing.T, db *sql.DB, table string) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM " + table + " WHERE deleted = 0").Scan(&n); err != nil {
 		t.Fatalf("посчитать %s: %v", table, err)
+	}
+	return n
+}
+
+func countDeletedRows(t *testing.T, db *sql.DB, table string) int {
+	t.Helper()
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM " + table + " WHERE deleted = 1").Scan(&n); err != nil {
+		t.Fatalf("посчитать удалённые %s: %v", table, err)
 	}
 	return n
 }
@@ -99,13 +108,16 @@ func TestAnnouncementsDeleteCleanup(t *testing.T) {
 		t.Fatalf("статус удаления = %d", rec.Code)
 	}
 	if countRows(t, db, "announcements") != 0 || countRows(t, db, "markdown_files") != 0 {
-		t.Fatal("строки остались после удаления")
+		t.Fatal("активные строки остались после удаления")
 	}
-	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
-		t.Fatalf("файл не удалён: %v", err)
+	if countDeletedRows(t, db, "announcements") != 1 || countDeletedRows(t, db, "markdown_files") != 1 {
+		t.Fatal("строки не помечены удалёнными")
 	}
-	if names := dirNames(t, dir); len(names) != 0 {
-		t.Fatalf("остались файлы: %v", names)
+	if _, err := os.Stat(filePath); err != nil {
+		t.Fatalf("файл удалён: %v", err)
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("файл должен остаться: %v", names)
 	}
 }
 
@@ -139,10 +151,13 @@ func TestAnnouncementsDeleteSharedReferenceKeepsFile(t *testing.T) {
 		t.Fatalf("статус удаления второго = %d", rec.Code)
 	}
 	if countRows(t, db, "markdown_files") != 0 {
-		t.Fatal("markdown_files остались после последней ссылки")
+		t.Fatal("активная строка markdown_files осталась после последней ссылки")
 	}
-	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
-		t.Fatalf("файл не удалён после последней ссылки: %v", err)
+	if countDeletedRows(t, db, "markdown_files") != 1 {
+		t.Fatal("markdown_files не помечен удалённым после последней ссылки")
+	}
+	if _, err := os.Stat(filePath); err != nil {
+		t.Fatalf("файл удалён после последней ссылки: %v", err)
 	}
 }
 
@@ -172,15 +187,19 @@ func TestAnnouncementsUpdateMarkdownCleanup(t *testing.T) {
 		t.Fatalf("MarkdownFileID = %d, ожидается %d", updated.MarkdownFileID, second.ID)
 	}
 	if countRows(t, db, "markdown_files") != 1 {
-		t.Fatal("старая строка markdown_files не удалена")
+		t.Fatal("активная строка markdown_files должна остаться одна")
 	}
-	if _, err := os.Stat(firstPath); !os.IsNotExist(err) {
-		t.Fatalf("старый файл не удалён: %v", err)
+	if countDeletedRows(t, db, "markdown_files") != 1 {
+		t.Fatal("старая строка markdown_files не помечена удалённой")
+	}
+	if _, err := os.Stat(firstPath); err != nil {
+		t.Fatalf("старый файл удалён: %v", err)
 	}
 	if _, err := os.Stat(secondPath); err != nil {
 		t.Fatalf("новый файл отсутствует: %v", err)
 	}
-	if names := dirNames(t, dir); len(names) != 1 || names[0] != sha256Hex("второй")+".md" {
+	names := dirNames(t, dir)
+	if len(names) != 2 {
 		t.Fatalf("файлы в каталоге: %v", names)
 	}
 }

@@ -52,6 +52,10 @@ func (f *benchProjectsFakeService) CreateWithVersion(in model.CreateProjectInput
 	}, f.version, nil
 }
 
+func (f *benchProjectsFakeService) Delete(int64) error {
+	return nil
+}
+
 func (f *benchProjectsFakeService) GetByIDWithVersion(id int64) (model.Project, string, error) {
 	if id >= 1 && int(id) <= len(f.projects) {
 		return *f.projects[id-1], f.version, nil

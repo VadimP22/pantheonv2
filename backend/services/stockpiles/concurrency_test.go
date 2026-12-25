@@ -144,18 +144,18 @@ func TestConcurrentStockpileDeleteAndUpdateFileDB(t *testing.T) {
 		t.Errorf("конкурентный Delete/Update склада: %v", err)
 	}
 
-	var spRows, resourceRows int
+	var spDeleted, resourceTotal, resourceDeleted int
 	var taskStockpile sql.NullInt64
-	if err := admin.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", spID).Scan(&spRows); err != nil {
+	if err := admin.QueryRow("SELECT deleted FROM stockpiles WHERE id = ?", spID).Scan(&spDeleted); err != nil {
 		t.Fatalf("посчитать склады: %v", err)
 	}
-	if err := admin.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", spID).Scan(&resourceRows); err != nil {
+	if err := admin.QueryRow("SELECT COUNT(*), COALESCE(SUM(deleted), 0) FROM stockpile_resources WHERE stockpile_id = ?", spID).Scan(&resourceTotal, &resourceDeleted); err != nil {
 		t.Fatalf("посчитать ресурсы: %v", err)
 	}
 	if err := admin.QueryRow("SELECT stockpile_id FROM tasks LIMIT 1").Scan(&taskStockpile); err != nil {
 		t.Fatalf("прочитать задачу: %v", err)
 	}
-	if spRows != 0 || resourceRows != 0 || taskStockpile.Valid {
-		t.Fatalf("spRows=%d resourceRows=%d taskStockpile=%v", spRows, resourceRows, taskStockpile)
+	if spDeleted != 1 || resourceDeleted != resourceTotal || taskStockpile.Valid {
+		t.Fatalf("spDeleted=%d resourceTotal=%d resourceDeleted=%d taskStockpile=%v", spDeleted, resourceTotal, resourceDeleted, taskStockpile)
 	}
 }

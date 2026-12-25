@@ -7,6 +7,7 @@ import Inventory from '../../../widgets/Inventory/ui/Inventory.tsx'
 import StockpileInfoSidebar from '../../../widgets/StockpileInfoSidebar/ui/StockpileInfoSidebar.tsx'
 import { useStockpile } from '../../../features/Stockpile/hooks/useStockpile.ts'
 import { describeStockpileLoadError } from '../../../features/Stockpile/lib/stockpileErrors.ts'
+import StockpileDeleteAction from '../../../features/Stockpile/ui/StockpileDeleteAction.tsx'
 import styles from './StockpileOverviewPage.module.css'
 
 export function StockpileOverviewPage() {
@@ -50,6 +51,7 @@ export function StockpileOverviewPage() {
                 {'Внести ресурс'}
               </AppButton>
             )}
+            {loaded && data && <StockpileDeleteAction stockpile={data} />}
             <AppButton onClick={handleBack}>{'К складам'}</AppButton>
           </>
         }

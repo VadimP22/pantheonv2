@@ -3,6 +3,7 @@ import { ApiError } from '../../../shared/api/http.ts'
 import {
   describeCreateStockpileError,
   describeDepositResourceError,
+  describeStockpileDeleteError,
   describeStockpileLoadError,
   describeWithdrawResourceError,
   isNotFoundError,
@@ -64,5 +65,15 @@ describe('stockpileErrors', () => {
       description:
         'Не удалось загрузить данные склада. Попробуйте вернуться к списку и повторить позже.',
     })
+  })
+
+  it.each([
+    ['404', new ApiError('stockpiles: not found', 404), 'Склад не найден. Возможно, он уже был удалён.'],
+    ['400', new ApiError('invalid input', 400), 'Не удалось удалить склад. Попробуйте ещё раз.'],
+    ['409', new ApiError('conflict', 409), 'Не удалось удалить склад. Попробуйте ещё раз.'],
+    ['500', new ApiError('internal error', 500), 'Не удалось удалить склад. Попробуйте ещё раз.'],
+    ['обычная ошибка', new Error('network'), 'Не удалось удалить склад. Попробуйте ещё раз.'],
+  ])('ошибка удаления склада: %s', (_name, error, expected) => {
+    expect(describeStockpileDeleteError(error)).toBe(expected)
   })
 })

@@ -384,10 +384,10 @@ func TestConcurrentTaskCreateWithProjectAndDeleteFileDB(t *testing.T) {
 	}
 
 	var linksAfter, participantsAfter, deletedTasks int
-	if err := admin.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE project_id = ?", projectID).Scan(&linksAfter); err != nil {
+	if err := admin.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND deleted = 0", projectID).Scan(&linksAfter); err != nil {
 		t.Fatalf("посчитать связи после Delete: %v", err)
 	}
-	if err := admin.QueryRow("SELECT COUNT(*) FROM task_participants").Scan(&participantsAfter); err != nil {
+	if err := admin.QueryRow("SELECT COUNT(*) FROM task_participants WHERE deleted = 0").Scan(&participantsAfter); err != nil {
 		t.Fatalf("посчитать участников после Delete: %v", err)
 	}
 	if err := admin.QueryRow("SELECT COUNT(*) FROM tasks WHERE deleted = 1").Scan(&deletedTasks); err != nil {

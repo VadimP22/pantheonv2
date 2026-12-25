@@ -121,7 +121,7 @@ func (r *AnnouncementRepository) WithTx(fn func(*sql.Tx) error) error {
 func deleteMarkdownRowIfUnreferencedTx(tx *sql.Tx, markdownFileID int64) (string, bool, error) {
 	var referenced bool
 	if err := tx.QueryRow(
-		"SELECT EXISTS(SELECT 1 FROM announcements WHERE "+colMarkdownFileID+" = ?)", markdownFileID,
+		"SELECT EXISTS(SELECT 1 FROM announcements WHERE "+colMarkdownFileID+" = ? AND "+colDeleted+" = 0)", markdownFileID,
 	).Scan(&referenced); err != nil {
 		return "", false, fmt.Errorf("check announcement references for markdown file %d: %w", markdownFileID, err)
 	}
@@ -130,7 +130,7 @@ func deleteMarkdownRowIfUnreferencedTx(tx *sql.Tx, markdownFileID int64) (string
 	}
 	var fileHash string
 	err := tx.QueryRow(
-		"SELECT "+colFileHash+" FROM markdown_files WHERE "+colID+" = ?", markdownFileID,
+		"SELECT "+colFileHash+" FROM markdown_files WHERE "+colID+" = ? AND "+colDeleted+" = 0", markdownFileID,
 	).Scan(&fileHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
@@ -139,7 +139,7 @@ func deleteMarkdownRowIfUnreferencedTx(tx *sql.Tx, markdownFileID int64) (string
 		return "", false, fmt.Errorf("get markdown file %d hash: %w", markdownFileID, err)
 	}
 	res, err := tx.Exec(
-		"DELETE FROM markdown_files WHERE "+colID+" = ? AND NOT EXISTS (SELECT 1 FROM announcements WHERE "+colMarkdownFileID+" = ?)",
+		"UPDATE markdown_files SET "+colDeleted+" = 1 WHERE "+colID+" = ? AND "+colDeleted+" = 0 AND NOT EXISTS (SELECT 1 FROM announcements WHERE "+colMarkdownFileID+" = ? AND "+colDeleted+" = 0)",
 		markdownFileID, markdownFileID,
 	)
 	if err != nil {

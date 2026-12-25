@@ -15,7 +15,7 @@ import (
 func countRowsForUpdateTest(t *testing.T, db *sql.DB, table string) int {
 	t.Helper()
 	var count int
-	if err := db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM " + table + " WHERE deleted = 0").Scan(&count); err != nil {
 		t.Fatalf("посчитать %s: %v", table, err)
 	}
 	return count
@@ -85,13 +85,26 @@ func TestUpdateWithMarkdownContent(t *testing.T) {
 		if _, err := os.Stat(newPath); err != nil {
 			t.Fatalf("новый файл отсутствует: %v", err)
 		}
-		if _, err := os.Stat(oldPath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("старый файл не удалён: %v", err)
+		if _, err := os.Stat(oldPath); err != nil {
+			t.Fatalf("старый файл удалён: %v", err)
 		}
 		if countRowsForUpdateTest(t, db, "markdown_files") != 1 {
 			t.Fatalf("markdown_files = %d, ожидается 1", countRowsForUpdateTest(t, db, "markdown_files"))
 		}
-		if entries := dirEntries(t, dir); len(entries) != 1 || entries[0] != sha256Hex(newContent)+".md" {
+		entries := dirEntries(t, dir)
+		if len(entries) != 2 {
+			t.Fatalf("файлы в каталоге: %v", entries)
+		}
+		foundOld, foundNew := false, false
+		for _, name := range entries {
+			if name == sha256Hex(oldContent)+".md" {
+				foundOld = true
+			}
+			if name == sha256Hex(newContent)+".md" {
+				foundNew = true
+			}
+		}
+		if !foundOld || !foundNew {
 			t.Fatalf("файлы в каталоге: %v", entries)
 		}
 	})
@@ -333,7 +346,7 @@ func TestUpdateWithMarkdownContentSharedReferences(t *testing.T) {
 			t.Fatalf("MarkdownFileID = %d", updated.MarkdownFileID)
 		}
 		var oldRowCount int
-		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", first.MarkdownFileID).Scan(&oldRowCount); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", first.MarkdownFileID).Scan(&oldRowCount); err != nil {
 			t.Fatalf("посчитать старую строку: %v", err)
 		}
 		if oldRowCount != 0 {

@@ -54,8 +54,8 @@ func TestAnnouncementsUpdateContent(t *testing.T) {
 		if countRows(t, db, "markdown_files") != 1 {
 			t.Fatalf("markdown_files = %d, ожидается 1", countRows(t, db, "markdown_files"))
 		}
-		if _, err := os.Stat(filepath.Join(dir, sha256Hex("старый")+".md")); !os.IsNotExist(err) {
-			t.Fatalf("старый файл не удалён: %v", err)
+		if _, err := os.Stat(filepath.Join(dir, sha256Hex("старый")+".md")); err != nil {
+			t.Fatalf("старый файл удалён: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, sha256Hex("# Новый markdown")+".md")); err != nil {
 			t.Fatalf("новый файл отсутствует: %v", err)

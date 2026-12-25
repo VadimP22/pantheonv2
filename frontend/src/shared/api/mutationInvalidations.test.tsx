@@ -17,21 +17,30 @@ import { createAnnouncement } from './announcements.ts'
 import { joinTask, leaveTask } from './participants.ts'
 import {
   createProject,
+  deleteProject,
   replaceProjectTasks,
   updateProject,
 } from './projects.ts'
-import { createStockpile } from './stockpile.ts'
+import { createStockpile, deleteStockpile } from './stockpile.ts'
 import {
   depositStockpileResource,
   withdrawStockpileResource,
 } from './stockpileResources.ts'
 import { createTask, deleteTask, depositTask, updateTask } from './tasks.ts'
-import { projectKeys, stockpileKeys, stockpileResourceKeys, taskKeys } from './keys.ts'
+import {
+  globalSearchKeys,
+  projectKeys,
+  stockpileKeys,
+  stockpileResourceKeys,
+  taskKeys,
+} from './keys.ts'
 import { useCreateAnnouncement } from '../../pages/CreateAnnouncementPage/hooks/useCreateAnnouncement.ts'
 import { useCreateProject } from '../../pages/CreateProjectPage/hooks/useCreateProject.ts'
 import { useCreateStockpile } from '../../pages/CreateStockpilePage/hooks/useCreateStockpile.ts'
 import { useCreateTask } from '../../pages/CreateTaskPage/hooks/useCreateTask.ts'
 import { useUpdateProject } from '../../pages/EditProjectPage/hooks/useUpdateProject.ts'
+import { useDeleteProject } from '../../features/Project/hooks/useDeleteProject.ts'
+import { useDeleteStockpile } from '../../features/Stockpile/hooks/useDeleteStockpile.ts'
 import { useDepositStockpileResource } from '../../features/Stockpile/hooks/useDepositStockpileResource.ts'
 import { useWithdrawStockpileResource } from '../../features/Stockpile/hooks/useWithdrawStockpileResource.ts'
 import { useDepositTask } from '../../features/Task/hooks/useDepositTask.ts'
@@ -47,10 +56,14 @@ vi.mock('./participants.ts', () => ({
 }))
 vi.mock('./projects.ts', () => ({
   createProject: vi.fn(),
+  deleteProject: vi.fn(),
   updateProject: vi.fn(),
   replaceProjectTasks: vi.fn(),
 }))
-vi.mock('./stockpile.ts', () => ({ createStockpile: vi.fn() }))
+vi.mock('./stockpile.ts', () => ({
+  createStockpile: vi.fn(),
+  deleteStockpile: vi.fn(),
+}))
 vi.mock('./stockpileResources.ts', () => ({
   depositStockpileResource: vi.fn(),
   withdrawStockpileResource: vi.fn(),
@@ -66,9 +79,11 @@ const createAnnouncementMock = vi.mocked(createAnnouncement)
 const joinTaskMock = vi.mocked(joinTask)
 const leaveTaskMock = vi.mocked(leaveTask)
 const createProjectMock = vi.mocked(createProject)
+const deleteProjectMock = vi.mocked(deleteProject)
 const updateProjectMock = vi.mocked(updateProject)
 const replaceProjectTasksMock = vi.mocked(replaceProjectTasks)
 const createStockpileMock = vi.mocked(createStockpile)
+const deleteStockpileMock = vi.mocked(deleteStockpile)
 const depositStockpileResourceMock = vi.mocked(depositStockpileResource)
 const withdrawStockpileResourceMock = vi.mocked(withdrawStockpileResource)
 const createTaskMock = vi.mocked(createTask)
@@ -181,7 +196,9 @@ afterEach(cleanup)
 beforeEach(() => {
   createTaskMock.mockResolvedValue(makeTask({ id: 5, project_id: 42 }))
   createProjectMock.mockResolvedValue(makeProject())
+  deleteProjectMock.mockResolvedValue(undefined)
   createStockpileMock.mockResolvedValue(makeStockpile())
+  deleteStockpileMock.mockResolvedValue(undefined)
   createAnnouncementMock.mockResolvedValue(makeAnnouncement())
   updateProjectMock.mockResolvedValue(makeProject())
   replaceProjectTasksMock.mockResolvedValue(makeProject())
@@ -316,8 +333,38 @@ describe('инвалидация mutation-хуков', () => {
         projectKeys.details(),
         projectKeys.taskLink(),
         projectKeys.editPage(),
+        globalSearchKeys.all,
       ],
     )
+  })
+
+  it('useDeleteProject', async () => {
+    await expectInvalidations(useDeleteProject, 42, [
+      projectKeys.lists(),
+      projectKeys.details(),
+      projectKeys.taskLink(),
+      projectKeys.editPage(),
+      taskKeys.lists(),
+      taskKeys.details(),
+      taskKeys.allPages(),
+      taskKeys.taskLink(),
+      taskKeys.editProject(),
+      globalSearchKeys.all,
+    ])
+  })
+
+  it('useDeleteStockpile', async () => {
+    await expectInvalidations(useDeleteStockpile, 7, [
+      stockpileKeys.lists(),
+      stockpileKeys.detail(7),
+      stockpileResourceKeys.forStockpile(7),
+      taskKeys.lists(),
+      taskKeys.details(),
+      taskKeys.allPages(),
+      taskKeys.taskLink(),
+      taskKeys.editProject(),
+      globalSearchKeys.all,
+    ])
   })
 
   it('useToggleParticipation', async () => {

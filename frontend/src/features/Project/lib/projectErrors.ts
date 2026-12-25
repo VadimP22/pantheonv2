@@ -46,6 +46,13 @@ export function describeCreateProjectError(error: unknown): string {
   return 'Не удалось создать проект. Попробуйте ещё раз.'
 }
 
+export function describeProjectDeleteError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) {
+    return 'Проект не найден. Возможно, он уже был удалён.'
+  }
+  return 'Не удалось удалить проект. Попробуйте ещё раз.'
+}
+
 export function describeProjectsListError(error: unknown): string {
   if (error instanceof ApiError && error.status === 400) {
     return 'Не удалось загрузить проекты: проверьте параметры поиска.'

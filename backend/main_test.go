@@ -51,6 +51,7 @@ func apiRoutes() []apiRoute {
 		{http.MethodPost, "/api/projects", true, "{}"},
 		{http.MethodGet, "/api/projects/1", true, ""},
 		{http.MethodPut, "/api/projects/1", true, "{}"},
+		{http.MethodDelete, "/api/projects/1", true, ""},
 		{http.MethodPut, "/api/projects/1/tasks", true, "{}"},
 		{http.MethodPost, "/api/itemcompletions", true, "{}"},
 		{http.MethodGet, "/api/loc/ru/minecraft:stick", true, ""},

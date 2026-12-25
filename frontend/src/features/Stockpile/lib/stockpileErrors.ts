@@ -58,3 +58,10 @@ export function describeWithdrawResourceError(error: unknown): string {
   }
   return 'Не удалось списать ресурс. Попробуйте ещё раз.'
 }
+
+export function describeStockpileDeleteError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 404) {
+    return 'Склад не найден. Возможно, он уже был удалён.'
+  }
+  return 'Не удалось удалить склад. Попробуйте ещё раз.'
+}

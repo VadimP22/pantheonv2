@@ -28,6 +28,7 @@ type projectsRepository interface {
 	Save(int64, model.UpdateProjectInput, *[]int64, string) (*model.Project, string, error)
 	ReplaceTasks(int64, []int64) error
 	LinkTask(int64, int64) error
+	Delete(int64) (bool, error)
 }
 
 type ProjectsService struct {
@@ -253,6 +254,17 @@ func dedupeTaskIDs(taskIDs []int64) []int64 {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
+}
+
+func (s *ProjectsService) Delete(id int64) error {
+	deleted, err := s.repo.Delete(id)
+	if err != nil {
+		return mapRepoConflict(err)
+	}
+	if !deleted {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *ProjectsService) LinkTask(projectID, taskID int64) error {

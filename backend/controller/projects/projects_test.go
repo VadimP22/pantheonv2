@@ -274,6 +274,10 @@ func (f *fakeProjectsService) Save(int64, model.UpdateProjectInput, *[]int64, *s
 	return model.Project{}, "", errors.New("unexpected save")
 }
 
+func (f *fakeProjectsService) Delete(int64) error {
+	return errors.New("unexpected delete")
+}
+
 func TestProjectsListWithTotalError(t *testing.T) {
 	fake := &fakeProjectsService{
 		projects:         []*model.Project{{ID: 1, Name: "Проект"}},
@@ -434,7 +438,7 @@ func countProjectTaskLinks(t *testing.T, db *sql.DB, projectID int64) int {
 
 	var count int
 	if err := db.QueryRow(
-		"SELECT COUNT(*) FROM project_tasks WHERE project_id = ?", projectID,
+		"SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND deleted = 0", projectID,
 	).Scan(&count); err != nil {
 		t.Fatalf("посчитать связи проекта: %v", err)
 	}
@@ -765,7 +769,7 @@ func TestProjectsCombinedUpdate(t *testing.T) {
 			t.Fatalf("связей = %d, ожидается 1", countProjectTaskLinks(t, db, id))
 		}
 		var linked int64
-		if err := db.QueryRow("SELECT task_id FROM project_tasks WHERE project_id = ?", id).Scan(&linked); err != nil {
+		if err := db.QueryRow("SELECT task_id FROM project_tasks WHERE project_id = ? AND deleted = 0", id).Scan(&linked); err != nil {
 			t.Fatalf("прочитать связь: %v", err)
 		}
 		if linked != b {

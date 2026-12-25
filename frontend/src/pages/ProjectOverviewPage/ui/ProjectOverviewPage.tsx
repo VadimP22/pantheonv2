@@ -9,6 +9,7 @@ import ProjectInfoSidebar from '../../../widgets/ProjectInfoSidebar/ui/ProjectIn
 import { useProject } from '../../../features/Project/hooks/useProject.ts'
 import { parseProjectId } from '../../../features/Project/lib/projectId.ts'
 import { describeProjectLoadError } from '../../../features/Project/lib/projectErrors.ts'
+import ProjectDeleteAction from '../../../features/Project/ui/ProjectDeleteAction.tsx'
 import styles from './ProjectOverviewPage.module.css'
 
 const MemoProjectTasksList = memo(ProjectTasksList)
@@ -44,16 +45,19 @@ export function ProjectOverviewPage() {
         title={title}
         description={description}
         actions={
-          <AppButton
-            primary
-            disabled={isEditDisabled}
-            onClick={() => {
-              if (projectId == null) return
-              navigate(`/projects/${projectId}/edit`)
-            }}
-          >
-            {'Редактировать'}
-          </AppButton>
+          <>
+            <AppButton
+              primary
+              disabled={isEditDisabled}
+              onClick={() => {
+                if (projectId == null) return
+                navigate(`/projects/${projectId}/edit`)
+              }}
+            >
+              {'Редактировать'}
+            </AppButton>
+            {data && <ProjectDeleteAction project={data} />}
+          </>
         }
       />
       {data && (

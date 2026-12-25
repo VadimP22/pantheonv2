@@ -110,12 +110,13 @@ func TestDepositCreatesThenIncrementsAndTouches(t *testing.T) {
 	}
 }
 
-func TestWithdrawToZeroDeletesRow(t *testing.T) {
+func TestWithdrawToZeroSoftDeletesRow(t *testing.T) {
 	svc, resRepo, db := newEnv(t)
 	seedItem(t, db, "minecraft:stick", "Палка")
 	sp := seedStockpile(t, db)
 
-	if _, err := svc.Deposit(sp, "minecraft:stick", 4); err != nil {
+	first, err := svc.Deposit(sp, "minecraft:stick", 4)
+	if err != nil {
 		t.Fatalf("Deposit: %v", err)
 	}
 	if err := svc.Withdraw(sp, "minecraft:stick", 4); err != nil {
@@ -124,6 +125,29 @@ func TestWithdrawToZeroDeletesRow(t *testing.T) {
 
 	if _, err := resRepo.GetByStockpileAndItem(sp, "minecraft:stick"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("ожидалась sql.ErrNoRows (строка удалена), получено %v", err)
+	}
+	var deleted int
+	var count int64
+	if err := db.QueryRow("SELECT deleted, item_count FROM stockpile_resources WHERE id = ?", first.ID).Scan(&deleted, &count); err != nil {
+		t.Fatalf("чтение удалённой строки: %v", err)
+	}
+	if deleted != 1 || count != 4 {
+		t.Fatalf("deleted=%d item_count=%d, ожидается 1 и 4", deleted, count)
+	}
+
+	second, err := svc.Deposit(sp, "minecraft:stick", 2)
+	if err != nil {
+		t.Fatalf("повторный Deposit: %v", err)
+	}
+	if second.ID == first.ID || second.ItemCount != 2 {
+		t.Fatalf("вторая строка = %+v, ожидается новый id и ItemCount=2", second)
+	}
+	var total, active int
+	if err := db.QueryRow("SELECT COUNT(*), COALESCE(SUM(CASE WHEN deleted = 0 THEN 1 ELSE 0 END), 0) FROM stockpile_resources WHERE stockpile_id = ? AND item_id = ?", sp, "minecraft:stick").Scan(&total, &active); err != nil {
+		t.Fatalf("подсчёт строк ресурса: %v", err)
+	}
+	if total != 2 || active != 1 {
+		t.Fatalf("total=%d active=%d, ожидается 2 и 1", total, active)
 	}
 }
 

@@ -81,7 +81,7 @@ func TestUpdatePropagatesUpdateError(t *testing.T) {
 func TestDeletePropagatesDeleteError(t *testing.T) {
 	r, db := newRepo(t)
 	id, markdownID := seedAnnouncement(t, r, db, "заголовок")
-	if _, err := db.Exec("CREATE TRIGGER fail_announcement_delete BEFORE DELETE ON announcements BEGIN SELECT RAISE(ABORT, 'fail announcement delete'); END"); err != nil {
+	if _, err := db.Exec("CREATE TRIGGER fail_announcement_delete BEFORE UPDATE OF deleted ON announcements BEGIN SELECT RAISE(ABORT, 'fail announcement delete'); END"); err != nil {
 		t.Fatalf("создать триггер: %v", err)
 	}
 

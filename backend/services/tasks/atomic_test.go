@@ -396,10 +396,10 @@ func TestDeleteCleansProjectAndParticipants(t *testing.T) {
 	}
 	var links, participants int
 	var updatedAt string
-	if err := e.db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", id).Scan(&links); err != nil {
+	if err := e.db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND deleted = 0", id).Scan(&links); err != nil {
 		t.Fatalf("посчитать связи: %v", err)
 	}
-	if err := e.db.QueryRow("SELECT COUNT(*) FROM task_participants WHERE task_id = ?", id).Scan(&participants); err != nil {
+	if err := e.db.QueryRow("SELECT COUNT(*) FROM task_participants WHERE task_id = ? AND deleted = 0", id).Scan(&participants); err != nil {
 		t.Fatalf("посчитать участников: %v", err)
 	}
 	if err := e.db.QueryRow("SELECT updated_at FROM projects WHERE id = ?", p.ID).Scan(&updatedAt); err != nil {

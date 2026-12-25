@@ -50,7 +50,7 @@ func countRows(t *testing.T, db *sql.DB, taskID int64) int64 {
 	t.Helper()
 	var n int64
 	if err := db.QueryRow(
-		"SELECT COUNT(*) FROM task_participants WHERE task_id = ?", taskID,
+		"SELECT COUNT(*) FROM task_participants WHERE task_id = ? AND deleted = 0", taskID,
 	).Scan(&n); err != nil {
 		t.Fatalf("посчитать строки участия: %v", err)
 	}
@@ -274,7 +274,7 @@ func TestConcurrentJoinWithSoftDelete(t *testing.T) {
 				return
 			}
 			if _, err := tx.Exec(
-				"DELETE FROM task_participants WHERE task_id = ?", taskID,
+				"UPDATE task_participants SET deleted = 1 WHERE task_id = ? AND deleted = 0", taskID,
 			); err != nil {
 				_ = tx.Rollback()
 				deleteCh <- err

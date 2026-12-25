@@ -16,16 +16,17 @@ const (
 	colStockpileID = "stockpile_id"
 	colItemID      = "item_id"
 	colItemCount   = "item_count"
+	colDeleted     = "deleted"
 
-	queryCheckStockpile = `SELECT 1 FROM stockpiles WHERE id = ?`
+	queryCheckStockpile = `SELECT 1 FROM stockpiles WHERE id = ? AND deleted = 0`
 	queryCheckItem      = `SELECT EXISTS (SELECT 1 FROM item_localizations WHERE item_id = ?)`
 	queryUpsertResource = `INSERT INTO stockpile_resources (stockpile_id, item_id, item_count)
 		VALUES (?, ?, ?)
-		ON CONFLICT(stockpile_id, item_id) DO UPDATE
+		ON CONFLICT(stockpile_id, item_id) WHERE deleted = 0 DO UPDATE
 		SET item_count = stockpile_resources.item_count + excluded.item_count
 		WHERE stockpile_resources.item_count <= ?
 		RETURNING id, stockpile_id, item_id, item_count`
-	queryTouchStockpile = `UPDATE stockpiles SET updated_at = ? WHERE id = ?`
+	queryTouchStockpile = `UPDATE stockpiles SET updated_at = ? WHERE id = ? AND deleted = 0`
 )
 
 var (
@@ -83,7 +84,7 @@ func (r *StockpileResourcesRepository) Create(rec *model.StockpileResource) erro
 }
 
 func (r *StockpileResourcesRepository) GetByID(id int64) (*model.StockpileResource, error) {
-	query := buildSelect("WHERE " + colID + " = ?")
+	query := buildSelect("AND " + colID + " = ?")
 
 	var rec model.StockpileResource
 	err := withConn(r.db, func(conn *sql.Conn) error {
@@ -99,7 +100,7 @@ func (r *StockpileResourcesRepository) GetByID(id int64) (*model.StockpileResour
 }
 
 func (r *StockpileResourcesRepository) GetByStockpileAndItem(stockpileID int64, itemID string) (*model.StockpileResource, error) {
-	query := buildSelect("WHERE " + colStockpileID + " = ? AND " + colItemID + " = ?")
+	query := buildSelect("AND " + colStockpileID + " = ? AND " + colItemID + " = ?")
 
 	var rec model.StockpileResource
 	err := withConn(r.db, func(conn *sql.Conn) error {
@@ -115,7 +116,7 @@ func (r *StockpileResourcesRepository) GetByStockpileAndItem(stockpileID int64, 
 }
 
 func (r *StockpileResourcesRepository) ListByStockpile(stockpileID int64) ([]model.StockpileResource, error) {
-	query := buildSelect("WHERE " + colStockpileID + " = ? ORDER BY " + colID)
+	query := buildSelect("AND " + colStockpileID + " = ? ORDER BY " + colID)
 
 	var out []model.StockpileResource
 	err := withConn(r.db, func(conn *sql.Conn) error {
@@ -172,7 +173,7 @@ func (r *StockpileResourcesRepository) Update(id int64, in model.UpdateStockpile
 		return false, fmt.Errorf("%w: count out of range", ErrInvalidInput)
 	}
 
-	query := "UPDATE stockpile_resources SET " + strings.Join(sets, ", ") + " WHERE id = ?"
+	query := "UPDATE stockpile_resources SET " + strings.Join(sets, ", ") + " WHERE id = ? AND " + colDeleted + " = 0"
 	args = append(args, id)
 
 	var updated bool
@@ -195,7 +196,7 @@ func (r *StockpileResourcesRepository) Update(id int64, in model.UpdateStockpile
 }
 
 func (r *StockpileResourcesRepository) Delete(id int64) error {
-	const query = `DELETE FROM stockpile_resources WHERE id = ?`
+	const query = `UPDATE stockpile_resources SET deleted = 1 WHERE id = ? AND deleted = 0`
 
 	return withTx(r.db, func(conn *sql.Conn) error {
 		res, err := conn.ExecContext(context.Background(), query, id)
@@ -278,7 +279,7 @@ func (r *StockpileResourcesRepository) Withdraw(stockpileID int64, itemID string
 		}
 		var id, current int64
 		err := conn.QueryRowContext(context.Background(),
-			"SELECT id, item_count FROM stockpile_resources WHERE stockpile_id = ? AND item_id = ?",
+			"SELECT id, item_count FROM stockpile_resources WHERE stockpile_id = ? AND item_id = ? AND deleted = 0",
 			stockpileID, trimmedItemID,
 		).Scan(&id, &current)
 		if err != nil {
@@ -292,11 +293,11 @@ func (r *StockpileResourcesRepository) Withdraw(stockpileID int64, itemID string
 		}
 		rest := current - count
 		if rest == 0 {
-			if _, err := conn.ExecContext(context.Background(), "DELETE FROM stockpile_resources WHERE id = ?", id); err != nil {
+			if _, err := conn.ExecContext(context.Background(), "UPDATE stockpile_resources SET deleted = 1 WHERE id = ? AND deleted = 0", id); err != nil {
 				return fmt.Errorf("withdraw resource delete: %w", err)
 			}
 		} else {
-			if _, err := conn.ExecContext(context.Background(), "UPDATE stockpile_resources SET item_count = ? WHERE id = ?", rest, id); err != nil {
+			if _, err := conn.ExecContext(context.Background(), "UPDATE stockpile_resources SET item_count = ? WHERE id = ? AND deleted = 0", rest, id); err != nil {
 				return fmt.Errorf("withdraw resource update: %w", err)
 			}
 		}
@@ -329,7 +330,7 @@ func ensureStockpile(conn *sql.Conn, stockpileID int64) error {
 }
 
 func buildSelect(tail string) string {
-	const from = "FROM stockpile_resources"
+	const from = "FROM stockpile_resources WHERE " + colDeleted + " = 0"
 	if tail == "" {
 		return "SELECT " + join(listColumns) + " " + from
 	}

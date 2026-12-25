@@ -18,6 +18,7 @@ import (
 const (
 	colID                 = "id"
 	colFileHash           = "file_hash"
+	colDeleted            = "deleted"
 	contentQueryBatchSize = 500
 	maxContentsAttempts   = 3
 )
@@ -153,7 +154,7 @@ func (r *MarkdownFileRepository) queryMarkdownHashesChunk(ids []int64) (map[stri
 			args[i] = id
 		}
 		query := "SELECT " + colID + ", " + colFileHash + " FROM markdown_files WHERE " +
-			colID + " IN (" + strings.Join(placeholders, ", ") + ")"
+			colID + " IN (" + strings.Join(placeholders, ", ") + ") AND " + colDeleted + " = 0"
 		rows, err := r.db.Query(query, args...)
 		if err != nil {
 			return nil, fmt.Errorf("get markdown files by ids: %w", err)
@@ -235,7 +236,7 @@ func (r *MarkdownFileRepository) readState(id int64) (int64, string, string, err
 	)
 	_, err := withReadRetry(func() (struct{}, error) {
 		err := r.db.QueryRow(
-			"SELECT "+colID+", "+colFileHash+" FROM markdown_files WHERE "+colID+" = ?", id,
+			"SELECT "+colID+", "+colFileHash+" FROM markdown_files WHERE "+colID+" = ? AND "+colDeleted+" = 0", id,
 		).Scan(&gotID, &fileHash)
 		return struct{}{}, err
 	})
@@ -321,7 +322,7 @@ func (r *MarkdownFileRepository) updateFileHashIfCurrent(id int64, oldHash, newH
 		"",
 		func(tx *sql.Tx) (bool, error) {
 			res, err := tx.Exec(
-				"UPDATE markdown_files SET "+colFileHash+" = ? WHERE "+colID+" = ? AND "+colFileHash+" = ?",
+				"UPDATE markdown_files SET "+colFileHash+" = ? WHERE "+colID+" = ? AND "+colFileHash+" = ? AND "+colDeleted+" = 0",
 				newHash, id, oldHash,
 			)
 			if err != nil {
@@ -366,7 +367,7 @@ func (r *MarkdownFileRepository) Update(id int64, content string) (bool, error) 
 			func(tx *sql.Tx) (markdownUpdateResult, error) {
 				var oldHash string
 				err := tx.QueryRow(
-					"SELECT "+colFileHash+" FROM markdown_files WHERE "+colID+" = ?", id,
+					"SELECT "+colFileHash+" FROM markdown_files WHERE "+colID+" = ? AND "+colDeleted+" = 0", id,
 				).Scan(&oldHash)
 				if err != nil {
 					if !errors.Is(err, sql.ErrNoRows) {
@@ -415,7 +416,7 @@ func (r *MarkdownFileRepository) Exists(id int64) (bool, error) {
 	exists, err := withReadRetry(func() (bool, error) {
 		var ok bool
 		err := r.db.QueryRow(
-			"SELECT EXISTS(SELECT 1 FROM markdown_files WHERE "+colID+" = ?)", id,
+			"SELECT EXISTS(SELECT 1 FROM markdown_files WHERE "+colID+" = ? AND "+colDeleted+" = 0)", id,
 		).Scan(&ok)
 		return ok, err
 	})
@@ -450,7 +451,7 @@ func (l *LockedMarkdownFileRepository) CreateTx(tx *sql.Tx, fileHash, content st
 func (l *LockedMarkdownFileRepository) UpdateTx(tx *sql.Tx, id int64, content string, created *bool) (bool, string, error) {
 	newHash := sha256Hex(content)
 	res, err := tx.Exec(
-		"UPDATE markdown_files SET "+colFileHash+" = ? WHERE "+colID+" = ?",
+		"UPDATE markdown_files SET "+colFileHash+" = ? WHERE "+colID+" = ? AND "+colDeleted+" = 0",
 		newHash, id,
 	)
 	if err != nil {

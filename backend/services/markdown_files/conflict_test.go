@@ -86,7 +86,7 @@ func TestMarkdownServiceBusyExhaustionReturnsConflict(t *testing.T) {
 			admin := openConflictDB(t, path, "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
 			admin.SetMaxOpenConns(1)
 			if _, err := admin.Exec(
-				"CREATE TABLE markdown_files (id INTEGER PRIMARY KEY AUTOINCREMENT, file_hash TEXT NOT NULL DEFAULT '')",
+				"CREATE TABLE markdown_files (id INTEGER PRIMARY KEY AUTOINCREMENT, file_hash TEXT NOT NULL DEFAULT '', deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)))",
 			); err != nil {
 				t.Fatalf("создать схему: %v", err)
 			}
@@ -152,7 +152,7 @@ func TestMarkdownServiceReadBusyExhaustionReturnsConflict(t *testing.T) {
 	svcDB := openConflictDB(t, path, "_pragma=busy_timeout(30)")
 	svcDB.SetMaxOpenConns(2)
 	if _, err := svcDB.Exec(
-		"CREATE TABLE markdown_files (id INTEGER PRIMARY KEY AUTOINCREMENT, file_hash TEXT NOT NULL DEFAULT '')",
+		"CREATE TABLE markdown_files (id INTEGER PRIMARY KEY AUTOINCREMENT, file_hash TEXT NOT NULL DEFAULT '', deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)))",
 	); err != nil {
 		t.Fatalf("создать схему: %v", err)
 	}

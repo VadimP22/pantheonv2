@@ -8,12 +8,15 @@ import '@testing-library/jest-dom/vitest'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDTO, TaskPageDTO } from '../../../shared/generated/dto.ts'
-import { getProject } from '../../../shared/api/projects.ts'
+import { ApiError } from '../../../shared/api/http.ts'
+import { deleteProject, getProject } from '../../../shared/api/projects.ts'
 import { listTasks } from '../../../shared/api/tasks.ts'
+import { useProjectsViewStore } from '../../../features/Project/store/projectsViewStore.ts'
 import ProjectOverviewPage from './ProjectOverviewPage.tsx'
 
 vi.mock('../../../shared/api/projects.ts', () => ({
   getProject: vi.fn(),
+  deleteProject: vi.fn(),
 }))
 
 vi.mock('../../../shared/api/tasks.ts', () => ({
@@ -21,6 +24,7 @@ vi.mock('../../../shared/api/tasks.ts', () => ({
 }))
 
 const getProjectMock = vi.mocked(getProject)
+const deleteProjectMock = vi.mocked(deleteProject)
 const listTasksMock = vi.mocked(listTasks)
 
 function LocationProbe() {
@@ -75,10 +79,15 @@ const emptyTasks: TaskPageDTO = {
 
 beforeEach(() => {
   getProjectMock.mockResolvedValue(project)
+  deleteProjectMock.mockResolvedValue(undefined)
   listTasksMock.mockResolvedValue(emptyTasks)
+  useProjectsViewStore.setState({ query: '', page: 1 })
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  useProjectsViewStore.setState({ query: '', page: 1 })
+})
 
 describe('ProjectOverviewPage edit navigation', () => {
   it('navigates to the edit page when "Редактировать" is clicked', async () => {
@@ -105,6 +114,7 @@ describe('ProjectOverviewPage edit navigation', () => {
     expect(await screen.findByText('Проект не найден.')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('projects:')
     expect(screen.getByRole('button', { name: 'Редактировать' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument()
     expect(
       screen.queryByRole('complementary', { name: 'Сведения о проекте' }),
     ).not.toBeInTheDocument()
@@ -131,6 +141,7 @@ describe('ProjectOverviewPage edit navigation', () => {
 
     expect(screen.getByText('Некорректный идентификатор проекта.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Редактировать' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument()
     expect(getProjectMock).not.toHaveBeenCalled()
     expect(listTasksMock).not.toHaveBeenCalled()
     expect(
@@ -158,6 +169,7 @@ describe('ProjectOverviewPage edit navigation', () => {
 
     expect(screen.getByText('Загрузка данных проекта…')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Редактировать' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument()
     expect(getProjectMock).toHaveBeenCalledWith(42)
   })
 
@@ -237,5 +249,46 @@ describe('ProjectOverviewPage edit navigation', () => {
     expect(
       screen.queryByRole('complementary', { name: 'Сведения о проекте' }),
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('ProjectOverviewPage deletion', () => {
+  it('удаляет проект после подтверждения, сбрасывает страницу и переходит к списку', async () => {
+    useProjectsViewStore.setState({ query: 'пост', page: 3 })
+    const user = userEvent.setup()
+    renderOverview()
+
+    const trigger = await screen.findByRole('button', { name: 'Удалить' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog', { name: 'Удалить проект?' })
+    expect(
+      within(dialog).getByText('Удалить проект «Северный аванпост»? Проект будет скрыт из списков.'),
+    ).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+
+    await waitFor(() => {
+      expect(deleteProjectMock).toHaveBeenCalledWith(42)
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/projects')
+    })
+    expect(useProjectsViewStore.getState().page).toBe(1)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('показывает ошибку удаления проекта и оставляет диалог открытым', async () => {
+    deleteProjectMock.mockRejectedValueOnce(new ApiError('boom', 409))
+    const user = userEvent.setup()
+    renderOverview()
+
+    await user.click(await screen.findByRole('button', { name: 'Удалить' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Удалить проект?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole('alert')).toHaveTextContent(
+        'Не удалось удалить проект. Попробуйте ещё раз.',
+      )
+    })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42')
   })
 })

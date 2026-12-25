@@ -284,14 +284,14 @@ func TestDelete(t *testing.T) {
 		t.Fatalf("после Delete GetByID: ожидалась ErrNotFound, получено %v", err)
 	}
 	var markdownCount int
-	if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ?", mdID).Scan(&markdownCount); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM markdown_files WHERE id = ? AND deleted = 0", mdID).Scan(&markdownCount); err != nil {
 		t.Fatalf("посчитать markdown_files: %v", err)
 	}
 	if markdownCount != 0 {
-		t.Fatalf("строк markdown_files = %d, ожидается 0", markdownCount)
+		t.Fatalf("активных строк markdown_files = %d, ожидается 0", markdownCount)
 	}
-	if entries := dirEntries(t, dir); len(entries) != 0 {
-		t.Fatalf("остались файлы после Delete: %v", entries)
+	if entries := dirEntries(t, dir); len(entries) != 1 {
+		t.Fatalf("файл должен остаться после Delete: %v", entries)
 	}
 	if err := svc.Delete(999); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Delete отсутствующего: ожидалась ErrNotFound, получено %v", err)
@@ -324,7 +324,7 @@ func TestCreateAtomicReferenceValidation(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			_, deleteErr = db.Exec(
-				"DELETE FROM markdown_files WHERE id = ? AND NOT EXISTS (SELECT 1 FROM announcements WHERE markdown_file_id = ?)",
+				"UPDATE markdown_files SET deleted = 1 WHERE id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM announcements WHERE markdown_file_id = ? AND deleted = 0)",
 				mdID, mdID,
 			)
 		}()
@@ -334,10 +334,10 @@ func TestCreateAtomicReferenceValidation(t *testing.T) {
 			t.Fatalf("итерация %d: DELETE: %v", i, deleteErr)
 		}
 		var markdownExists, announcementExists bool
-		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM markdown_files WHERE id = ?)", mdID).Scan(&markdownExists); err != nil {
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM markdown_files WHERE id = ? AND deleted = 0)", mdID).Scan(&markdownExists); err != nil {
 			t.Fatalf("итерация %d: проверить markdown: %v", i, err)
 		}
-		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM announcements WHERE markdown_file_id = ?)", mdID).Scan(&announcementExists); err != nil {
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM announcements WHERE markdown_file_id = ? AND deleted = 0)", mdID).Scan(&announcementExists); err != nil {
 			t.Fatalf("итерация %d: проверить объявление: %v", i, err)
 		}
 		if created && (!markdownExists || !announcementExists) {
@@ -388,7 +388,7 @@ func TestUpdateAtomicReferenceValidation(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			_, deleteErr = db.Exec(
-				"DELETE FROM markdown_files WHERE id = ? AND NOT EXISTS (SELECT 1 FROM announcements WHERE markdown_file_id = ?)",
+				"UPDATE markdown_files SET deleted = 1 WHERE id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM announcements WHERE markdown_file_id = ? AND deleted = 0)",
 				secondID, secondID,
 			)
 		}()
@@ -398,7 +398,7 @@ func TestUpdateAtomicReferenceValidation(t *testing.T) {
 			t.Fatalf("итерация %d: DELETE: %v", i, deleteErr)
 		}
 		var secondExists bool
-		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM markdown_files WHERE id = ?)", secondID).Scan(&secondExists); err != nil {
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM markdown_files WHERE id = ? AND deleted = 0)", secondID).Scan(&secondExists); err != nil {
 			t.Fatalf("итерация %d: проверить markdown: %v", i, err)
 		}
 		row, err := svc.GetByID(created.ID)

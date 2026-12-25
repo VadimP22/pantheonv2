@@ -16,6 +16,7 @@ const (
 	colTitle          = "title"
 	colDescription    = "description"
 	colFileHash       = "file_hash"
+	colDeleted        = "deleted"
 )
 
 var listColumns = []string{
@@ -51,7 +52,7 @@ func (r *AnnouncementRepository) Create(in model.CreateAnnouncementInput) (int64
 }
 
 func (r *AnnouncementRepository) CreateTx(tx *sql.Tx, in model.CreateAnnouncementInput) (int64, error) {
-	query := "INSERT INTO announcements (" + colMarkdownFileID + ", " + colTitle + ", " + colDescription + ") SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM markdown_files WHERE " + colID + " = ?)"
+	query := "INSERT INTO announcements (" + colMarkdownFileID + ", " + colTitle + ", " + colDescription + ") SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM markdown_files WHERE " + colID + " = ? AND " + colDeleted + " = 0)"
 
 	res, err := tx.Exec(query, in.MarkdownFileID, in.Title, in.Description, in.MarkdownFileID)
 	if err != nil {
@@ -73,7 +74,7 @@ func (r *AnnouncementRepository) CreateTx(tx *sql.Tx, in model.CreateAnnouncemen
 
 func (r *AnnouncementRepository) GetByID(id int64) (*model.Announcement, error) {
 	a, err := withReadRetry(func() (model.Announcement, error) {
-		return scanAnnouncement(r.db.QueryRow(buildSelect("WHERE "+colID+" = ?"), id))
+		return scanAnnouncement(r.db.QueryRow(buildSelect("AND "+colID+" = ?"), id))
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get announcement by id %d: %w", id, err)
@@ -82,7 +83,7 @@ func (r *AnnouncementRepository) GetByID(id int64) (*model.Announcement, error) 
 }
 
 func (r *AnnouncementRepository) GetByIDTx(tx *sql.Tx, id int64) (*model.Announcement, error) {
-	a, err := scanAnnouncement(tx.QueryRow(buildSelect("WHERE "+colID+" = ?"), id))
+	a, err := scanAnnouncement(tx.QueryRow(buildSelect("AND "+colID+" = ?"), id))
 	if err != nil {
 		return nil, fmt.Errorf("get announcement by id %d: %w", id, err)
 	}
@@ -159,17 +160,17 @@ func (r *AnnouncementRepository) UpdateTx(tx *sql.Tx, id int64, in model.UpdateA
 	var oldMarkdownID int64
 	if markdownID != nil {
 		err := tx.QueryRow(
-			"SELECT "+colMarkdownFileID+" FROM announcements WHERE "+colID+" = ?", id,
+			"SELECT "+colMarkdownFileID+" FROM announcements WHERE "+colID+" = ? AND "+colDeleted+" = 0", id,
 		).Scan(&oldMarkdownID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, "", fmt.Errorf("get announcement %d markdown file: %w", id, err)
 		}
 	}
 
-	query := "UPDATE announcements SET " + strings.Join(sets, ", ") + " WHERE " + colID + " = ?"
+	query := "UPDATE announcements SET " + strings.Join(sets, ", ") + " WHERE " + colID + " = ? AND " + colDeleted + " = 0"
 	args = append(args, id)
 	if markdownID != nil {
-		query += " AND EXISTS (SELECT 1 FROM markdown_files WHERE " + colID + " = ?)"
+		query += " AND EXISTS (SELECT 1 FROM markdown_files WHERE " + colID + " = ? AND " + colDeleted + " = 0)"
 		args = append(args, *markdownID)
 	}
 
@@ -194,7 +195,7 @@ func (r *AnnouncementRepository) UpdateTx(tx *sql.Tx, id int64, in model.UpdateA
 	if markdownID != nil {
 		var announcementExists bool
 		if err := tx.QueryRow(
-			"SELECT EXISTS(SELECT 1 FROM announcements WHERE "+colID+" = ?)", id,
+			"SELECT EXISTS(SELECT 1 FROM announcements WHERE "+colID+" = ? AND "+colDeleted+" = 0)", id,
 		).Scan(&announcementExists); err != nil {
 			return false, "", fmt.Errorf("check announcement %d: %w", id, err)
 		}
@@ -203,7 +204,7 @@ func (r *AnnouncementRepository) UpdateTx(tx *sql.Tx, id int64, in model.UpdateA
 		}
 		var markdownExists bool
 		if err := tx.QueryRow(
-			"SELECT EXISTS(SELECT 1 FROM markdown_files WHERE "+colID+" = ?)", *markdownID,
+			"SELECT EXISTS(SELECT 1 FROM markdown_files WHERE "+colID+" = ? AND "+colDeleted+" = 0)", *markdownID,
 		).Scan(&markdownExists); err != nil {
 			return false, "", fmt.Errorf("check markdown file %d: %w", *markdownID, err)
 		}
@@ -217,7 +218,7 @@ func (r *AnnouncementRepository) UpdateTx(tx *sql.Tx, id int64, in model.UpdateA
 func (r *AnnouncementRepository) DeleteTx(tx *sql.Tx, id int64) (bool, string, error) {
 	var markdownID int64
 	err := tx.QueryRow(
-		"SELECT "+colMarkdownFileID+" FROM announcements WHERE "+colID+" = ?", id,
+		"SELECT "+colMarkdownFileID+" FROM announcements WHERE "+colID+" = ? AND "+colDeleted+" = 0", id,
 	).Scan(&markdownID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "", nil
@@ -225,7 +226,7 @@ func (r *AnnouncementRepository) DeleteTx(tx *sql.Tx, id int64) (bool, string, e
 	if err != nil {
 		return false, "", fmt.Errorf("get announcement %d markdown file: %w", id, err)
 	}
-	res, err := tx.Exec("DELETE FROM announcements WHERE "+colID+" = ?", id)
+	res, err := tx.Exec("UPDATE announcements SET "+colDeleted+" = 1 WHERE "+colID+" = ? AND "+colDeleted+" = 0", id)
 	if err != nil {
 		return false, "", fmt.Errorf("delete announcement %d: %w", id, err)
 	}
@@ -260,7 +261,7 @@ func (r *AnnouncementRepository) Delete(id int64) (bool, error) {
 }
 
 func buildSelect(tail string) string {
-	base := "SELECT " + strings.Join(listColumns, ", ") + " FROM announcements"
+	base := "SELECT " + strings.Join(listColumns, ", ") + " FROM announcements WHERE " + colDeleted + " = 0"
 	if tail == "" {
 		return base
 	}

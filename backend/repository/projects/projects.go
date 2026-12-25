@@ -44,15 +44,16 @@ const (
 	colIconID          = "icon_id"
 	colPriority        = "priority"
 	colUpdatedAt       = "updated_at"
+	colDeleted         = "deleted"
 	colTaskCount       = "task_count"
 	colProgressPercent = "progress_percent"
 
 	unicodeLowerFunc  = "pantheonv2_lower"
-	nameContainsWhere = "WHERE instr(" + unicodeLowerFunc + "(" + colName + "), " +
+	nameContainsWhere = "instr(" + unicodeLowerFunc + "(" + colName + "), " +
 		unicodeLowerFunc + "(?)) > 0"
-	nameOrDescriptionContainsWhere = "WHERE instr(" + unicodeLowerFunc + "(" + colName + "), " +
+	nameOrDescriptionContainsWhere = "(instr(" + unicodeLowerFunc + "(" + colName + "), " +
 		unicodeLowerFunc + "(?)) > 0 OR instr(" + unicodeLowerFunc + "(" + colDescription + "), " +
-		unicodeLowerFunc + "(?)) > 0"
+		unicodeLowerFunc + "(?)) > 0)"
 )
 
 func init() {
@@ -81,10 +82,14 @@ var listColumns = []string{
 }
 
 func buildSelect(tail string) string {
-	return "SELECT " + joinColumns(listColumns[:6]) +
-		", (SELECT COALESCE(COUNT(*),0) FROM project_tasks pt JOIN tasks t ON t.id=pt.task_id WHERE pt.project_id=projects.id AND t.deleted=0) AS task_count" +
-		", (SELECT COALESCE(ROUND(SUM(t.item_count)*100.0/NULLIF(SUM(t.target_item_count),0)),0) FROM project_tasks pt JOIN tasks t ON t.id=pt.task_id WHERE pt.project_id=projects.id AND t.deleted=0) AS progress_percent" +
-		" FROM projects " + tail
+	base := "SELECT " + joinColumns(listColumns[:6]) +
+		", (SELECT COALESCE(COUNT(*),0) FROM project_tasks pt JOIN tasks t ON t.id=pt.task_id WHERE pt.project_id=projects.id AND pt.deleted=0 AND t.deleted=0) AS task_count" +
+		", (SELECT COALESCE(ROUND(SUM(t.item_count)*100.0/NULLIF(SUM(t.target_item_count),0)),0) FROM project_tasks pt JOIN tasks t ON t.id=pt.task_id WHERE pt.project_id=projects.id AND pt.deleted=0 AND t.deleted=0) AS progress_percent" +
+		" FROM projects WHERE " + colDeleted + " = 0"
+	if tail == "" {
+		return base
+	}
+	return base + " " + tail
 }
 
 func joinColumns(cols []string) string {
@@ -368,7 +373,7 @@ func projectVersion(id int64, name, description, iconID string, priority int, up
 }
 
 func readProjectState(ctx context.Context, conn *sql.Conn, id int64) (*model.Project, string, error) {
-	row := conn.QueryRowContext(ctx, buildSelect("WHERE "+colID+" = ?"), id)
+	row := conn.QueryRowContext(ctx, buildSelect("AND "+colID+" = ?"), id)
 	p, updatedAtRaw, err := scanProjectWithRawUpdatedAt(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -376,7 +381,7 @@ func readProjectState(ctx context.Context, conn *sql.Conn, id int64) (*model.Pro
 		}
 		return nil, "", fmt.Errorf("read project %d: %w", id, mapQuerySQLiteError(err, true))
 	}
-	rows, err := conn.QueryContext(ctx, "SELECT task_id FROM project_tasks WHERE project_id = ? ORDER BY task_id", id)
+	rows, err := conn.QueryContext(ctx, "SELECT pt.task_id FROM project_tasks pt JOIN tasks t ON t.id = pt.task_id WHERE pt.project_id = ? AND pt.deleted = 0 AND t.deleted = 0 ORDER BY pt.task_id", id)
 	if err != nil {
 		return nil, "", fmt.Errorf("read project %d tasks: %w", id, mapQuerySQLiteError(err, true))
 	}
@@ -473,7 +478,7 @@ func (r *ProjectsRepository) ListPaged(limit, offset int, query string) ([]*mode
 	tail := "ORDER BY " + colID + " LIMIT ? OFFSET ?"
 	args := []any{limit, offset}
 	if query != "" {
-		tail = nameContainsWhere + " " + tail
+		tail = "AND " + nameContainsWhere + " " + tail
 		args = append([]any{query}, args...)
 	}
 	querySQL := buildSelect(tail)
@@ -493,10 +498,10 @@ func (r *ProjectsRepository) ListPaged(limit, offset int, query string) ([]*mode
 }
 
 func (r *ProjectsRepository) Count(query string) (int64, error) {
-	querySQL := "SELECT COUNT(*) FROM projects"
+	querySQL := "SELECT COUNT(*) FROM projects WHERE " + colDeleted + " = 0"
 	args := make([]any, 0, 1)
 	if query != "" {
-		querySQL += " " + nameContainsWhere
+		querySQL += " AND " + nameContainsWhere
 		args = append(args, query)
 	}
 	var total int64
@@ -515,12 +520,12 @@ func (r *ProjectsRepository) Count(query string) (int64, error) {
 func (r *ProjectsRepository) ListPagedWithTotal(limit, offset int, query string) ([]*model.Project, int64, error) {
 	tail := "ORDER BY " + colID + " LIMIT ? OFFSET ?"
 	pageArgs := []any{limit, offset}
-	countSQL := "SELECT COUNT(*) FROM projects"
+	countSQL := "SELECT COUNT(*) FROM projects WHERE " + colDeleted + " = 0"
 	countArgs := make([]any, 0, 1)
 	if query != "" {
-		tail = nameContainsWhere + " " + tail
+		tail = "AND " + nameContainsWhere + " " + tail
 		pageArgs = append([]any{query}, pageArgs...)
-		countSQL += " " + nameContainsWhere
+		countSQL += " AND " + nameContainsWhere
 		countArgs = append(countArgs, query)
 	}
 	pageSQL := buildSelect(tail)
@@ -547,7 +552,7 @@ func (r *ProjectsRepository) Search(query string) ([]*model.Project, error) {
 	tail := "ORDER BY " + colID
 	args := make([]any, 0, 2)
 	if query != "" {
-		tail = nameOrDescriptionContainsWhere + " " + tail
+		tail = "AND " + nameOrDescriptionContainsWhere + " " + tail
 		args = append(args, query, query)
 	}
 	querySQL := buildSelect(tail)
@@ -569,7 +574,7 @@ func (r *ProjectsRepository) Search(query string) ([]*model.Project, error) {
 func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
 	return withImmediateTx(context.Background(), r.db, func(ctx context.Context, conn *sql.Conn) error {
 		var exists int
-		err := conn.QueryRowContext(ctx, "SELECT 1 FROM projects WHERE "+colID+" = ?", projectID).Scan(&exists)
+		err := conn.QueryRowContext(ctx, "SELECT 1 FROM projects WHERE "+colID+" = ? AND "+colDeleted+" = 0", projectID).Scan(&exists)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrProjectNotFound
 		}
@@ -587,7 +592,7 @@ func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
 		}
 
 		var owner int64
-		err = conn.QueryRowContext(ctx, "SELECT project_id FROM project_tasks WHERE task_id = ?", taskID).Scan(&owner)
+		err = conn.QueryRowContext(ctx, "SELECT project_id FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&owner)
 		if err == nil {
 			if owner == projectID {
 				return fmt.Errorf("%w: %d", ErrTaskAlreadyLinked, taskID)
@@ -611,7 +616,7 @@ func (r *ProjectsRepository) LinkTask(projectID, taskID int64) error {
 		}
 		if _, err := conn.ExecContext(
 			ctx,
-			"UPDATE projects SET "+colUpdatedAt+" = ? WHERE "+colID+" = ?",
+			"UPDATE projects SET "+colUpdatedAt+" = ? WHERE "+colID+" = ? AND "+colDeleted+" = 0",
 			nowRFC3339(), projectID,
 		); err != nil {
 			return fmt.Errorf("touch project %d: %w", projectID, mapQuerySQLiteError(err, true))
@@ -690,7 +695,7 @@ func (r *ProjectsRepository) Save(projectID int64, fields model.UpdateProjectInp
 					return fmt.Errorf("check task %d: %w", taskID, mapQuerySQLiteError(err, true))
 				}
 				var owner int64
-				err = conn.QueryRowContext(ctx, "SELECT project_id FROM project_tasks WHERE task_id = ?", taskID).Scan(&owner)
+				err = conn.QueryRowContext(ctx, "SELECT project_id FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&owner)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return fmt.Errorf("check task %d owner: %w", taskID, mapQuerySQLiteError(err, true))
 				}
@@ -703,14 +708,14 @@ func (r *ProjectsRepository) Save(projectID int64, fields model.UpdateProjectInp
 			updateArgs := append(append([]any{}, args...), projectID)
 			if _, err := conn.ExecContext(
 				ctx,
-				"UPDATE projects SET "+strings.Join(sets, ", ")+" WHERE "+colID+" = ?",
+				"UPDATE projects SET "+strings.Join(sets, ", ")+" WHERE "+colID+" = ? AND "+colDeleted+" = 0",
 				updateArgs...,
 			); err != nil {
 				return fmt.Errorf("update project %d: %w", projectID, mapQuerySQLiteError(err, true))
 			}
 		}
 		if taskIDs != nil {
-			if _, err := conn.ExecContext(ctx, "DELETE FROM project_tasks WHERE project_id = ?", projectID); err != nil {
+			if _, err := conn.ExecContext(ctx, "UPDATE project_tasks SET deleted = 1 WHERE project_id = ? AND deleted = 0", projectID); err != nil {
 				return fmt.Errorf("clear project %d tasks: %w", projectID, mapQuerySQLiteError(err, true))
 			}
 			for _, taskID := range *taskIDs {
@@ -725,7 +730,7 @@ func (r *ProjectsRepository) Save(projectID int64, fields model.UpdateProjectInp
 		}
 		res, err := conn.ExecContext(
 			ctx,
-			"UPDATE projects SET "+colUpdatedAt+" = ? WHERE "+colID+" = ?",
+			"UPDATE projects SET "+colUpdatedAt+" = ? WHERE "+colID+" = ? AND "+colDeleted+" = 0",
 			nowRFC3339(), projectID,
 		)
 		if err != nil {
@@ -750,6 +755,40 @@ func (r *ProjectsRepository) Save(projectID int64, fields model.UpdateProjectInp
 		return nil, "", err
 	}
 	return project, version, nil
+}
+
+func (r *ProjectsRepository) Delete(id int64) (bool, error) {
+	var deleted bool
+	err := withImmediateTx(context.Background(), r.db, func(ctx context.Context, conn *sql.Conn) error {
+		res, err := conn.ExecContext(
+			ctx,
+			"UPDATE projects SET "+colDeleted+" = 1 WHERE "+colID+" = ? AND "+colDeleted+" = 0",
+			id,
+		)
+		if err != nil {
+			return fmt.Errorf("delete project %d: %w", id, mapQuerySQLiteError(err, true))
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("delete project %d rows affected: %w", id, err)
+		}
+		if n == 0 {
+			return nil
+		}
+		if _, err := conn.ExecContext(
+			ctx,
+			"UPDATE project_tasks SET deleted = 1 WHERE project_id = ? AND deleted = 0",
+			id,
+		); err != nil {
+			return fmt.Errorf("delete project %d tasks: %w", id, mapQuerySQLiteError(err, true))
+		}
+		deleted = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return deleted, nil
 }
 
 func (r *ProjectsRepository) ReplaceTasks(projectID int64, taskIDs []int64) error {

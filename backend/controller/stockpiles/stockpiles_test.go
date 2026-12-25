@@ -432,14 +432,14 @@ func TestStockpilesDelete(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNoContent)
 		}
 		var spRows, resourceRows int
-		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", spID).Scan(&spRows); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ? AND deleted = 1", spID).Scan(&spRows); err != nil {
 			t.Fatalf("посчитать склады: %v", err)
 		}
-		if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", spID).Scan(&resourceRows); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ? AND deleted = 1", spID).Scan(&resourceRows); err != nil {
 			t.Fatalf("посчитать ресурсы: %v", err)
 		}
-		if spRows != 0 || resourceRows != 0 {
-			t.Fatalf("spRows=%d resourceRows=%d, ожидается 0 и 0", spRows, resourceRows)
+		if spRows != 1 || resourceRows != 1 {
+			t.Fatalf("spRows=%d resourceRows=%d, ожидается 1 и 1", spRows, resourceRows)
 		}
 		var stockpileID sql.NullInt64
 		if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
@@ -460,11 +460,11 @@ func TestStockpilesDelete(t *testing.T) {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNoContent)
 		}
 		var spRows int
-		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", spID).Scan(&spRows); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ? AND deleted = 1", spID).Scan(&spRows); err != nil {
 			t.Fatalf("посчитать склады: %v", err)
 		}
-		if spRows != 0 {
-			t.Fatalf("spRows = %d, ожидается 0", spRows)
+		if spRows != 1 {
+			t.Fatalf("spRows = %d, ожидается 1", spRows)
 		}
 		var stockpileID sql.NullInt64
 		if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
@@ -568,7 +568,7 @@ func TestStockpilesHandlerConflict(t *testing.T) {
 		if _, err := db.Exec("INSERT INTO delete_conflict_guard (id) VALUES (1)"); err != nil {
 			t.Fatalf("заполнить guard-таблицу: %v", err)
 		}
-		if _, err := db.Exec("CREATE TRIGGER fail_stockpile_delete BEFORE DELETE ON stockpiles BEGIN INSERT INTO delete_conflict_guard (id) VALUES (1); END"); err != nil {
+		if _, err := db.Exec("CREATE TRIGGER fail_stockpile_delete BEFORE UPDATE OF deleted ON stockpiles BEGIN INSERT INTO delete_conflict_guard (id) VALUES (1); END"); err != nil {
 			t.Fatalf("создать триггер: %v", err)
 		}
 

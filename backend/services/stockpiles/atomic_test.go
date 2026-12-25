@@ -96,10 +96,10 @@ func TestUpdateAtomicUnderConcurrentDelete(t *testing.T) {
 		}
 
 		var count int
-		if err := admin.QueryRow("SELECT COUNT(*) FROM stockpiles WHERE id = ?", id).Scan(&count); err != nil {
+		if err := admin.QueryRow("SELECT deleted FROM stockpiles WHERE id = ?", id).Scan(&count); err != nil {
 			t.Fatalf("итерация %d: посчитать склады: %v", i, err)
 		}
-		if count != 0 {
+		if count != 1 {
 			t.Fatalf("итерация %d: склад остался после Delete", i)
 		}
 	}

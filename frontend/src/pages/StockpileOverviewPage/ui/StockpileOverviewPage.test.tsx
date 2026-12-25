@@ -8,13 +8,14 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ItemLocalizationDTO, StockpileDTO } from '../../../shared/generated/dto.ts'
 import { ApiError } from '../../../shared/api/http.ts'
-import { getStockpile } from '../../../shared/api/stockpile.ts'
+import { deleteStockpile, getStockpile } from '../../../shared/api/stockpile.ts'
 import { listStockpileResources } from '../../../shared/api/stockpileResources.ts'
 import { getItemLocalization } from '../../../shared/api/itemLocalizations.ts'
 import StockpileOverviewPage from './StockpileOverviewPage.tsx'
 
 vi.mock('../../../shared/api/stockpile.ts', () => ({
   getStockpile: vi.fn(),
+  deleteStockpile: vi.fn(),
 }))
 
 vi.mock('../../../shared/api/stockpileResources.ts', () => ({
@@ -26,6 +27,7 @@ vi.mock('../../../shared/api/itemLocalizations.ts', () => ({
 }))
 
 const getStockpileMock = vi.mocked(getStockpile)
+const deleteStockpileMock = vi.mocked(deleteStockpile)
 const listStockpileResourcesMock = vi.mocked(listStockpileResources)
 const getItemLocalizationMock = vi.mocked(getItemLocalization)
 
@@ -66,6 +68,7 @@ const stockpile: StockpileDTO = {
 
 beforeEach(() => {
   getStockpileMock.mockResolvedValue(stockpile)
+  deleteStockpileMock.mockResolvedValue(undefined)
   listStockpileResourcesMock.mockResolvedValue([])
   getItemLocalizationMock.mockImplementation(async (lang, itemId) => {
     const localization: ItemLocalizationDTO = {
@@ -134,6 +137,7 @@ describe('StockpileOverviewPage', () => {
       screen.queryByRole('complementary', { name: 'Сведения о складе' }),
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Внести ресурс' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument()
     expect(listStockpileResourcesMock).not.toHaveBeenCalled()
   })
 
@@ -147,6 +151,7 @@ describe('StockpileOverviewPage', () => {
       screen.queryByRole('complementary', { name: 'Сведения о складе' }),
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Внести ресурс' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'К складам' })).toBeInTheDocument()
   })
 
@@ -164,6 +169,7 @@ describe('StockpileOverviewPage', () => {
       screen.queryByRole('complementary', { name: 'Сведения о складе' }),
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Внести ресурс' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'К складам' }))
     await waitFor(() => {
@@ -181,6 +187,7 @@ describe('StockpileOverviewPage', () => {
       screen.queryByRole('complementary', { name: 'Сведения о складе' }),
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Внести ресурс' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Удалить' })).not.toBeInTheDocument()
   })
 
   it('переходит на страницу внесения ресурса при клике «Внести ресурс»', async () => {
@@ -204,5 +211,43 @@ describe('StockpileOverviewPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('pathname')).toHaveTextContent('/stockpiles')
     })
+  })
+
+  it('удаляет склад после подтверждения и переходит к списку', async () => {
+    const user = userEvent.setup()
+    renderOverview()
+    await screen.findByRole('complementary', { name: 'Сведения о складе' })
+
+    await user.click(screen.getByRole('button', { name: 'Удалить' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Удалить склад?' })
+    expect(
+      within(dialog).getByText('Удалить склад «Главный лагерь»? Склад будет скрыт из списков.'),
+    ).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+
+    await waitFor(() => {
+      expect(deleteStockpileMock).toHaveBeenCalledWith(7)
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/stockpiles')
+    })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('показывает ошибку удаления склада и оставляет диалог открытым', async () => {
+    deleteStockpileMock.mockRejectedValueOnce(new ApiError('missing', 404))
+    const user = userEvent.setup()
+    renderOverview()
+    await screen.findByRole('complementary', { name: 'Сведения о складе' })
+
+    await user.click(screen.getByRole('button', { name: 'Удалить' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Удалить склад?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole('alert')).toHaveTextContent(
+        'Склад не найден. Возможно, он уже был удалён.',
+      )
+    })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/stockpiles/7')
   })
 })

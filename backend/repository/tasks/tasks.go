@@ -77,11 +77,11 @@ var listColumns = []string{
 
 const mineFilter = "EXISTS (SELECT 1 FROM " + colParticipantsTable + " tp" +
 	" WHERE tp." + colParticipantsTaskID + " = tasks." + colID +
-	" AND tp." + colParticipantsUserID + " = ?)"
+	" AND tp." + colParticipantsUserID + " = ? AND tp.deleted = 0)"
 
 const projectFilter = "EXISTS (SELECT 1 FROM project_tasks pt" +
 	" WHERE pt.task_id = tasks." + colID +
-	" AND pt.project_id = ?)"
+	" AND pt.project_id = ? AND pt.deleted = 0)"
 
 type TasksRepository struct {
 	db *sql.DB
@@ -144,7 +144,7 @@ func hasUpdateFields(in model.UpdateTaskInput) bool {
 
 func touchProject(conn *sql.Conn, id int64) error {
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := conn.ExecContext(context.Background(), "UPDATE projects SET updated_at = ? WHERE id = ?", now, id); err != nil {
+	if _, err := conn.ExecContext(context.Background(), "UPDATE projects SET updated_at = ? WHERE id = ? AND deleted = 0", now, id); err != nil {
 		return fmt.Errorf("touch project %d: %w", id, err)
 	}
 	return nil
@@ -213,7 +213,7 @@ func (r *TasksRepository) CreateAtomic(name, description, iconItemName string, i
 				return fmt.Errorf("link task %d to project %d: %w", id, *projectID, err)
 			}
 			now := time.Now().UTC().Format(time.RFC3339)
-			res, err := conn.ExecContext(context.Background(), "UPDATE projects SET updated_at = ? WHERE id = ?", now, *projectID)
+			res, err := conn.ExecContext(context.Background(), "UPDATE projects SET updated_at = ? WHERE id = ? AND deleted = 0", now, *projectID)
 			if err != nil {
 				return fmt.Errorf("touch project %d: %w", *projectID, err)
 			}
@@ -243,7 +243,7 @@ func (r *TasksRepository) CreateAtomic(name, description, iconItemName string, i
 }
 
 func ensureRowExists(conn *sql.Conn, table string, id int64, kind string) error {
-	query := "SELECT 1 FROM " + table + " WHERE id = ?"
+	query := "SELECT 1 FROM " + table + " WHERE id = ? AND deleted = 0"
 	var one int
 	err := conn.QueryRowContext(context.Background(), query, id).Scan(&one)
 	switch {
@@ -408,15 +408,15 @@ func (r *TasksRepository) Delete(id int64) (bool, error) {
 
 		now := time.Now().UTC().Format(time.RFC3339)
 		if _, err := conn.ExecContext(context.Background(),
-			"UPDATE projects SET updated_at = ? WHERE id IN (SELECT project_id FROM project_tasks WHERE task_id = ?)",
+			"UPDATE projects SET updated_at = ? WHERE deleted = 0 AND id IN (SELECT project_id FROM project_tasks WHERE task_id = ? AND deleted = 0)",
 			now, id,
 		); err != nil {
 			return fmt.Errorf("tasks: delete %d touch projects: %w", id, err)
 		}
-		if _, err := conn.ExecContext(context.Background(), "DELETE FROM project_tasks WHERE task_id = ?", id); err != nil {
+		if _, err := conn.ExecContext(context.Background(), "UPDATE project_tasks SET deleted = 1 WHERE task_id = ? AND deleted = 0", id); err != nil {
 			return fmt.Errorf("tasks: delete %d project links: %w", id, err)
 		}
-		if _, err := conn.ExecContext(context.Background(), "DELETE FROM "+colParticipantsTable+" WHERE "+colParticipantsTaskID+" = ?", id); err != nil {
+		if _, err := conn.ExecContext(context.Background(), "UPDATE "+colParticipantsTable+" SET deleted = 1 WHERE "+colParticipantsTaskID+" = ? AND deleted = 0", id); err != nil {
 			return fmt.Errorf("tasks: delete %d participants: %w", id, err)
 		}
 		deleted = true
@@ -582,7 +582,7 @@ func (r *TasksRepository) UpdateAtomic(id int64, in model.UpdateTaskInput) (mode
 			}
 			if target == 0 {
 				if current.ProjectID != nil {
-					if _, err := conn.ExecContext(context.Background(), "DELETE FROM project_tasks WHERE task_id = ?", id); err != nil {
+					if _, err := conn.ExecContext(context.Background(), "UPDATE project_tasks SET deleted = 1 WHERE task_id = ? AND deleted = 0", id); err != nil {
 						return fmt.Errorf("detach task %d from project: %w", id, err)
 					}
 					if err := touchProject(conn, *current.ProjectID); err != nil {
@@ -594,7 +594,7 @@ func (r *TasksRepository) UpdateAtomic(id int64, in model.UpdateTaskInput) (mode
 					return err
 				}
 				if current.ProjectID == nil || *current.ProjectID != target {
-					if _, err := conn.ExecContext(context.Background(), "DELETE FROM project_tasks WHERE task_id = ?", id); err != nil {
+					if _, err := conn.ExecContext(context.Background(), "UPDATE project_tasks SET deleted = 1 WHERE task_id = ? AND deleted = 0", id); err != nil {
 						return fmt.Errorf("unlink task %d from project: %w", id, err)
 					}
 					if _, err := conn.ExecContext(context.Background(), "INSERT INTO project_tasks (project_id, task_id) VALUES (?, ?)", target, id); err != nil {
@@ -645,7 +645,7 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 		var projectID sql.NullInt64
 		err := conn.QueryRowContext(context.Background(),
 			`SELECT t.is_checkbox, t.item_id, t.stockpile_id, t.item_count, typeof(t.item_count),
-				(SELECT pt.project_id FROM project_tasks pt WHERE pt.task_id = t.id ORDER BY pt.project_id LIMIT 1)
+				(SELECT pt.project_id FROM project_tasks pt WHERE pt.task_id = t.id AND pt.deleted = 0 ORDER BY pt.project_id LIMIT 1)
 			 FROM tasks t WHERE t.id = ? AND t.deleted = 0`,
 			id,
 		).Scan(&isCheckbox, &itemID, &stockpileID, &storedTaskCountRaw, &storedTaskCountType, &projectID)
@@ -676,7 +676,7 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 		}
 
 		var one int
-		err = conn.QueryRowContext(context.Background(), "SELECT 1 FROM stockpiles WHERE id = ?", stockpileID.Int64).Scan(&one)
+		err = conn.QueryRowContext(context.Background(), "SELECT 1 FROM stockpiles WHERE id = ? AND deleted = 0", stockpileID.Int64).Scan(&one)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("%w: stockpile %d", ErrNotFound, stockpileID.Int64)
@@ -696,7 +696,7 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 		var storedResourceRaw any
 		var storedResourceType string
 		err = conn.QueryRowContext(context.Background(),
-			"SELECT item_count, typeof(item_count) FROM stockpile_resources WHERE stockpile_id = ? AND item_id = ?",
+			"SELECT item_count, typeof(item_count) FROM stockpile_resources WHERE stockpile_id = ? AND item_id = ? AND deleted = 0",
 			stockpileID.Int64, trimmed,
 		).Scan(&storedResourceRaw, &storedResourceType)
 		switch {
@@ -718,7 +718,7 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 		if _, err := conn.ExecContext(context.Background(),
 			`INSERT INTO stockpile_resources (stockpile_id, item_id, item_count)
 			 VALUES (?, ?, ?)
-			 ON CONFLICT(stockpile_id, item_id) DO UPDATE
+			 ON CONFLICT(stockpile_id, item_id) WHERE deleted = 0 DO UPDATE
 			 SET item_count = excluded.item_count`,
 			stockpileID.Int64, trimmed, newResourceCount,
 		); err != nil {
@@ -726,7 +726,7 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 		}
 
 		now := time.Now().UTC().Format(time.RFC3339)
-		res, err := conn.ExecContext(context.Background(), "UPDATE stockpiles SET updated_at = ? WHERE id = ?", now, stockpileID.Int64)
+		res, err := conn.ExecContext(context.Background(), "UPDATE stockpiles SET updated_at = ? WHERE id = ? AND deleted = 0", now, stockpileID.Int64)
 		if err != nil {
 			return fmt.Errorf("tasks: deposit touch stockpile %d: %w", stockpileID.Int64, err)
 		}
@@ -776,9 +776,10 @@ func buildSelect(tail string) string {
 	base := "SELECT " + join(listColumns[:len(listColumns)-1]) +
 		", (SELECT pt." + colProjectID + " FROM project_tasks pt" +
 		" WHERE pt.task_id = tasks." + colID +
+		" AND pt.deleted = 0" +
 		" ORDER BY pt.project_id LIMIT 1) AS " + colProjectID +
 		", (SELECT s.name FROM stockpiles s" +
-		" WHERE s.id = tasks." + colStockpileID + ") AS " + colStockpileName +
+		" WHERE s.id = tasks." + colStockpileID + " AND s.deleted = 0) AS " + colStockpileName +
 		" FROM tasks"
 	if tail == "" {
 		return base

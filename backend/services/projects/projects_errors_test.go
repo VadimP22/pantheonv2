@@ -53,6 +53,10 @@ func (f *errorProjectsRepository) LinkTask(int64, int64) error {
 	return f.err
 }
 
+func (f *errorProjectsRepository) Delete(int64) (bool, error) {
+	return false, f.err
+}
+
 func newClosedService(t *testing.T) *ProjectsService {
 	t.Helper()
 	svc, db := newServiceWithDB(t)

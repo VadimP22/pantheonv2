@@ -265,7 +265,7 @@ func TestDeletePropagatesRepositoryError(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	if _, err := db.Exec(
-		"CREATE TRIGGER fail_announcement_delete BEFORE DELETE ON announcements BEGIN SELECT RAISE(ABORT, 'delete announcement trigger'); END",
+		"CREATE TRIGGER fail_announcement_delete BEFORE UPDATE OF deleted ON announcements BEGIN SELECT RAISE(ABORT, 'delete announcement trigger'); END",
 	); err != nil {
 		t.Fatalf("создать триггер: %v", err)
 	}

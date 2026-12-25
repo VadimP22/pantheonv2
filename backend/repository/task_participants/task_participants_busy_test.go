@@ -387,7 +387,7 @@ func runSoftDeleteCleanup(db *sql.DB, taskID int64) error {
 				return err
 			}
 			if _, err := conn.ExecContext(ctx,
-				"DELETE FROM task_participants WHERE task_id = ?", taskID,
+				"UPDATE task_participants SET deleted = 1 WHERE task_id = ? AND deleted = 0", taskID,
 			); err != nil {
 				return err
 			}

@@ -26,7 +26,7 @@ func TestCreateAtomicWithProject(t *testing.T) {
 
 		var links int
 		if err := db.QueryRow(
-			"SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND task_id = ?", projectID, id,
+			"SELECT COUNT(*) FROM project_tasks WHERE project_id = ? AND task_id = ? AND deleted = 0", projectID, id,
 		).Scan(&links); err != nil {
 			t.Fatalf("проверить связь: %v", err)
 		}
@@ -158,10 +158,10 @@ func TestDeleteAtomicCleanup(t *testing.T) {
 		t.Fatalf("deleted = %d, ожидается 1", deleted)
 	}
 	var links, participants int
-	if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&links); err != nil {
 		t.Fatalf("посчитать связи: %v", err)
 	}
-	if err := db.QueryRow("SELECT COUNT(*) FROM task_participants WHERE task_id = ?", taskID).Scan(&participants); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM task_participants WHERE task_id = ? AND deleted = 0", taskID).Scan(&participants); err != nil {
 		t.Fatalf("посчитать участников: %v", err)
 	}
 	if links != 0 || participants != 0 {
@@ -206,7 +206,7 @@ func TestDeleteAtomicRollbackOnParticipantError(t *testing.T) {
 		t.Fatalf("обновить updated_at: %v", err)
 	}
 	if _, err := db.Exec(
-		`CREATE TRIGGER fail_participant_delete BEFORE DELETE ON task_participants
+		`CREATE TRIGGER fail_participant_delete BEFORE UPDATE OF deleted ON task_participants
 		 BEGIN SELECT RAISE(ABORT, 'boom'); END`,
 	); err != nil {
 		t.Fatalf("создать триггер: %v", err)
@@ -225,10 +225,10 @@ func TestDeleteAtomicRollbackOnParticipantError(t *testing.T) {
 	if err := db.QueryRow("SELECT deleted FROM tasks WHERE id = ?", taskID).Scan(&deleted); err != nil {
 		t.Fatalf("прочитать deleted: %v", err)
 	}
-	if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&links); err != nil {
 		t.Fatalf("посчитать связи: %v", err)
 	}
-	if err := db.QueryRow("SELECT COUNT(*) FROM task_participants WHERE task_id = ?", taskID).Scan(&participants); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM task_participants WHERE task_id = ? AND deleted = 0", taskID).Scan(&participants); err != nil {
 		t.Fatalf("посчитать участников: %v", err)
 	}
 	if err := db.QueryRow("SELECT updated_at FROM projects WHERE id = ?", projectID).Scan(&updatedAt); err != nil {
@@ -500,7 +500,7 @@ func TestUpdateAtomicProjectSemantics(t *testing.T) {
 			t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, projectID)
 		}
 		var links int
-		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND project_id = ?", taskID, projectID).Scan(&links); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND project_id = ? AND deleted = 0", taskID, projectID).Scan(&links); err != nil {
 			t.Fatalf("посчитать связи: %v", err)
 		}
 		if links != 1 {
@@ -533,7 +533,7 @@ func TestUpdateAtomicProjectSemantics(t *testing.T) {
 			t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, projectID)
 		}
 		var links int
-		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND project_id = ?", taskID, projectID).Scan(&links); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND project_id = ? AND deleted = 0", taskID, projectID).Scan(&links); err != nil {
 			t.Fatalf("посчитать связи: %v", err)
 		}
 		if links != 1 {
@@ -571,14 +571,14 @@ func TestUpdateAtomicProjectSemantics(t *testing.T) {
 			t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, newProject)
 		}
 		var links int
-		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&links); err != nil {
 			t.Fatalf("посчитать связи: %v", err)
 		}
 		if links != 1 {
 			t.Fatalf("связей = %d, ожидается 1", links)
 		}
 		var linkProject int64
-		if err := db.QueryRow("SELECT project_id FROM project_tasks WHERE task_id = ?", taskID).Scan(&linkProject); err != nil {
+		if err := db.QueryRow("SELECT project_id FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&linkProject); err != nil {
 			t.Fatalf("прочитать проект связи: %v", err)
 		}
 		if linkProject != newProject {
@@ -620,7 +620,7 @@ func TestUpdateAtomicProjectSemantics(t *testing.T) {
 			t.Fatalf("Name = %q, ожидается исходное", got.Name)
 		}
 		var links int
-		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&links); err != nil {
 			t.Fatalf("посчитать связи: %v", err)
 		}
 		if links != 0 {
@@ -669,7 +669,7 @@ func TestUpdateAtomicProjectSemantics(t *testing.T) {
 			t.Fatalf("ProjectID = %v, ожидается %d", got.ProjectID, projectID)
 		}
 		var links int
-		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&links); err != nil {
 			t.Fatalf("посчитать связи: %v", err)
 		}
 		if links != 1 {
@@ -703,7 +703,7 @@ func TestUpdateAtomicProjectSemantics(t *testing.T) {
 			t.Fatalf("Name = %q, ожидается t", name)
 		}
 		var links int
-		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&links); err != nil {
 			t.Fatalf("посчитать связи: %v", err)
 		}
 		if links != 0 {
@@ -730,7 +730,7 @@ func TestUpdateAtomicProjectSemantics(t *testing.T) {
 			t.Fatalf("Name = %q, ожидается t", name)
 		}
 		var links int
-		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ?", taskID).Scan(&links); err != nil {
+		if err := db.QueryRow("SELECT COUNT(*) FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&links); err != nil {
 			t.Fatalf("посчитать связи: %v", err)
 		}
 		if links != 0 {
@@ -770,7 +770,7 @@ func TestUpdateAtomicProjectSemantics(t *testing.T) {
 			t.Fatalf("Name = %q, ожидается t", name)
 		}
 		var linkProject int64
-		if err := db.QueryRow("SELECT project_id FROM project_tasks WHERE task_id = ?", taskID).Scan(&linkProject); err != nil {
+		if err := db.QueryRow("SELECT project_id FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&linkProject); err != nil {
 			t.Fatalf("прочитать связь: %v", err)
 		}
 		if linkProject != oldProject {
@@ -816,7 +816,7 @@ func TestUpdateAtomicProjectSemantics(t *testing.T) {
 			t.Fatalf("Name = %q, ожидается t", name)
 		}
 		var linkProject int64
-		if err := db.QueryRow("SELECT project_id FROM project_tasks WHERE task_id = ?", taskID).Scan(&linkProject); err != nil {
+		if err := db.QueryRow("SELECT project_id FROM project_tasks WHERE task_id = ? AND deleted = 0", taskID).Scan(&linkProject); err != nil {
 			t.Fatalf("прочитать связь: %v", err)
 		}
 		if linkProject != oldProject {

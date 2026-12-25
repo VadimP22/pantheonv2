@@ -17,6 +17,7 @@ const (
 	projectsGetPattern          = "GET /api/projects/{id}"
 	projectsUpdatePattern       = "PUT /api/projects/{id}"
 	projectsReplaceTasksPattern = "PUT /api/projects/{id}/tasks"
+	projectsDeletePattern       = "DELETE /api/projects/{id}"
 
 	projectsNotFoundMessage     = "проект не найден"
 	projectsInvalidInputMessage = "некорректные данные проекта"
@@ -32,6 +33,7 @@ type projectsService interface {
 	CreateWithVersion(in model.CreateProjectInput) (model.Project, string, error)
 	GetByIDWithVersion(id int64) (model.Project, string, error)
 	Save(id int64, fields model.UpdateProjectInput, taskIDs *[]int64, expectedVersion *string) (model.Project, string, error)
+	Delete(id int64) error
 }
 
 type ProjectsController struct {
@@ -48,6 +50,7 @@ func (c *ProjectsController) Register(mux *http.ServeMux) {
 	mux.HandleFunc(projectsGetPattern, c.handleGetByID)
 	mux.HandleFunc(projectsUpdatePattern, c.handleUpdate)
 	mux.HandleFunc(projectsReplaceTasksPattern, c.handleReplaceTasks)
+	mux.HandleFunc(projectsDeletePattern, c.handleDelete)
 }
 
 func (c *ProjectsController) handleList(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +141,19 @@ func (c *ProjectsController) handleReplaceTasks(w http.ResponseWriter, r *http.R
 		return
 	}
 	lib.WriteJSON(w, http.StatusOK, toDTOWithVersion(m, version))
+}
+
+func (c *ProjectsController) handleDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := lib.ParseID(r, "id")
+	if err != nil {
+		lib.WriteError(w, http.StatusBadRequest, errors.New(projectsInvalidIDMessage))
+		return
+	}
+	if err := c.svc.Delete(id); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func writeServiceError(w http.ResponseWriter, err error) {

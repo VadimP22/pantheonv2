@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { deleteTask } from '../../../shared/api/tasks.ts'
-import { projectKeys, taskKeys } from '../../../shared/api/keys.ts'
+import { globalSearchKeys, projectKeys, taskKeys } from '../../../shared/api/keys.ts'
 
 export function useDeleteTask() {
   const queryClient = useQueryClient()
@@ -16,6 +16,7 @@ export function useDeleteTask() {
       void queryClient.invalidateQueries({ queryKey: projectKeys.details() })
       void queryClient.invalidateQueries({ queryKey: projectKeys.taskLink() })
       void queryClient.invalidateQueries({ queryKey: projectKeys.editPage() })
+      void queryClient.invalidateQueries({ queryKey: globalSearchKeys.all })
     },
   })
 }

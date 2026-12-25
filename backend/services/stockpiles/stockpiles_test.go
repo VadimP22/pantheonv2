@@ -300,11 +300,25 @@ func TestDeleteWithTaskReferences(t *testing.T) {
 				t.Fatalf("после Delete GetByID: ожидалась ErrNotFound, получено %v", err)
 			}
 			var resources int
-			if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", created.ID).Scan(&resources); err != nil {
+			if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ? AND deleted = 1", created.ID).Scan(&resources); err != nil {
 				t.Fatalf("посчитать ресурсы: %v", err)
 			}
-			if resources != 0 {
-				t.Fatalf("ресурсов = %d, ожидается 0", resources)
+			if resources != 1 {
+				t.Fatalf("удалённых ресурсов = %d, ожидается 1", resources)
+			}
+			var activeResources int
+			if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ? AND deleted = 0", created.ID).Scan(&activeResources); err != nil {
+				t.Fatalf("посчитать активные ресурсы: %v", err)
+			}
+			if activeResources != 0 {
+				t.Fatalf("активных ресурсов = %d, ожидается 0", activeResources)
+			}
+			var stockpileDeleted int
+			if err := db.QueryRow("SELECT deleted FROM stockpiles WHERE id = ?", created.ID).Scan(&stockpileDeleted); err != nil {
+				t.Fatalf("прочитать deleted склада: %v", err)
+			}
+			if stockpileDeleted != 1 {
+				t.Fatalf("deleted склада = %d, ожидается 1", stockpileDeleted)
 			}
 			var stockpileID sql.NullInt64
 			if err := db.QueryRow("SELECT stockpile_id FROM tasks WHERE id = ?", taskID).Scan(&stockpileID); err != nil {
