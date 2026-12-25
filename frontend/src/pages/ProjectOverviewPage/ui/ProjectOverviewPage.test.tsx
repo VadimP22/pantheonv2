@@ -104,6 +104,7 @@ describe('ProjectOverviewPage edit navigation', () => {
 
     expect(await screen.findByText('Проект не найден.')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('projects:')
+    expect(screen.getByRole('button', { name: 'Редактировать' })).toBeDisabled()
     expect(
       screen.queryByRole('complementary', { name: 'Сведения о проекте' }),
     ).not.toBeInTheDocument()
@@ -119,6 +120,7 @@ describe('ProjectOverviewPage edit navigation', () => {
       ),
     ).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('boom')
+    expect(screen.getByRole('button', { name: 'Редактировать' })).toBeDisabled()
     expect(
       screen.queryByRole('complementary', { name: 'Сведения о проекте' }),
     ).not.toBeInTheDocument()
@@ -129,9 +131,34 @@ describe('ProjectOverviewPage edit navigation', () => {
 
     expect(screen.getByText('Некорректный идентификатор проекта.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Редактировать' })).toBeDisabled()
+    expect(getProjectMock).not.toHaveBeenCalled()
+    expect(listTasksMock).not.toHaveBeenCalled()
     expect(
       screen.queryByRole('complementary', { name: 'Сведения о проекте' }),
     ).not.toBeInTheDocument()
+  })
+
+  for (const rawId of ['042', '999999999999999999999']) {
+    it(`disables edit navigation without loading for non-canonical id ${rawId}`, () => {
+      renderOverview(`/projects/${rawId}`)
+
+      expect(screen.getByText('Некорректный идентификатор проекта.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Редактировать' })).toBeDisabled()
+      expect(getProjectMock).not.toHaveBeenCalled()
+      expect(listTasksMock).not.toHaveBeenCalled()
+      expect(
+        screen.queryByRole('complementary', { name: 'Сведения о проекте' }),
+      ).not.toBeInTheDocument()
+    })
+  }
+
+  it('disables edit navigation while the project is loading', () => {
+    getProjectMock.mockImplementation(() => new Promise<ProjectDTO>(() => {}))
+    renderOverview('/projects/42')
+
+    expect(screen.getByText('Загрузка данных проекта…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Редактировать' })).toBeDisabled()
+    expect(getProjectMock).toHaveBeenCalledWith(42)
   })
 
   it('показывает единственную вкладку и не перерисовывает страницу при клике по ней', async () => {

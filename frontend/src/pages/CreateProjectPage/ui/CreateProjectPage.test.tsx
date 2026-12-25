@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 
-import { act } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import '@testing-library/jest-dom/vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDTO } from '../../../shared/generated/dto.ts'
 import { createProject } from '../../../shared/api/projects.ts'
 import { getItemCompletions } from '../../../shared/api/itemCompletions.ts'
+import { ApiError } from '../../../shared/api/http.ts'
 import CreateProjectPage from './CreateProjectPage.tsx'
-
-;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 vi.mock('../../../shared/api/projects.ts', () => ({
   createProject: vi.fn(),
@@ -25,7 +25,7 @@ const getItemCompletionsMock = vi.mocked(getItemCompletions)
 
 function makeProject(overrides: Partial<ProjectDTO> = {}): ProjectDTO {
   return {
-    id: 1,
+    id: 7,
     name: 'Проект',
     description: '',
     icon_id: 'minecraft:iron',
@@ -44,135 +44,83 @@ function LocationProbe() {
 }
 
 function renderPage() {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/projects/create']}>
-          <Routes>
-            <Route path="/projects/create" element={<CreateProjectPage />} />
-            <Route path="/projects" element={<span>Список проектов</span>} />
-          </Routes>
-          <LocationProbe />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
-  })
-
-  return { container, root, queryClient }
-}
-
-function setInputValue(input: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-  setter?.call(input, value)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-}
-
-function getButtonByText(container: HTMLElement, text: string) {
-  return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-    (button) => button.textContent?.trim() === text,
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={['/projects/create']}>
+        <Routes>
+          <Route path="/projects/create" element={<CreateProjectPage />} />
+          <Route path="/projects/:id" element={<span>Обзор проекта</span>} />
+          <Route path="/projects" element={<span>Список проектов</span>} />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
   )
 }
 
+type User = ReturnType<typeof userEvent.setup>
+
 async function selectItem(
-  container: HTMLElement,
-  input: HTMLInputElement,
+  user: User,
+  input: HTMLElement,
   query: string,
   itemText: string,
 ) {
-  act(() => {
-    setInputValue(input, query)
-  })
-  const option = await vi.waitFor(
-    () => {
-      const found = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find(
-        (candidate) => candidate.textContent?.trim() === itemText,
-      )
-      if (found == null) throw new Error(`Не найден вариант ${itemText}`)
-      return found
-    },
-    { timeout: 2000 },
-  )
-  act(() => {
-    option.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
-  })
+  await user.clear(input)
+  await user.type(input, query)
+  const option = await screen.findByRole('option', { name: itemText }, { timeout: 2000 })
+  fireEvent.pointerDown(option)
 }
 
-let mountedRoot: Root | undefined
-let mountedContainer: HTMLDivElement | undefined
+async function fillValidForm(user: User) {
+  await user.type(screen.getByLabelText('Название проекта'), '  Проект  ')
+  await user.type(screen.getByLabelText('Описание'), '  Описание  ')
+  getItemCompletionsMock.mockResolvedValueOnce({
+    items: ['minecraft:iron'],
+    count: 1,
+  })
+  await selectItem(user, screen.getByLabelText('Иконка'), 'iron', 'minecraft:iron')
+}
 
 beforeEach(() => {
   createProjectMock.mockResolvedValue(makeProject())
   getItemCompletionsMock.mockResolvedValue({ items: [], count: 0 })
 })
 
-afterEach(() => {
-  if (mountedRoot != null) {
-    act(() => {
-      mountedRoot?.unmount()
-    })
-  }
-  mountedContainer?.remove()
-  mountedRoot = undefined
-  mountedContainer = undefined
-})
+afterEach(cleanup)
 
 describe('CreateProjectPage', () => {
-  it('не создаёт проект без иконки', () => {
+  it('does not create a project without an icon and shows an inline error', async () => {
     const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => undefined)
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+    const user = userEvent.setup()
+    renderPage()
 
-    const nameInput = rendered.container.querySelector<HTMLInputElement>('input[placeholder="Название"]')
-    if (nameInput == null) throw new Error('Не найдено поле названия')
-    act(() => {
-      setInputValue(nameInput, 'Проект')
-    })
-    act(() => {
-      getButtonByText(rendered.container, 'Создать')?.click()
-    })
+    expect(screen.getByLabelText('Описание')).toBeInTheDocument()
+    expect(screen.getByLabelText('Приоритет')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Название проекта'), 'Проект')
+    await user.click(screen.getByRole('button', { name: 'Создать' }))
 
-    expect(alertMock).toHaveBeenCalledWith('Укажите иконку')
+    const error = screen.getByRole('alert')
+    expect(error).toHaveTextContent('Укажите иконку')
+    const iconInput = screen.getByLabelText('Иконка')
+    expect(iconInput).toHaveAttribute('aria-invalid', 'true')
+    expect(iconInput).toHaveAttribute('aria-describedby', error.id)
+    expect(iconInput).toHaveFocus()
+    expect(alertMock).not.toHaveBeenCalled()
     expect(createProjectMock).not.toHaveBeenCalled()
   })
 
-  it('создаёт проект с выбранной иконкой', async () => {
-    getItemCompletionsMock.mockResolvedValueOnce({
-      items: ['minecraft:iron'],
-      count: 1,
-    })
-    const rendered = renderPage()
-    mountedRoot = rendered.root
-    mountedContainer = rendered.container
+  it('creates a project with the selected icon and navigates to its overview', async () => {
+    const user = userEvent.setup()
+    renderPage()
 
-    const nameInput = rendered.container.querySelector<HTMLInputElement>('input[placeholder="Название"]')
-    const descriptionInput = rendered.container.querySelector<HTMLInputElement>(
-      'input[placeholder="Описание"]',
-    )
-    const iconInput = rendered.container.querySelector<HTMLInputElement>(
-      'input[placeholder="minecraft:iron"]',
-    )
-    if (nameInput == null || descriptionInput == null || iconInput == null) {
-      throw new Error('Не найдены поля формы проекта')
-    }
-    act(() => {
-      setInputValue(nameInput, '  Проект  ')
-      setInputValue(descriptionInput, '  Описание  ')
-    })
-    await selectItem(rendered.container, iconInput, 'iron', 'minecraft:iron')
+    await fillValidForm(user)
+    await user.click(screen.getByRole('button', { name: 'Создать' }))
 
-    act(() => {
-      getButtonByText(rendered.container, 'Создать')?.click()
-    })
-
-    await vi.waitFor(
+    await waitFor(
       () => {
         expect(createProjectMock).toHaveBeenCalledWith({
           name: 'Проект',
@@ -183,5 +131,95 @@ describe('CreateProjectPage', () => {
       },
       { timeout: 2000 },
     )
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/7')
+      },
+      { timeout: 2000 },
+    )
+    expect(await screen.findByText('Обзор проекта')).toBeInTheDocument()
+  })
+
+  it('shows an inline error and focuses the name field when the name is empty', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    const nameInput = screen.getByLabelText('Название проекта')
+    await user.type(nameInput, '   ')
+    await user.click(screen.getByRole('button', { name: 'Создать' }))
+
+    const error = screen.getByText('Название проекта не может быть пустым')
+    expect(error).toHaveAttribute('role', 'alert')
+    expect(nameInput).toHaveAttribute('aria-invalid', 'true')
+    expect(nameInput).toHaveAttribute('aria-describedby', error.id)
+    expect(nameInput).toHaveFocus()
+    expect(createProjectMock).not.toHaveBeenCalled()
+  })
+
+  it('clears the icon error and aria attributes after selecting an icon', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.type(screen.getByLabelText('Название проекта'), 'Проект')
+    await user.click(screen.getByRole('button', { name: 'Создать' }))
+
+    const iconInput = screen.getByLabelText('Иконка')
+    expect(screen.getByRole('alert')).toHaveTextContent('Укажите иконку')
+    getItemCompletionsMock.mockResolvedValueOnce({
+      items: ['minecraft:iron'],
+      count: 1,
+    })
+    await selectItem(user, iconInput, 'iron', 'minecraft:iron')
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(iconInput).not.toHaveAttribute('aria-invalid')
+    expect(iconInput).not.toHaveAttribute('aria-describedby')
+    expect(iconInput).toHaveValue('minecraft:iron')
+  })
+
+  it('shows a human-readable error for a 400 create response without raw details', async () => {
+    createProjectMock.mockRejectedValueOnce(new ApiError('projects: invalid input', 400))
+    const user = userEvent.setup()
+    renderPage()
+
+    await fillValidForm(user)
+    await user.click(screen.getByRole('button', { name: 'Создать' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Не удалось создать проект: проверьте введённые данные.',
+    )
+    expect(document.body).not.toHaveTextContent('projects:')
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/create')
+  })
+
+  it('shows a generic create error without raw details', async () => {
+    createProjectMock.mockRejectedValueOnce(new Error('boom'))
+    const user = userEvent.setup()
+    renderPage()
+
+    await fillValidForm(user)
+    await user.click(screen.getByRole('button', { name: 'Создать' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Не удалось создать проект. Попробуйте ещё раз.',
+    )
+    expect(document.body).not.toHaveTextContent('boom')
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/create')
+  })
+
+  it('falls back to the projects list when the created id is invalid', async () => {
+    createProjectMock.mockResolvedValueOnce(makeProject({ id: 0 }))
+    const user = userEvent.setup()
+    renderPage()
+
+    await fillValidForm(user)
+    await user.click(screen.getByRole('button', { name: 'Создать' }))
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('pathname')).toHaveTextContent('/projects')
+      },
+      { timeout: 2000 },
+    )
+    expect(await screen.findByText('Список проектов')).toBeInTheDocument()
   })
 })

@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { fetchAllTasks } from '../../../shared/api/taskPages.ts'
+import { isValidProjectId } from '../../../features/Project/lib/projectId.ts'
 
 export const editProjectTasksKey = (projectId: number) =>
   ['tasks', 'editProject', projectId, 'allPages'] as const
 
 export function useProjectTasks(projectId: number, enabled: boolean) {
-  const active = Number.isFinite(projectId) && projectId > 0 && enabled
+  const active = isValidProjectId(projectId) && enabled
   const query = useQuery({
     queryKey: editProjectTasksKey(projectId),
     queryFn: () => fetchAllTasks(),

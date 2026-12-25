@@ -6,18 +6,22 @@
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(3, 360px);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 16px;
 }
 
-@media (max-width: 1200px) {
-  .grid {
-    grid-template-columns: repeat(2, 280px);
-  }
+.loading {
+  text-align: center;
 }
 
-.loading,
-.error,
+.errorState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
 .empty {
   grid-column: 1 / -1;
   text-align: center;

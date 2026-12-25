@@ -130,10 +130,9 @@ function getTaskRowAction(
   taskName: string,
   actionText: 'Привязать' | 'Отвязать',
 ) {
-  const name = screen.queryByText(taskName)
-  const row = name?.parentElement
-  if (row == null) return null
-  return within(row).queryByRole('button', { name: actionText })
+  return screen.queryByRole('button', {
+    name: `${actionText} задачу «${taskName}»`,
+  })
 }
 
 function getPrioritySelect() {
@@ -734,63 +733,82 @@ describe('EditProjectPage', () => {
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
   })
 
-  it('alerts and does not send requests when the name is empty', async () => {
+  it('shows an inline error, focuses the name field and does not send requests when the name is empty', async () => {
     const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => undefined)
     const user = userEvent.setup()
     renderPage()
     await screen.findByPlaceholderText('Название')
 
-    const nameInput = screen.getByPlaceholderText('Название')
+    const nameInput = screen.getByLabelText('Название проекта')
     await user.clear(nameInput)
     await user.type(nameInput, '   ')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    expect(alertMock).toHaveBeenCalledWith('Название проекта не может быть пустым')
+    const error = screen.getByRole('alert')
+    expect(error).toHaveTextContent('Название проекта не может быть пустым')
+    expect(nameInput).toHaveAttribute('aria-invalid', 'true')
+    expect(nameInput).toHaveAttribute('aria-describedby', error.id)
+    expect(nameInput).toHaveFocus()
+    expect(alertMock).not.toHaveBeenCalled()
     expect(updateProjectMock).not.toHaveBeenCalled()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
     expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42/edit')
   })
 
-  it('alerts and does not send requests when the icon is empty', async () => {
+  it('shows an inline error, focuses the icon field and does not send requests when the icon is empty', async () => {
     getProjectMock.mockResolvedValue(makeProject({ icon_id: '' }))
     const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => undefined)
     const user = userEvent.setup()
     renderPage()
     await screen.findByPlaceholderText('Название')
 
-    expect(screen.getByPlaceholderText('minecraft:iron')).toHaveValue('')
+    const iconInput = screen.getByLabelText('Иконка')
+    expect(iconInput).toHaveValue('')
     await user.click(screen.getByRole('button', { name: 'Сохранить' }))
 
-    expect(alertMock).toHaveBeenCalledWith('Укажите иконку')
+    const error = await screen.findByRole('alert')
+    expect(error).toHaveTextContent('Укажите иконку')
+    expect(iconInput).toHaveAttribute('aria-invalid', 'true')
+    expect(iconInput).toHaveAttribute('aria-describedby', error.id)
+    expect(iconInput).toHaveFocus()
+    expect(alertMock).not.toHaveBeenCalled()
     expect(updateProjectMock).not.toHaveBeenCalled()
     expect(replaceProjectTasksMock).not.toHaveBeenCalled()
     expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42/edit')
   })
 
-  it('shows invalid id state without loading anything', async () => {
-    const user = userEvent.setup()
-    renderPage('/projects/abc/edit')
+  for (const rawId of ['abc', '042', '999999999999999999999']) {
+    it(`shows invalid id state without loading anything for ${rawId}`, async () => {
+      const user = userEvent.setup()
+      renderPage(`/projects/${rawId}/edit`)
 
-    expect(screen.getByText('Некорректный идентификатор проекта.')).toBeInTheDocument()
-    expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
-    expect(getProjectMock).not.toHaveBeenCalled()
-    expect(listTasksMock).not.toHaveBeenCalled()
+      expect(screen.getByText('Некорректный идентификатор проекта.')).toBeInTheDocument()
+      expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
+      expect(getProjectMock).not.toHaveBeenCalled()
+      expect(listTasksMock).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole('button', { name: 'Отмена' }))
-    await waitFor(() => {
-      expect(screen.getByTestId('pathname')).toHaveTextContent('/projects')
+      await user.click(screen.getByRole('button', { name: 'Отмена' }))
+      await waitFor(() => {
+        expect(screen.getByTestId('pathname')).toHaveTextContent('/projects')
+      })
     })
-  })
+  }
 
-  it('shows project not found error and disables saving', async () => {
+  it('shows project not found error, hides the form, disables saving and cancels to the projects list', async () => {
     getProjectMock.mockRejectedValue(new Error('projects: not found'))
+    const user = userEvent.setup()
     renderPage()
 
     expect(await screen.findByText('Проект не найден.')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('projects:')
     expect(screen.queryByPlaceholderText('Название')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Сохранить' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Отмена' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/projects')
+    })
   })
 
   it('shows a generic project loading error without raw details', async () => {
@@ -854,5 +872,90 @@ describe('EditProjectPage', () => {
       },
       { timeout: 2000 },
     )
+  })
+
+  it('associates visible labels with every form field and task search', async () => {
+    renderPage()
+    await screen.findByLabelText('Название проекта')
+
+    expect(screen.getByLabelText('Название проекта')).toHaveValue('Северный аванпост')
+    expect(screen.getByLabelText('Описание')).toHaveValue('Поселение у горы')
+    expect(screen.getByLabelText('Иконка')).toHaveValue('minecraft:chest')
+    expect(screen.getByLabelText('Приоритет')).toHaveValue('2')
+    expect(screen.getByLabelText('Поиск по задачам')).toHaveValue('')
+  })
+
+  it('shows an inline priority error and focuses the select for an invalid priority', async () => {
+    getProjectMock.mockResolvedValue(makeProject({ priority: 0 }))
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByLabelText('Название проекта')
+
+    const prioritySelect = screen.getByLabelText('Приоритет')
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+
+    const error = screen.getByRole('alert')
+    expect(error).toHaveTextContent('Выберите приоритет')
+    expect(prioritySelect).toHaveAttribute('aria-invalid', 'true')
+    expect(prioritySelect).toHaveAttribute('aria-describedby', error.id)
+    expect(prioritySelect).toHaveFocus()
+    expect(updateProjectMock).not.toHaveBeenCalled()
+  })
+
+  it('clears the icon error and aria attributes after selecting an icon', async () => {
+    getProjectMock.mockResolvedValue(makeProject({ icon_id: '' }))
+    getItemCompletionsMock.mockResolvedValueOnce({
+      items: ['minecraft:diamond'],
+      count: 1,
+    })
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByLabelText('Название проекта')
+
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Укажите иконку')
+    const iconInput = screen.getByLabelText('Иконка')
+    await selectItem(user, iconInput, 'diamond', 'minecraft:diamond')
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(iconInput).not.toHaveAttribute('aria-invalid')
+    expect(iconInput).not.toHaveAttribute('aria-describedby')
+    expect(iconInput).toHaveValue('minecraft:diamond')
+  })
+
+  it('gives task action buttons unique accessible names with task context', async () => {
+    renderPage()
+    await screen.findByLabelText('Название проекта')
+
+    const unbindButton = screen.getByRole('button', {
+      name: 'Отвязать задачу «Собрать дерево»',
+    })
+    const bindFreeButton = screen.getByRole('button', {
+      name: 'Привязать задачу «Добыть камень»',
+    })
+    const bindAnotherButton = screen.getByRole('button', {
+      name: 'Привязать задачу «Найти железо»',
+    })
+
+    expect(unbindButton).toHaveTextContent('Отвязать')
+    expect(bindFreeButton).toHaveTextContent('Привязать')
+    expect(bindAnotherButton).toHaveTextContent('Привязать')
+  })
+
+  it('does not refetch project or tasks after saving before navigation', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByLabelText('Название проекта')
+    expect(getProjectMock).toHaveBeenCalledTimes(1)
+    expect(listTasksMock).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname')).toHaveTextContent('/projects/42')
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(getProjectMock).toHaveBeenCalledTimes(1)
+    expect(listTasksMock).toHaveBeenCalledTimes(1)
   })
 })

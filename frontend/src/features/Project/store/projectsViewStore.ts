@@ -5,6 +5,7 @@ interface ProjectsViewState {
   page: number
   setQuery: (value: string) => void
   setPage: (page: number) => void
+  syncView: (query: string, page: number) => void
 }
 
 export const useProjectsViewStore = create<ProjectsViewState>((set, get) => ({
@@ -19,5 +20,12 @@ export const useProjectsViewStore = create<ProjectsViewState>((set, get) => ({
   setPage: (page) => {
     if (get().page === page) return
     set({ page })
+  },
+  syncView: (query, page) => {
+    const nextQuery = query.trim()
+    const nextPage = Number.isSafeInteger(page) && page > 0 ? page : 1
+    const state = get()
+    if (state.query === nextQuery && state.page === nextPage) return
+    set({ query: nextQuery, page: nextPage })
   },
 }))
