@@ -19,7 +19,11 @@ export function AppOverflowTitle({ level, className, children }: AppOverflowTitl
       : undefined
 
   return (
-    <div ref={ref} className={wrapperClassName} title={overflowing && label ? label : undefined}>
+    <div
+      ref={ref}
+      className={wrapperClassName}
+      title={overflowing && label != null && label.trim() !== '' ? label : undefined}
+    >
       <AppTitle level={level} className={titleClassName}>
         {children}
       </AppTitle>

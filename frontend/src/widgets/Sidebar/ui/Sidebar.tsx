@@ -27,16 +27,25 @@ function getActiveSection(pathname: string): SidebarSection | null {
   const lower = pathname.toLowerCase()
   const normalized = lower.length > 1 ? lower.replace(/\/+$/, '') : lower
   if (normalized === '' || normalized === '/') return 'overview'
-  const segments = normalized.split('/').filter((part) => part !== '')
-  const [first, second, third] = segments
+  const segments = normalized.split('/').slice(1)
+  const [first, second, third, fourth] = segments
+  const hasSecond = second !== undefined && second !== ''
   if (first === 'projects') {
-    if (segments.length === 1 || segments.length === 2) return 'projects'
-    if (segments.length === 3 && third === 'edit') return 'projects'
+    if (segments.length === 1) return 'projects'
+    if (segments.length === 2 && hasSecond) return 'projects'
+    if (segments.length === 3 && hasSecond && third === 'edit') return 'projects'
     return null
   }
   if (first === 'tasks') {
-    if (segments.length === 1 || segments.length === 2) return 'tasks'
-    if (segments.length === 3 && (third === 'edit' || third === 'deposit')) return 'tasks'
+    if (segments.length === 1) return 'tasks'
+    if (segments.length === 2 && hasSecond) return 'tasks'
+    if (
+      segments.length === 3 &&
+      hasSecond &&
+      (third === 'edit' || third === 'deposit')
+    ) {
+      return 'tasks'
+    }
     return null
   }
   if (first === 'announcements') {
@@ -45,9 +54,20 @@ function getActiveSection(pathname: string): SidebarSection | null {
     return null
   }
   if (first === 'stockpiles') {
-    if (segments.length === 1 || segments.length === 2) return 'stockpiles'
-    if (segments.length === 3 && third === 'deposit') return 'stockpiles'
-    if (segments.length === 4 && third === 'deposit') return 'stockpiles'
+    if (segments.length === 1) return 'stockpiles'
+    if (segments.length === 2 && hasSecond) return 'stockpiles'
+    if (segments.length === 3 && hasSecond && third === 'deposit') {
+      return 'stockpiles'
+    }
+    if (
+      segments.length === 4 &&
+      hasSecond &&
+      third === 'deposit' &&
+      fourth !== undefined &&
+      fourth !== ''
+    ) {
+      return 'stockpiles'
+    }
     return null
   }
   return null

@@ -92,4 +92,21 @@ describe('AppOverflowTitle', () => {
 
     expect(wrapper).not.toHaveAttribute('title')
   })
+
+  it('не выставляет title при переполнении для строки из пробелов', () => {
+    render(<AppOverflowTitle>{'   '}</AppOverflowTitle>)
+    const wrapper = screen.getByRole('heading').parentElement
+    if (wrapper == null) throw new Error('Не найдена обёртка заголовка')
+    let scrollWidth = 100
+    defineElementWidths(wrapper, () => scrollWidth, 100)
+
+    const observer = observers[0]
+    if (observer == null) throw new Error('Не создан ResizeObserver')
+    scrollWidth = 200
+    act(() => {
+      observer.callback([], observer)
+    })
+
+    expect(wrapper).not.toHaveAttribute('title')
+  })
 })

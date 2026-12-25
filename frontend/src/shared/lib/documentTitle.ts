@@ -7,8 +7,9 @@ export function formatDocumentTitle(title: string): string {
 }
 
 function normalizePathname(pathname: string): string {
-  if (pathname.length <= 1) return pathname || '/'
-  const trimmed = pathname.replace(/\/+$/, '')
+  const lower = pathname.toLowerCase()
+  if (lower.length <= 1) return lower || '/'
+  const trimmed = lower.replace(/\/+$/, '')
   return trimmed || '/'
 }
 

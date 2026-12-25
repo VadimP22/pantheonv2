@@ -327,7 +327,7 @@ describe('ItemPicker', () => {
     const input = screen.getByRole('combobox')
     await user.type(input, 'st')
     await advanceItemPickerDebounce()
-    const staleOption = await screen.findByRole('option', { name: 'minecraft:stick' })
+    await screen.findByRole('option', { name: 'minecraft:stick' })
     expect(input).toHaveAttribute('aria-controls')
 
     await user.type(input, 'o')
@@ -340,8 +340,6 @@ describe('ItemPicker', () => {
     expect(input).not.toHaveAttribute('aria-controls')
 
     await user.keyboard('{ArrowDown}{Enter}')
-    expect(onChange).not.toHaveBeenCalled()
-    fireEvent.pointerDown(staleOption)
     expect(onChange).not.toHaveBeenCalled()
 
     await act(async () => {
@@ -356,6 +354,95 @@ describe('ItemPicker', () => {
     expect(input).toHaveAttribute('aria-controls', screen.getByRole('listbox').id)
     await user.keyboard('{ArrowDown}{Enter}')
     expect(onChange).toHaveBeenCalledWith('minecraft:stone')
+  })
+
+  it('не выбирает предыдущие опции в окне до срабатывания debounce', async () => {
+    getItemCompletionsMock
+      .mockResolvedValueOnce({ items: ['minecraft:stick'], count: 1 })
+      .mockResolvedValueOnce({ items: ['minecraft:stone'], count: 1 })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { onChange } = renderItemPicker()
+    const input = screen.getByRole('combobox')
+    await user.type(input, 'st')
+    await advanceItemPickerDebounce()
+    await screen.findByRole('option', { name: 'minecraft:stick' })
+
+    fireEvent.change(input, { target: { value: 'sto' } })
+
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    expect(screen.getByText('Поиск…')).toBeInTheDocument()
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+    expect(input).not.toHaveAttribute('aria-controls')
+    expect(input).not.toHaveAttribute('aria-activedescendant')
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onChange).not.toHaveBeenCalled()
+
+    await advanceItemPickerDebounce()
+    const freshOption = await screen.findByRole('option', { name: 'minecraft:stone' })
+    expect(freshOption).toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onChange).toHaveBeenCalledWith('minecraft:stone')
+  })
+
+  it('на blur с внешним неизвестным value показывает invalid и вызывает onChange(null)', async () => {
+    getItemCompletionsMock.mockResolvedValue({ items: ['minecraft:stick'], count: 1 })
+    const onChange = vi.fn()
+    renderItemPicker(onChange, 'minecraft:unknown')
+    const input = screen.getByRole('combobox')
+    fireEvent.blur(input)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(onChange).toHaveBeenCalledWith(null)
+    expect(input).toHaveValue('minecraft:unknown')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('на blur с внешним известным value остаётся валидным после подтверждения completions', async () => {
+    getItemCompletionsMock.mockResolvedValue({ items: ['minecraft:chest'], count: 1 })
+    const onChange = vi.fn()
+    renderItemPicker(onChange, 'minecraft:chest')
+    const input = screen.getByRole('combobox')
+    fireEvent.blur(input)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(onChange).not.toHaveBeenCalledWith(null)
+    expect(input).toHaveValue('minecraft:chest')
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('остаётся валидным при немедленном blur сразу после выбора опции', async () => {
+    getItemCompletionsMock.mockResolvedValue({ items: ['minecraft:stick'], count: 1 })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { onChange } = renderItemPicker()
+    const input = screen.getByRole('combobox')
+    await user.type(input, 'st')
+    await advanceItemPickerDebounce()
+    const option = await screen.findByRole('option', { name: 'minecraft:stick' })
+
+    fireEvent.pointerDown(option)
+    expect(onChange).toHaveBeenCalledWith('minecraft:stick')
+    expect(onChange).toHaveBeenCalledTimes(1)
+
+    fireEvent.blur(input)
+
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).not.toHaveBeenCalledWith(null)
+    expect(input).toHaveValue('minecraft:stick')
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('показывает ошибку и пустой результат', async () => {

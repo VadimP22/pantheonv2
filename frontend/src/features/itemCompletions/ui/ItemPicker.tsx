@@ -83,9 +83,12 @@ export const ItemPicker = memo(function ItemPicker({
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
   const [invalid, setInvalid] = useState(false)
+  const [queryActive, setQueryActive] = useState(false)
+  const [pendingValidation, setPendingValidation] = useState<string | null>(null)
   const rootRef = useRef<HTMLSpanElement>(null)
   const previousValueRef = useRef(value)
   const invalidRef = useRef(false)
+  const confirmedValueRef = useRef<string | null>(null)
   const baseId = useId().replace(/[^A-Za-z0-9_-]/g, '_')
   const listboxId = `${baseId}-listbox`
   const errorId = `${baseId}-error`
@@ -97,19 +100,29 @@ export const ItemPicker = memo(function ItemPicker({
 
   const debouncedQuery = useDebounce(draft, 200)
   const trimmedQuery = debouncedQuery.trim()
-  const { data, isPending, isError, isSuccess, isPlaceholderData } = useItemCompletions(trimmedQuery, 10)
+  const isDebouncePending =
+    draft.trim().toLowerCase() !== trimmedQuery.toLowerCase()
+  const completionQuery =
+    !isDebouncePending && (open || queryActive) ? trimmedQuery : ''
+  const { data, isPending, isError, isSuccess, isPlaceholderData } = useItemCompletions(completionQuery, 10)
   const items = useMemo(() => data?.items ?? [], [data])
   const itemNames = data?.item_names
-  const isPlaceholderDataRef = useRef(isPlaceholderData)
-  isPlaceholderDataRef.current = isPlaceholderData
+  const isStaleData = isDebouncePending || isPlaceholderData || isError
+  const isStaleDataRef = useRef(isStaleData)
+  isStaleDataRef.current = isStaleData
   const actionableItems = useMemo(
-    () => (isPlaceholderData || isError ? [] : items),
-    [isPlaceholderData, isError, items],
+    () => (isStaleData ? [] : items),
+    [isStaleData, items],
   )
 
   useEffect(() => {
     if (previousValueRef.current === value) return
     previousValueRef.current = value
+    if (value !== confirmedValueRef.current) {
+      confirmedValueRef.current = null
+    }
+    setPendingValidation(null)
+    setQueryActive(false)
     if (value === null && invalidRef.current) return
     setDraft(value ?? '')
     setInvalidState(false)
@@ -121,19 +134,24 @@ export const ItemPicker = memo(function ItemPicker({
       setDraft(next)
       setInvalidState(false)
       setOpen(next.trim() !== '' && !disabled)
+      setQueryActive(next.trim() !== '')
       setActiveIndex(-1)
+      setPendingValidation(null)
     },
     [disabled, setInvalidState],
   )
 
   const selectItem = useCallback(
     (itemId: string) => {
-      if (isPlaceholderDataRef.current) return
+      if (isStaleDataRef.current) return
+      confirmedValueRef.current = itemId
       onChange(itemId)
       setDraft(itemId)
       setOpen(false)
       setActiveIndex(-1)
       setInvalidState(false)
+      setPendingValidation(null)
+      setQueryActive(false)
     },
     [onChange, setInvalidState],
   )
@@ -142,37 +160,101 @@ export const ItemPicker = memo(function ItemPicker({
     setOpen(false)
     setActiveIndex(-1)
     const normalizedDraft = draft.trim()
-    const currentValue = value?.trim() ?? ''
+    const confirmedValue = confirmedValueRef.current
     if (
+      confirmedValue != null &&
       normalizedDraft !== '' &&
-      currentValue !== '' &&
-      normalizedDraft.toLowerCase() === currentValue.toLowerCase()
+      normalizedDraft.toLowerCase() === confirmedValue.trim().toLowerCase()
     ) {
       setInvalidState(false)
-      setDraft(value ?? normalizedDraft)
+      setDraft(value ?? confirmedValue)
+      setPendingValidation(null)
+      setQueryActive(false)
       return
     }
-    const debounceSettled =
-      normalizedDraft !== '' &&
-      normalizedDraft.toLowerCase() === trimmedQuery.toLowerCase()
-    const dataReady = debounceSettled && !isPlaceholderData && isSuccess
+    if (
+      normalizedDraft === '' ||
+      normalizedDraft.toLowerCase() !== trimmedQuery.toLowerCase()
+    ) {
+      confirmedValueRef.current = null
+      setInvalidState(true)
+      setPendingValidation(null)
+      setQueryActive(false)
+      if (value !== null) onChange(null)
+      return
+    }
+    const dataReady = !isPlaceholderData && isSuccess
+    if (!dataReady && !isError && !isPlaceholderData && !open && !queryActive) {
+      setPendingValidation(normalizedDraft)
+      setQueryActive(true)
+      return
+    }
+    setPendingValidation(null)
+    setQueryActive(false)
     const matchedId = dataReady
       ? findKnownItem(normalizedDraft, items, itemNames)
       : null
 
     if (matchedId != null) {
+      confirmedValueRef.current = matchedId
       setInvalidState(false)
       setDraft(matchedId)
       if (matchedId !== value) onChange(matchedId)
       return
     }
 
+    confirmedValueRef.current = null
     setInvalidState(true)
     if (value !== null) onChange(null)
   }, [
     draft,
     trimmedQuery,
     isPlaceholderData,
+    isError,
+    isSuccess,
+    open,
+    queryActive,
+    items,
+    itemNames,
+    value,
+    onChange,
+    setInvalidState,
+  ])
+
+  useEffect(() => {
+    if (pendingValidation == null) return
+    const normalizedDraft = draft.trim()
+    if (
+      normalizedDraft === '' ||
+      normalizedDraft.toLowerCase() !== trimmedQuery.toLowerCase() ||
+      pendingValidation.toLowerCase() !== normalizedDraft.toLowerCase()
+    ) {
+      return
+    }
+    if (isPending || isPlaceholderData) return
+    if (!isError && !isSuccess) return
+    setPendingValidation(null)
+    setQueryActive(false)
+    if (!isError) {
+      const matchedId = findKnownItem(normalizedDraft, items, itemNames)
+      if (matchedId != null) {
+        confirmedValueRef.current = matchedId
+        setInvalidState(false)
+        setDraft(matchedId)
+        if (matchedId !== value) onChange(matchedId)
+        return
+      }
+    }
+    confirmedValueRef.current = null
+    setInvalidState(true)
+    if (value !== null) onChange(null)
+  }, [
+    pendingValidation,
+    draft,
+    trimmedQuery,
+    isPending,
+    isPlaceholderData,
+    isError,
     isSuccess,
     items,
     itemNames,
@@ -234,14 +316,14 @@ export const ItemPicker = memo(function ItemPicker({
   )
 
   useEffect(() => {
-    if (isPlaceholderData && activeIndex !== -1) {
+    if (isStaleData && activeIndex !== -1) {
       setActiveIndex(-1)
       return
     }
     if (activeIndex >= actionableItems.length) {
       setActiveIndex(-1)
     }
-  }, [actionableItems, activeIndex, isPlaceholderData])
+  }, [actionableItems, activeIndex, isStaleData])
 
   useEffect(() => {
     if (!open) return
@@ -256,7 +338,7 @@ export const ItemPicker = memo(function ItemPicker({
     return () => document.removeEventListener('pointerdown', onPointer)
   }, [open])
 
-  const showDropdown = open && trimmedQuery !== '' && !disabled
+  const showDropdown = open && draft.trim() !== '' && !disabled
   const hasListbox = showDropdown && actionableItems.length > 0
   const activeItemId =
     hasListbox && activeIndex >= 0 && actionableItems.length > activeIndex
@@ -267,7 +349,11 @@ export const ItemPicker = memo(function ItemPicker({
 
   let dropdownContent: ReactNode = null
   if (showDropdown) {
-    if (isPlaceholderData || (isPending && actionableItems.length === 0)) {
+    if (
+      isDebouncePending ||
+      isPlaceholderData ||
+      (isPending && actionableItems.length === 0)
+    ) {
       dropdownContent = <div className={styles.statusLine}>Поиск…</div>
     } else if (isError) {
       dropdownContent = <div className={styles.statusLine}>Не удалось загрузить список</div>

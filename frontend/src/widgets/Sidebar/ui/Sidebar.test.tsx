@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, matchRoutes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authKeys } from '../../../shared/api/keys.ts'
 import Sidebar from './Sidebar.tsx'
@@ -106,12 +106,24 @@ describe('Sidebar', () => {
     '/announcements/foo',
     '/stockpiles/7/foo',
     '/projects/42/edit/extra',
+    '/projects//missing',
+    '/projects//42/edit',
+    '/projects//edit',
+    '/tasks//5/foo',
+    '/tasks//5/edit',
+    '/stockpiles//7/deposit',
   ])('не активирует раздел на неизвестном вложенном пути %s', (path) => {
     renderSidebar(path)
 
     for (const link of screen.getAllByRole('link')) {
       expect(link).not.toHaveAttribute('aria-current')
     }
+  })
+
+  it.each(['/projects/', '/projects//'])('оставляет активным projects при хвостовых слэшах %s', (path) => {
+    renderSidebar(path)
+
+    expect(screen.getByRole('link', { name: 'Проекты' })).toHaveAttribute('aria-current', 'page')
   })
 
   it.each([
@@ -153,5 +165,59 @@ describe('Sidebar', () => {
     await user.click(screen.getByRole('link', { name: 'Задачи' }))
     expect(screen.getByTestId('pathname')).toHaveTextContent('/tasks')
     expect(screen.getByRole('link', { name: 'Задачи' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('согласует активный раздел с matchRoutes для спорных путей', () => {
+    const routeShapes = [
+      { path: '/', section: 'overview', label: 'Обзор' },
+      { path: '/projects', section: 'projects', label: 'Проекты' },
+      { path: '/projects/create', section: 'projects', label: 'Проекты' },
+      { path: '/projects/:id', section: 'projects', label: 'Проекты' },
+      { path: '/projects/:id/edit', section: 'projects', label: 'Проекты' },
+      { path: '/tasks', section: 'tasks', label: 'Задачи' },
+      { path: '/tasks/create', section: 'tasks', label: 'Задачи' },
+      { path: '/tasks/:id', section: 'tasks', label: 'Задачи' },
+      { path: '/tasks/:id/edit', section: 'tasks', label: 'Задачи' },
+      { path: '/tasks/:id/deposit', section: 'tasks', label: 'Задачи' },
+      { path: '/announcements', section: 'announcements', label: 'Объявления' },
+      { path: '/announcements/create', section: 'announcements', label: 'Объявления' },
+      { path: '/stockpiles', section: 'stockpiles', label: 'Склады' },
+      { path: '/stockpiles/create', section: 'stockpiles', label: 'Склады' },
+      { path: '/stockpiles/:id', section: 'stockpiles', label: 'Склады' },
+      { path: '/stockpiles/:id/deposit', section: 'stockpiles', label: 'Склады' },
+      { path: '/stockpiles/:id/deposit/:item_id', section: 'stockpiles', label: 'Склады' },
+    ]
+    const paths = [
+      '/',
+      '/Projects',
+      '/projects/',
+      '/projects//',
+      '/projects//missing',
+      '/projects//42/edit',
+      '/projects//edit',
+      '/projects/42/edit',
+      '/tasks//5/foo',
+      '/Tasks/Create',
+      '/stockpiles//7/deposit',
+      '/stockpiles/7/deposit/minecraft:stone',
+      '/announcements/foo',
+      '/missing/deep/path',
+    ]
+
+    for (const path of paths) {
+      const match = matchRoutes(routeShapes, path)?.[0]
+      const expectedLabel = match?.route.label ?? null
+      const { unmount } = renderSidebar(path)
+      const activeLinks = screen
+        .getAllByRole('link')
+        .filter((link) => link.getAttribute('aria-current') === 'page')
+      if (expectedLabel == null) {
+        expect(activeLinks).toHaveLength(0)
+      } else {
+        expect(activeLinks).toHaveLength(1)
+        expect(activeLinks[0]).toHaveTextContent(expectedLabel)
+      }
+      unmount()
+    }
   })
 })

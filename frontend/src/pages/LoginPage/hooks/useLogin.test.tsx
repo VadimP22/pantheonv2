@@ -6,11 +6,11 @@ import type { ReactNode } from 'react'
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UserDTO } from '../../../shared/generated/dto.ts'
-import { login } from '../../../shared/api/auth.ts'
+import { login } from '../../../shared/api/auth'
 import { authKeys, participantKeys, taskKeys } from '../../../shared/api/keys.ts'
-import { useLogin } from '../../../pages/LoginPage/hooks/useLogin.ts'
+import { useLogin } from './useLogin.ts'
 
-vi.mock('../../../shared/api/auth.ts', () => ({
+vi.mock('../../../shared/api/auth', () => ({
   login: vi.fn(),
   logout: vi.fn(),
   getMe: vi.fn(),

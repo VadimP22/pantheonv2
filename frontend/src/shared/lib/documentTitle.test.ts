@@ -30,6 +30,12 @@ describe('getRouteTitle', () => {
     ['/tasks/5/deposit', 'Внесение ресурса'],
     ['/announcements', 'Объявления'],
     ['/announcements/create', 'Создать объявление'],
+    ['/Projects', 'Проекты'],
+    ['/PROJECTS/42/EDIT', 'Редактировать проект'],
+    ['/Tasks/Create', 'Создать задачу'],
+    ['/StOcKpIlEs/7/DePoSiT', 'Внесение ресурса'],
+    ['/Tasks/Create/', 'Создать задачу'],
+    ['/projects//42/edit', 'Страница не найдена'],
     ['/unknown/path', 'Страница не найдена'],
     ['/projects/', 'Проекты'],
   ])('для %s возвращает %s', (pathname, expected) => {
