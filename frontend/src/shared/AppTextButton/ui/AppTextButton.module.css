@@ -11,13 +11,17 @@
   display: inline;
   cursor: pointer;
   appearance: none;
-  outline: none;
   line-height: inherit;
   transition: color 100ms ease, filter 100ms ease;
 }
 
-.root:hover {
-  filter: brightness(1.05); 
+.root:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.root:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .root:disabled {
@@ -31,6 +35,6 @@
   color: var(--danger);
 }
 
-.danger:hover {
+.danger:hover:not(:disabled) {
   filter: brightness(1.05);
 }

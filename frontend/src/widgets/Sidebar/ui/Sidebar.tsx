@@ -1,9 +1,8 @@
-import { memo, useCallback, useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { Icon } from '@imumd/mcicons/react'
 import writtenBook from '@imumd/mcicons/definitions/written-book'
 import type { IconDefinition } from '@imumd/mcicons/svg'
-import { useLocation, useNavigate } from 'react-router-dom'
-import type { NavigateFunction } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import emerald from '@imumd/mcicons/definitions/emerald'
 import ironPickaxe from '@imumd/mcicons/definitions/iron-pickaxe'
 import chestMinecart from '@imumd/mcicons/definitions/chest-minecart'
@@ -24,12 +23,75 @@ const sections: { id: SidebarSection; to: string; label: string; icon: IconDefin
   { id: 'stockpiles', to: '/stockpiles', label: 'Склады', icon: chestMinecart },
 ]
 
+function decodeSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment).toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+function getActiveSection(pathname: string): SidebarSection | null {
+  if (pathname === '/') return 'overview'
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname
+  if (normalized === '' || normalized === '/') return null
+  const rawSegments = normalized.split('/').slice(1)
+  const segments: string[] = []
+  for (const rawSegment of rawSegments) {
+    const decoded = decodeSegment(rawSegment)
+    if (decoded === null) return null
+    segments.push(decoded)
+  }
+  const [first, second, third, fourth] = segments
+  const hasSecond = second !== undefined && second !== ''
+  if (first === 'projects') {
+    if (segments.length === 1) return 'projects'
+    if (segments.length === 2 && hasSecond) return 'projects'
+    if (segments.length === 3 && hasSecond && third === 'edit') return 'projects'
+    return null
+  }
+  if (first === 'tasks') {
+    if (segments.length === 1) return 'tasks'
+    if (segments.length === 2 && hasSecond) return 'tasks'
+    if (
+      segments.length === 3 &&
+      hasSecond &&
+      (third === 'edit' || third === 'deposit')
+    ) {
+      return 'tasks'
+    }
+    return null
+  }
+  if (first === 'announcements') {
+    if (segments.length === 1) return 'announcements'
+    if (segments.length === 2 && second === 'create') return 'announcements'
+    return null
+  }
+  if (first === 'stockpiles') {
+    if (segments.length === 1) return 'stockpiles'
+    if (segments.length === 2 && hasSecond) return 'stockpiles'
+    if (segments.length === 3 && hasSecond && third === 'deposit') {
+      return 'stockpiles'
+    }
+    if (
+      segments.length === 4 &&
+      hasSecond &&
+      third === 'deposit' &&
+      fourth !== undefined &&
+      fourth !== ''
+    ) {
+      return 'stockpiles'
+    }
+    return null
+  }
+  return null
+}
+
 interface SidebarNavItemProps {
   to: string
   label: string
   icon: IconDefinition
   selected: boolean
-  navigate: NavigateFunction
 }
 
 const SidebarNavItem = memo(function SidebarNavItem({
@@ -37,35 +99,22 @@ const SidebarNavItem = memo(function SidebarNavItem({
   label,
   icon,
   selected,
-  navigate,
 }: SidebarNavItemProps) {
-  const handleClick = useCallback(() => {
-    navigate(to)
-  }, [navigate, to])
   const iconNode = useMemo(() => <Icon icon={icon} size={20} />, [icon])
 
   return (
     <SidebarButton
+      to={to}
       label={label}
       icon={iconNode}
       selected={selected}
-      onClick={handleClick}
     />
   )
 })
 
 export const Sidebar = memo(function Sidebar() {
-  const navigate = useNavigate()
   const { pathname } = useLocation()
-  const active: SidebarSection = pathname.startsWith('/projects')
-    ? 'projects'
-    : pathname.startsWith('/stockpiles')
-      ? 'stockpiles'
-      : pathname.startsWith('/tasks')
-        ? 'tasks'
-        : pathname.startsWith('/announcements')
-          ? 'announcements'
-          : 'overview'
+  const active = getActiveSection(pathname)
 
   return (
     <nav className={styles.sidebar} aria-label="Навигация">
@@ -82,7 +131,6 @@ export const Sidebar = memo(function Sidebar() {
             label={label}
             icon={icon}
             selected={active === id}
-            navigate={navigate}
           />
         ))}
       </div>

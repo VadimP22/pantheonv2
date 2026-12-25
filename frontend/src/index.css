@@ -64,6 +64,9 @@
   --accent-nav-stripe: #c5ed8d;
   --hover-nav: rgba(255, 255, 255, 0.15);
 
+  --focus-ring: var(--accent);
+  --focus-ring-on-dark: var(--accent-soft);
+
   --progress-overflow-fill: #d4a32d;
   --progress-overflow-glint: #f6db7d;
   --progress-overflow-track: #453a16;
@@ -129,6 +132,9 @@
   --accent-nav-selected-hover: #335090;
   --accent-nav-stripe: #7ba6e0;
   --hover-nav: rgba(255, 255, 255, 0.1);
+
+  --focus-ring: var(--accent-soft);
+  --focus-ring-on-dark: var(--accent-soft);
 
   --progress-overflow-fill: #a77bc4;
   --progress-overflow-glint: #d3b6ef;

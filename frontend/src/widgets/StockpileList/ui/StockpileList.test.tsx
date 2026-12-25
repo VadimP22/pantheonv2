@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StockpileDTO, StockpilePageDTO } from '../../../shared/generated/dto.ts'
 import { listStockpiles } from '../../../shared/api/stockpile.ts'
@@ -56,6 +56,25 @@ function createDeferred<T>() {
   return { promise, resolve }
 }
 
+function LocationProbe() {
+  const location = useLocation()
+  return <span data-testid="pathname">{location.pathname}</span>
+}
+
+function renderList() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <StockpileList />
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
 afterEach(cleanup)
 
 describe('StockpileList', () => {
@@ -69,16 +88,7 @@ describe('StockpileList', () => {
       return secondPage.promise
     })
 
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
-    render(
-      <QueryClientProvider client={queryClient}>
-        <MemoryRouter>
-          <StockpileList />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    )
+    renderList()
 
     await screen.findByText('Северный склад')
     await user.click(screen.getByRole('button', { name: 'Вперёд ›' }))
@@ -89,5 +99,54 @@ describe('StockpileList', () => {
 
     secondPage.resolve(makePage([makeStockpile(2, 'Южный склад')], 2, 2))
     await screen.findByText('Южный склад')
+  })
+
+  it('показывает индикатор загрузки до получения списка', async () => {
+    const deferred = createDeferred<StockpilePageDTO>()
+    listStockpilesMock.mockImplementationOnce(() => deferred.promise)
+    renderList()
+
+    expect(screen.getByRole('status')).toHaveTextContent('Загрузка складов…')
+    deferred.resolve(makePage([makeStockpile(1, 'Северный склад')], 1, 1))
+    await screen.findByText('Северный склад')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('показывает ошибку загрузки и повторяет запрос', async () => {
+    const user = userEvent.setup()
+    listStockpilesMock.mockRejectedValueOnce(new Error('fail'))
+    renderList()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Не удалось загрузить склады: fail',
+    )
+    listStockpilesMock.mockResolvedValueOnce(
+      makePage([makeStockpile(1, 'Северный склад')], 1, 1),
+    )
+    await user.click(screen.getByRole('button', { name: 'Повторить' }))
+    await screen.findByText('Северный склад')
+  })
+
+  it('показывает пустое состояние с CTA создания склада и без пагинатора', async () => {
+    const user = userEvent.setup()
+    listStockpilesMock.mockResolvedValue(makePage([], 1, 0))
+    renderList()
+
+    expect(await screen.findByText('Складов пока нет')).toBeInTheDocument()
+    expect(screen.queryByText('1 / 0')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Пагинация' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Создать склад' }))
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/stockpiles/create')
+  })
+
+  it('скрывает пагинатор для одной страницы', async () => {
+    listStockpilesMock.mockResolvedValue(
+      makePage([makeStockpile(1, 'Северный склад')], 1, 1),
+    )
+    renderList()
+
+    await screen.findByText('Северный склад')
+    expect(screen.queryByRole('navigation', { name: 'Пагинация' })).not.toBeInTheDocument()
   })
 })

@@ -6,7 +6,10 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import GlobalSearchDialog from './GlobalSearchDialog.tsx'
 import type { GlobalSearchFilterId } from './GlobalSearchDialog.tsx'
-import type { GlobalSearchSectionDTO } from '../../../shared/generated/dto.ts'
+import type {
+  GlobalSearchResultDTO,
+  GlobalSearchSectionDTO,
+} from '../../../shared/generated/dto.ts'
 
 const sampleSections: readonly GlobalSearchSectionDTO[] = [
   {
@@ -34,15 +37,19 @@ const sampleSections: readonly GlobalSearchSectionDTO[] = [
 function SearchHarness({
   sections = [],
   isLoading = false,
+  isFetching = false,
   isError = false,
   errorMessage = null,
   onFilterChangeSpy,
+  onOpenResultSpy,
 }: {
   sections?: readonly GlobalSearchSectionDTO[]
   isLoading?: boolean
+  isFetching?: boolean
   isError?: boolean
   errorMessage?: string | null
   onFilterChangeSpy?: (filter: GlobalSearchFilterId) => void
+  onOpenResultSpy?: (result: GlobalSearchResultDTO) => void
 }) {
   const [isOpen, setIsOpen] = useState(false)
   const [returnFocusTarget, setReturnFocusTarget] =
@@ -68,16 +75,20 @@ function SearchHarness({
           activeFilter={activeFilter}
           onFilterChange={(filter) => {
             setActiveFilter(filter)
+            setActiveIndex(-1)
             onFilterChangeSpy?.(filter)
           }}
           sections={sections}
           activeIndex={activeIndex}
           onActiveIndexChange={setActiveIndex}
-          onOpenResult={() => setIsOpen(false)}
+          onOpenResult={(result) => {
+            onOpenResultSpy?.(result)
+            setIsOpen(false)
+          }}
           onClose={() => setIsOpen(false)}
           returnFocusTarget={returnFocusTarget}
           isLoading={isLoading}
-          isFetching={false}
+          isFetching={isFetching}
           isError={isError}
           errorMessage={errorMessage}
         />
@@ -90,9 +101,11 @@ function renderSearchHarness(
   sections: readonly GlobalSearchSectionDTO[] = [],
   options: {
     isLoading?: boolean
+    isFetching?: boolean
     isError?: boolean
     errorMessage?: string | null
     onFilterChangeSpy?: (filter: GlobalSearchFilterId) => void
+    onOpenResultSpy?: (result: GlobalSearchResultDTO) => void
   } = {},
 ) {
   const result = render(<SearchHarness sections={sections} {...options} />)
@@ -123,6 +136,9 @@ function getDialogFocusableElements(dialog: HTMLElement) {
 afterEach(cleanup)
 afterEach(() => {
   document.body.removeAttribute('tabindex')
+  document.body.style.removeProperty('overflow')
+  document.body.style.removeProperty('overflow-x')
+  document.body.style.removeProperty('overflow-y')
 })
 
 describe('GlobalSearchDialog focus management', () => {
@@ -367,4 +383,245 @@ describe('GlobalSearchDialog focus management', () => {
     expect(everywhereChip).toHaveAttribute('aria-pressed', 'true')
     expect(projectsChip).toHaveAttribute('aria-pressed', 'false')
   })
+
+  it('открывает выделенный результат по Enter с фокуса на чипсе и переводит фокус в поле при ArrowDown', async () => {
+    const onFilterChangeSpy = vi.fn()
+    const onOpenResultSpy = vi.fn()
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness(sampleSections, {
+      onFilterChangeSpy,
+      onOpenResultSpy,
+    })
+    await user.click(opener)
+
+    const filterGroup = screen.getByRole('group', { name: 'Фильтр по разделам' })
+    const projectsChip = within(filterGroup).getByRole('button', { name: 'Проекты' })
+    projectsChip.focus()
+    expect(projectsChip).toHaveFocus()
+
+    await user.keyboard('{ArrowDown}')
+
+    const queryInput = screen.getByRole('combobox', { name: 'Поиск по штабу' })
+    const resultsList = screen.getByRole('listbox', { name: 'Результаты поиска' })
+    const firstOption = screen.getByRole('option', { name: /Первый проект/ })
+    expect(queryInput).toHaveFocus()
+    expect(queryInput).toHaveAttribute(
+      'aria-activedescendant',
+      `${resultsList.id}-option-0`,
+    )
+    expect(firstOption).toHaveAttribute('aria-selected', 'true')
+
+    await user.keyboard('{Enter}')
+
+    expect(onOpenResultSpy).toHaveBeenCalledTimes(1)
+    expect(onOpenResultSpy.mock.calls[0]?.[0]).toMatchObject({ id: 'project-one' })
+    expect(onFilterChangeSpy).not.toHaveBeenCalled()
+  })
+
+  it('сохраняет обычную активацию чипса без выделенного результата', async () => {
+    const onFilterChangeSpy = vi.fn()
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness(sampleSections, { onFilterChangeSpy })
+    await user.click(opener)
+
+    const filterGroup = screen.getByRole('group', { name: 'Фильтр по разделам' })
+    const projectsChip = within(filterGroup).getByRole('button', { name: 'Проекты' })
+    projectsChip.focus()
+    await user.keyboard('{Enter}')
+
+    expect(onFilterChangeSpy).toHaveBeenCalledWith('projects')
+  })
+
+  it('сбрасывает выделение после смены фильтра и начинает со следующего ArrowDown', async () => {
+    const onFilterChangeSpy = vi.fn()
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness(sampleSections, { onFilterChangeSpy })
+    await user.click(opener)
+
+    await user.keyboard('{ArrowDown}')
+    expect(
+      screen.getByRole('option', { name: /Первый проект/ }),
+    ).toHaveAttribute('aria-selected', 'true')
+
+    const filterGroup = screen.getByRole('group', { name: 'Фильтр по разделам' })
+    const projectsChip = within(filterGroup).getByRole('button', { name: 'Проекты' })
+    await user.click(projectsChip)
+    expect(onFilterChangeSpy).toHaveBeenCalledWith('projects')
+    expect(
+      screen.getByRole('option', { name: /Первый проект/ }),
+    ).toHaveAttribute('aria-selected', 'false')
+
+    await user.keyboard('{ArrowDown}')
+    expect(
+      screen.getByRole('option', { name: /Первый проект/ }),
+    ).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('не рендерит устаревшие результаты при isFetching и не открывает их', async () => {
+    const onOpenResultSpy = vi.fn()
+    const user = userEvent.setup()
+    const view = renderSearchHarness(sampleSections, {
+      isFetching: true,
+      onOpenResultSpy,
+    })
+    await user.click(view.opener)
+
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Ищем…')
+
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onOpenResultSpy).not.toHaveBeenCalled()
+
+    view.rerender(
+      <SearchHarness
+        sections={sampleSections}
+        isFetching={false}
+        onOpenResultSpy={onOpenResultSpy}
+      />,
+    )
+    expect(
+      screen.getByRole('option', { name: /Первый проект/ }),
+    ).toBeInTheDocument()
+  })
+
+  it('показывает примечание и ограниченную сводку при 50 результатах в секции', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness([
+      makeResultsSection('projects', 'Проекты', 50),
+    ])
+    await user.click(opener)
+
+    const section = screen.getByRole('group', { name: 'Проекты' })
+    const note = within(section).getByText('Показаны первые 50 совпадений')
+    expect(note).toBeInTheDocument()
+    expect(note.closest('[aria-hidden="true"]')).toBeNull()
+    expect(screen.getByText('Показано 50 совпадений · 1 раздел')).toBeInTheDocument()
+  })
+
+  it('не показывает примечание и оставляет прежнюю сводку при 49 результатах', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness([
+      makeResultsSection('projects', 'Проекты', 49),
+    ])
+    await user.click(opener)
+
+    expect(screen.queryByText('Показаны первые 50 совпадений')).not.toBeInTheDocument()
+    expect(screen.getByText('49 совпадений · 1 раздел')).toBeInTheDocument()
+  })
+
+  it('показывает примечание только у секции на лимите в смешанном наборе', async () => {
+    const user = userEvent.setup()
+    const { opener } = renderSearchHarness([
+      makeResultsSection('projects', 'Проекты', 50),
+      makeResultsSection('tasks', 'Задачи', 2),
+    ])
+    await user.click(opener)
+
+    const projectsSection = screen.getByRole('group', { name: 'Проекты' })
+    const tasksSection = screen.getByRole('group', { name: 'Задачи' })
+    expect(
+      within(projectsSection).getByText('Показаны первые 50 совпадений'),
+    ).toBeInTheDocument()
+    expect(
+      within(tasksSection).queryByText('Показаны первые 50 совпадений'),
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('Показано 52 совпадения · 2 раздела')).toBeInTheDocument()
+  })
+
+  it('порталит диалог, изолирует фон, блокирует прокрутку и возвращает фокус', async () => {
+    const user = userEvent.setup()
+    const { container, opener } = renderSearchHarness(sampleSections)
+    await user.click(opener)
+
+    const dialog = screen.getByRole('dialog')
+    const backdrop = dialog.parentElement
+    expect(backdrop).not.toBeNull()
+    expect(backdrop?.parentElement).toBe(document.body)
+    expect(container).toHaveAttribute('inert', '')
+    expect(container).toHaveAttribute('aria-hidden', 'true')
+    expect(dialog.closest('[aria-hidden="true"]')).toBeNull()
+    expect(document.body.style.getPropertyValue('overflow')).toBe('hidden')
+    expect(document.body.style.getPropertyPriority('overflow')).toBe('important')
+
+    await user.click(screen.getByRole('button', { name: 'Закрыть поиск' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(container).not.toHaveAttribute('inert')
+    expect(container).not.toHaveAttribute('aria-hidden')
+    expect(document.body.style.getPropertyValue('overflow')).toBe('')
+    expect(opener).toHaveFocus()
+  })
+
+  it('восстанавливает заранее заданные атрибуты фона и inline-стили body', async () => {
+    const extra = document.createElement('div')
+    extra.setAttribute('aria-hidden', 'false')
+    extra.setAttribute('inert', 'custom')
+    document.body.append(extra)
+    document.body.style.setProperty('overflow', 'auto', 'important')
+    document.body.style.setProperty('overflow-x', 'scroll', 'important')
+
+    try {
+      const user = userEvent.setup()
+      const { opener } = renderSearchHarness(sampleSections)
+      await user.click(opener)
+
+      expect(extra).toHaveAttribute('aria-hidden', 'true')
+      expect(extra).toHaveAttribute('inert', '')
+      expect(document.body.style.getPropertyValue('overflow')).toBe('hidden')
+      expect(document.body.style.getPropertyPriority('overflow')).toBe('important')
+
+      await user.click(screen.getByRole('button', { name: 'Закрыть поиск' }))
+
+      expect(extra).toHaveAttribute('aria-hidden', 'false')
+      expect(extra).toHaveAttribute('inert', 'custom')
+      expect(document.body.style.getPropertyValue('overflow')).toBe('auto')
+      expect(document.body.style.getPropertyPriority('overflow')).toBe('important')
+      expect(document.body.style.getPropertyValue('overflow-x')).toBe('scroll')
+      expect(document.body.style.getPropertyPriority('overflow-x')).toBe('important')
+    } finally {
+      extra.remove()
+      document.body.style.removeProperty('overflow')
+      document.body.style.removeProperty('overflow-x')
+    }
+  })
+
+  it('не оставляет следов изоляции после повторных открытий и закрытий', async () => {
+    const user = userEvent.setup()
+    const { container, opener } = renderSearchHarness(sampleSections)
+
+    for (let iteration = 0; iteration < 2; iteration += 1) {
+      await user.click(opener)
+
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      expect(container).toHaveAttribute('inert', '')
+      expect(container).toHaveAttribute('aria-hidden', 'true')
+      expect(document.body.style.getPropertyValue('overflow')).toBe('hidden')
+
+      await user.click(screen.getByRole('button', { name: 'Закрыть поиск' }))
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(container).not.toHaveAttribute('inert')
+      expect(container).not.toHaveAttribute('aria-hidden')
+      expect(document.body.style.getPropertyValue('overflow')).toBe('')
+      expect(opener).toHaveFocus()
+    }
+  })
 })
+
+function makeResultsSection(
+  id: string,
+  title: string,
+  count: number,
+): GlobalSearchSectionDTO {
+  return {
+    id,
+    title,
+    results: Array.from({ length: count }, (_, index) => ({
+      id: `${id}-${index + 1}`,
+      kind: id === 'tasks' ? 'task' : 'project',
+      glyph: 'emerald',
+      title: `${title} ${index + 1}`,
+      description: 'Описание результата',
+    })),
+  }
+}

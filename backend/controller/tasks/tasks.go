@@ -33,7 +33,7 @@ const (
 type tasksService interface {
 	Create(in model.CreateTaskInput) (model.Task, error)
 	GetByID(id int64) (model.Task, error)
-	ListPage(limit, offset int, userID int64, mine bool, projectID *int64) (model.TaskPage, error)
+	ListPage(limit, offset int, userID int64, mine bool, projectID *int64, done *bool) (model.TaskPage, error)
 	Update(id int64, in model.UpdateTaskInput) (model.Task, error)
 	Deposit(id int64, count int64) (model.Task, error)
 	Delete(id int64) error
@@ -100,6 +100,23 @@ func parseProjectFilter(r *http.Request) (*int64, error) {
 	return &id, nil
 }
 
+func parseDoneFilter(r *http.Request) (*bool, error) {
+	values := r.URL.Query()
+	if !values.Has("done") {
+		return nil, nil
+	}
+	switch values.Get("done") {
+	case "true":
+		v := true
+		return &v, nil
+	case "false":
+		v := false
+		return &v, nil
+	default:
+		return nil, fmt.Errorf("invalid done: %q", values.Get("done"))
+	}
+}
+
 func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 	page, pageSize, err := lib.ParseListQuery(r, lib.DefaultPage, lib.DefaultPageSize, lib.MaxPageSize)
 	if err != nil {
@@ -119,6 +136,12 @@ func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	done, err := parseDoneFilter(r)
+	if err != nil {
+		lib.WriteError(w, http.StatusBadRequest, errors.New(messageInvalidListParams))
+		return
+	}
+
 	user, ok := lib.UserFromContext(r.Context())
 	if !ok {
 		lib.WriteError(w, http.StatusUnauthorized, errors.New("не авторизован"))
@@ -126,7 +149,7 @@ func (c *TasksController) handleList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	offset := (page - 1) * pageSize
-	pageData, err := c.svc.ListPage(pageSize, offset, user.ID, mine, projectID)
+	pageData, err := c.svc.ListPage(pageSize, offset, user.ID, mine, projectID, done)
 	if err != nil {
 		writeTaskListError(w, err)
 		return

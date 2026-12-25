@@ -6,6 +6,7 @@ export interface ListTasksParams {
   pageSize?: number
   mine?: boolean
   projectId?: number
+  done?: boolean
 }
 
 export async function getTask(id: number): Promise<TaskDTO> {
@@ -47,6 +48,9 @@ export async function listTasks(params: ListTasksParams = {}): Promise<TaskPageD
   }
   if (params.projectId !== undefined) {
     qs.set('project_id', String(params.projectId))
+  }
+  if (params.done !== undefined) {
+    qs.set('done', params.done ? 'true' : 'false')
   }
   return request<TaskPageDTO>(`/api/tasks?${qs.toString()}`)
 }

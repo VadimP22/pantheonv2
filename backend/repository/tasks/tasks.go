@@ -313,11 +313,11 @@ func queryTasks(conn *sql.Conn, query string, args ...any) ([]model.Task, error)
 	return items, nil
 }
 
-func (r *TasksRepository) ListPage(limit, offset int, userID int64, mine bool, projectID *int64) (model.TaskPage, error) {
+func (r *TasksRepository) ListPage(limit, offset int, userID int64, mine bool, projectID *int64, done *bool) (model.TaskPage, error) {
 	var out model.TaskPage
 	err := withReadTx(r.db, func(conn *sql.Conn) error {
 		where := colDeleted + " = 0"
-		filterArgs := make([]any, 0, 2)
+		filterArgs := make([]any, 0, 3)
 		if projectID != nil {
 			where += " AND " + projectFilter
 			filterArgs = append(filterArgs, *projectID)
@@ -325,6 +325,10 @@ func (r *TasksRepository) ListPage(limit, offset int, userID int64, mine bool, p
 		if mine {
 			where += " AND " + mineFilter
 			filterArgs = append(filterArgs, userID)
+		}
+		if done != nil {
+			where += " AND " + colDone + " = ?"
+			filterArgs = append(filterArgs, *done)
 		}
 
 		pageArgs := append(append([]any{}, filterArgs...), limit, offset)

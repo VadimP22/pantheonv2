@@ -6,6 +6,7 @@ import { formatCoordinates } from '../../../shared/lib/formatCoordinates.ts'
 import Inventory from '../../../widgets/Inventory/ui/Inventory.tsx'
 import StockpileInfoSidebar from '../../../widgets/StockpileInfoSidebar/ui/StockpileInfoSidebar.tsx'
 import { useStockpile } from '../../../features/Stockpile/hooks/useStockpile.ts'
+import { describeStockpileLoadError } from '../../../features/Stockpile/lib/stockpileErrors.ts'
 import styles from './StockpileOverviewPage.module.css'
 
 export function StockpileOverviewPage() {
@@ -24,40 +25,45 @@ export function StockpileOverviewPage() {
   const handleBack = useCallback(() => navigate('/stockpiles'), [navigate])
 
   const isValidId = Number.isFinite(id) && id > 0
-  const title = data?.name ?? 'Обзор склада'
-  const description = !isValidId
-    ? 'Некорректный идентификатор склада.'
+  const loaded = isValidId && !isError && data !== undefined
+  const loadState = !isValidId
+    ? { title: 'Обзор склада', description: 'Некорректный идентификатор склада.' }
     : isError
-      ? `Не удалось загрузить склад: ${error.message}`
-      : data
-        ? `${data.dimension} · ${formatCoordinates(data.x, data.y, data.z)}`
-        : 'Загрузка данных склада…'
+      ? describeStockpileLoadError(error, id)
+      : data !== undefined
+        ? {
+            title: data.name,
+            description: `${data.dimension} · ${formatCoordinates(data.x, data.y, data.z)}`,
+          }
+        : { title: 'Обзор склада', description: 'Загрузка данных склада…' }
 
   return (
     <section className={styles.root}>
       <PageHeader
         breadcrumbs="Главная / Склады / Обзор"
-        title={title}
-        description={description}
+        title={loadState.title}
+        description={loadState.description}
         actions={
           <>
-            <AppButton primary onClick={handleCreateDeposit}>
-              {'Внести ресурс'}
-            </AppButton>
+            {loaded && (
+              <AppButton primary onClick={handleCreateDeposit}>
+                {'Внести ресурс'}
+              </AppButton>
+            )}
             <AppButton onClick={handleBack}>{'К складам'}</AppButton>
           </>
         }
       />
-      <div className={styles.layout}>
-        <div className={styles.main}>
-          <Inventory stockpileId={id} onDeposit={handleDeposit} />
-        </div>
-        {data && (
+      {loaded && data && (
+        <div className={styles.layout}>
+          <div className={styles.main}>
+            <Inventory stockpileId={id} onDeposit={handleDeposit} />
+          </div>
           <aside className={styles.aside} aria-label="Сведения о складе">
             <StockpileInfoSidebar stockpile={data} />
           </aside>
-        )}
-      </div>
+        </div>
+      )}
     </section>
   )
 }

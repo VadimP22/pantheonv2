@@ -61,7 +61,11 @@
 .enter { font-family:'Pixelify Sans',sans-serif; font-size:34px; font-weight:500; color:var(--login-text); margin-top:24px; }
 .hint { font-family:'Golos Text',sans-serif; font-size:14px; color:var(--login-text-secondary); margin-top:12px; }
 .remember { font-family:'Golos Text',sans-serif; font-size:13px; color:var(--login-text); display:flex; align-items:center; gap:8px; }
+.remember input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .form { display:flex; flex-direction:column; gap:16px; margin-top:32px; }
+.field { display:flex; flex-direction:column; gap:6px; }
+.fieldLabel { font-family:'Golos Text',sans-serif; font-size:13px; color:var(--login-text-secondary); }
+.errorSlot { min-height:20px; line-height:20px; }
 .error { font-family:'Golos Text',sans-serif; font-size:13px; color:#b3261e; }
 :global([data-theme='dark']) .error { color:var(--error); }
 .footerNote { font-family:'Golos Text',sans-serif; font-size:12px; color:var(--login-text-secondary); margin-top:32px; white-space:pre-line; }

@@ -16,7 +16,7 @@ import (
 type fakeTasksService struct {
 	create   func(model.CreateTaskInput) (model.Task, error)
 	getByID  func(int64) (model.Task, error)
-	listPage func(int, int, int64, bool, *int64) (model.TaskPage, error)
+	listPage func(int, int, int64, bool, *int64, *bool) (model.TaskPage, error)
 	update   func(int64, model.UpdateTaskInput) (model.Task, error)
 	deposit  func(int64, int64) (model.Task, error)
 	delete   func(int64) error
@@ -36,9 +36,9 @@ func (f *fakeTasksService) GetByID(id int64) (model.Task, error) {
 	return f.getByID(id)
 }
 
-func (f *fakeTasksService) ListPage(limit, offset int, userID int64, mine bool, projectID *int64) (model.TaskPage, error) {
+func (f *fakeTasksService) ListPage(limit, offset int, userID int64, mine bool, projectID *int64, done *bool) (model.TaskPage, error) {
 	if f.listPage != nil {
-		return f.listPage(limit, offset, userID, mine, projectID)
+		return f.listPage(limit, offset, userID, mine, projectID, done)
 	}
 	return model.TaskPage{}, nil
 }
@@ -288,7 +288,7 @@ func TestTasksListServiceErrors(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeTasksService{
-				listPage: func(int, int, int64, bool, *int64) (model.TaskPage, error) {
+				listPage: func(int, int, int64, bool, *int64, *bool) (model.TaskPage, error) {
 					return model.TaskPage{}, tc.err
 				},
 			}

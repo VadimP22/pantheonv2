@@ -7,6 +7,7 @@ import ProjectProgressCard from '../../../entities/ProjectComponents/ui/ProjectP
 import ProjectTasksList from '../../../widgets/ProjectTasksList/ui/ProjectTasksList.tsx'
 import ProjectInfoSidebar from '../../../widgets/ProjectInfoSidebar/ui/ProjectInfoSidebar.tsx'
 import { useProject } from '../../../features/Project/hooks/useProject.ts'
+import { parseProjectId } from '../../../features/Project/lib/projectId.ts'
 import { describeProjectLoadError } from '../../../features/Project/lib/projectErrors.ts'
 import styles from './ProjectOverviewPage.module.css'
 
@@ -15,15 +16,16 @@ const MemoProjectTasksList = memo(ProjectTasksList)
 export function ProjectOverviewPage() {
   const navigate = useNavigate()
   const params = useParams()
-  const id = Number(params.id)
-  const { data, isError, error } = useProject(id)
+  const projectId = parseProjectId(params.id)
+  const id = projectId ?? 0
+  const isValidId = projectId != null
+  const { data, isError, error } = useProject(projectId)
   const tabs = useMemo(
     () => [{ value: 'tasks', label: 'Задачи', count: data?.task_count }],
     [data?.task_count],
   )
   const handleTabChange = useCallback(() => {}, [])
 
-  const isValidId = Number.isFinite(id) && id > 0
   const title = data?.name ?? 'Обзор проекта'
   const breadcrumbs = data?.name ? `Главная / Проекты / ${data.name}` : 'Главная / Проекты'
   const description = !isValidId
@@ -33,6 +35,7 @@ export function ProjectOverviewPage() {
       : data
         ? data.description
         : 'Загрузка данных проекта…'
+  const isEditDisabled = !isValidId || isError || data == null
 
   return (
     <section className={styles.root}>
@@ -43,8 +46,11 @@ export function ProjectOverviewPage() {
         actions={
           <AppButton
             primary
-            disabled={!isValidId}
-            onClick={() => navigate(`/projects/${id}/edit`)}
+            disabled={isEditDisabled}
+            onClick={() => {
+              if (projectId == null) return
+              navigate(`/projects/${projectId}/edit`)
+            }}
           >
             {'Редактировать'}
           </AppButton>

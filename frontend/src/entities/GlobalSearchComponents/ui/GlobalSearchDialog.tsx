@@ -1,9 +1,11 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import type { ChangeEvent, KeyboardEvent, MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
 import { SearchResultRow } from './SearchResultRow.tsx'
 import { SearchKeycap } from './SearchKeycap.tsx'
 import type { GlobalSearchResultDTO, GlobalSearchSectionDTO } from '../../../shared/generated/dto.ts'
+import { acquireModalLayer } from '../lib/modalLayer.ts'
 import styles from './GlobalSearchDialog.module.css'
 
 const MemoizedSearchResultRow = memo(SearchResultRow)
@@ -11,6 +13,7 @@ const MemoizedSearchKeycap = memo(SearchKeycap)
 const MemoizedAppTextInput = memo(AppTextInput)
 
 const emptySections: readonly GlobalSearchSectionDTO[] = []
+const SECTION_RESULT_CAP = 50
 
 export type GlobalSearchFilterId =
   | 'everywhere'
@@ -97,6 +100,13 @@ export function GlobalSearchDialog({
   const titleId = useId()
   const resultsListId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
+  const backdropRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const root = backdropRef.current
+    if (root == null) return
+    return acquireModalLayer(root)
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -125,8 +135,9 @@ export function GlobalSearchDialog({
     return () => window.removeEventListener('keydown', handleGlobalKeyDown, true)
   }, [onClose])
 
+  const isBusy = isLoading || isFetching
   const { visibleSections, flatResults, sectionStarts } = useMemo(() => {
-    const nextVisibleSections = isError || isLoading ? emptySections : sections
+    const nextVisibleSections = isError || isBusy ? emptySections : sections
     const nextFlatResults: GlobalSearchResultDTO[] = []
     const nextSectionStarts: number[] = []
 
@@ -142,7 +153,7 @@ export function GlobalSearchDialog({
       flatResults: nextFlatResults,
       sectionStarts: nextSectionStarts,
     }
-  }, [isError, isLoading, sections])
+  }, [isBusy, isError, sections])
   const total = flatResults.length
   const rowHandlers = useMemo(
     () =>
@@ -156,8 +167,15 @@ export function GlobalSearchDialog({
     activeIndex >= 0 && activeIndex < total
       ? `${resultsListId}-option-${activeIndex}`
       : undefined
-  const baseSummary = `${total} ${plural(total, 'совпадение', 'совпадения', 'совпадений')} · ${visibleSections.length} ${plural(visibleSections.length, 'раздел', 'раздела', 'разделов')}`
-  const summary = isFetching ? `${baseSummary} · обновление…` : baseSummary
+  const hasCappedSection = visibleSections.some(
+    (section) => section.results.length >= SECTION_RESULT_CAP,
+  )
+  const resultsLabel = `${total} ${plural(total, 'совпадение', 'совпадения', 'совпадений')}`
+  const sectionsLabel = `${visibleSections.length} ${plural(visibleSections.length, 'раздел', 'раздела', 'разделов')}`
+  const baseSummary = hasCappedSection
+    ? `Показано ${resultsLabel} · ${sectionsLabel}`
+    : `${resultsLabel} · ${sectionsLabel}`
+  const summary = isBusy ? 'Ищем…' : baseSummary
 
   useEffect(() => {
     if (activeOptionId == null) return
@@ -207,11 +225,21 @@ export function GlobalSearchDialog({
     }
   }
 
+  const focusQueryInput = () => {
+    const queryInput = dialogRef.current?.querySelector<HTMLInputElement>(
+      'input[role="combobox"]',
+    )
+    if (queryInput != null && document.activeElement !== queryInput) {
+      queryInput.focus()
+    }
+  }
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       if (total === 0) return
       onActiveIndexChange(activeIndex < 0 ? 0 : (activeIndex + 1) % total)
+      focusQueryInput()
       return
     }
     if (event.key === 'ArrowUp') {
@@ -220,13 +248,20 @@ export function GlobalSearchDialog({
       onActiveIndexChange(
         activeIndex < 0 ? total - 1 : (activeIndex - 1 + total) % total,
       )
+      focusQueryInput()
       return
     }
     if (event.key === 'Enter') {
       if (event.defaultPrevented) return
-      if ((event.target as HTMLElement).closest('button') != null) return
+      const target = event.target as HTMLElement | null
+      const button = target?.closest('button') ?? null
+      const isFilterChip =
+        button?.hasAttribute('data-global-search-chip') ?? false
+      const hasActiveResult = activeIndex >= 0 && activeIndex < total
+      if (button != null && !isFilterChip) return
+      if (isFilterChip && !hasActiveResult) return
       event.preventDefault()
-      if (activeIndex < 0 || activeIndex >= total) return
+      if (!hasActiveResult) return
       onOpenResult(flatResults[activeIndex])
       return
     }
@@ -235,8 +270,12 @@ export function GlobalSearchDialog({
     }
   }
 
-  return (
-    <div className={styles.backdrop} onClick={handleBackdropClick}>
+  return createPortal(
+    <div
+      ref={backdropRef}
+      className={styles.backdrop}
+      onClick={handleBackdropClick}
+    >
       <div
         ref={dialogRef}
         role="dialog"
@@ -327,6 +366,7 @@ export function GlobalSearchDialog({
                   type="button"
                   className={active ? `${styles.chip} ${styles.chipActive}` : styles.chip}
                   aria-pressed={active}
+                  data-global-search-chip=""
                   onClick={() => onFilterChange(option.value)}
                 >
                   {option.label}
@@ -357,6 +397,11 @@ export function GlobalSearchDialog({
               >
                 <div className={styles.sectionHeader} role="presentation">
                   <span className={styles.sectionTitle}>{section.title}</span>
+                  {section.results.length >= SECTION_RESULT_CAP ? (
+                    <span className={styles.sectionCapNote}>
+                      Показаны первые 50 совпадений
+                    </span>
+                  ) : null}
                   <span className={styles.sectionCount}>{section.results.length}</span>
                 </div>
                 {section.results.map((result, localIndex) => {
@@ -386,7 +431,7 @@ export function GlobalSearchDialog({
                 ? errorMessage
                 : 'Не удалось выполнить поиск. Попробуйте ещё раз.'}
             </div>
-          ) : isLoading ? (
+          ) : isBusy ? (
             <div className={styles.emptyState} role="status">
               Ищем…
             </div>
@@ -413,7 +458,8 @@ export function GlobalSearchDialog({
         </div>
         <span className={styles.help}>↑↓ навигация · ↵ открыть · esc закрыть</span>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

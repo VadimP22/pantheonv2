@@ -2,9 +2,12 @@
 
 import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AnnouncementDTO } from '../../../shared/generated/dto.ts'
+import { deleteAnnouncement } from '../../../shared/api/announcements.ts'
 import { getMarkdownFile } from '../../../shared/api/markdownFiles.ts'
 import { markdownFileKeys } from '../../../shared/api/keys.ts'
 import AnnouncementCard from './AnnouncementCard.tsx'
@@ -20,7 +23,12 @@ vi.mock('../../../shared/api/markdownFiles.ts', () => ({
   getMarkdownFile: vi.fn(),
 }))
 
+vi.mock('../../../shared/api/announcements.ts', () => ({
+  deleteAnnouncement: vi.fn(),
+}))
+
 const getMarkdownFileMock = vi.mocked(getMarkdownFile)
+const deleteAnnouncementMock = vi.mocked(deleteAnnouncement)
 
 function makeAnnouncement(overrides: Partial<AnnouncementDTO> = {}): AnnouncementDTO {
   return {
@@ -34,18 +42,21 @@ function makeAnnouncement(overrides: Partial<AnnouncementDTO> = {}): Announcemen
 
 function renderCard(item: AnnouncementDTO) {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const view = render(
-    <QueryClientProvider client={queryClient}>
-      <AnnouncementCard item={item} />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <AnnouncementCard item={item} />
+      </QueryClientProvider>
+    </MemoryRouter>,
   )
   return { ...view, queryClient }
 }
 
 beforeEach(() => {
   getMarkdownFileMock.mockResolvedValue({ id: 2, content: '# Из markdown' })
+  deleteAnnouncementMock.mockResolvedValue(undefined)
 })
 
 afterEach(cleanup)
@@ -141,5 +152,73 @@ describe('AnnouncementCard', () => {
     expect(container.querySelector('b')).toBeNull()
     expect((window as unknown as { __cardXss?: boolean }).__cardXss).toBeUndefined()
     expect(screen.getByRole('heading', { level: 1, name: 'Безопасно' })).toBeInTheDocument()
+  })
+
+  it('показывает полный длинный заголовок и доступные действия с href', () => {
+    const longTitle =
+      'Очень длинный заголовок объявления '.repeat(12) + 'КОНЕЦ_ЗАГОЛОВКА'
+    renderCard(
+      makeAnnouncement({
+        id: 7,
+        title: longTitle,
+        description: 'Описание',
+        content: '# Содержимое',
+      }),
+    )
+
+    expect(
+      screen.getByRole('heading', { level: 2, name: longTitle }),
+    ).toBeInTheDocument()
+    const readLink = screen.getByRole('link', { name: /Читать полностью/ })
+    expect(readLink).toHaveTextContent('Читать полностью')
+    expect(readLink).toHaveAttribute('href', '/announcements/7')
+    const editLink = screen.getByRole('link', { name: /Редактировать/ })
+    expect(editLink).toHaveTextContent('Редактировать')
+    expect(editLink).toHaveAttribute('href', '/announcements/7/edit')
+    const deleteButton = screen.getByRole('button', { name: /Удалить/ })
+    expect(deleteButton).toHaveTextContent('Удалить')
+  })
+
+  it('открывает подтверждение удаления и удаляет объявление после подтверждения', async () => {
+    const user = userEvent.setup()
+    renderCard(makeAnnouncement({ id: 5, title: 'Удаляемое', content: 'Текст' }))
+
+    await user.click(screen.getByRole('button', { name: /Удалить/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Удалить объявление?' })
+    expect(within(dialog).getByText(/Удаляемое/)).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+
+    await waitFor(() => {
+      expect(deleteAnnouncementMock).toHaveBeenCalledWith(5)
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+  })
+
+  it('не удаляет объявление при отмене подтверждения', async () => {
+    const user = userEvent.setup()
+    renderCard(makeAnnouncement({ id: 5, title: 'Отменяемое', content: 'Текст' }))
+
+    await user.click(screen.getByRole('button', { name: /Удалить/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Удалить объявление?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+
+    expect(deleteAnnouncementMock).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('показывает ошибку удаления в диалоге', async () => {
+    deleteAnnouncementMock.mockRejectedValueOnce(new Error('Сбой удаления'))
+    const user = userEvent.setup()
+    renderCard(makeAnnouncement({ id: 5, title: 'Ошибочное', content: 'Текст' }))
+
+    await user.click(screen.getByRole('button', { name: /Удалить/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Удалить объявление?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Удалить' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Ошибка: Сбой удаления')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 })

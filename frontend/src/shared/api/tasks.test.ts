@@ -53,6 +53,23 @@ describe('listTasks', () => {
     await listTasks({ page: 3, pageSize: 10, mine: false })
     expect(fetch).toHaveBeenCalledWith('/api/tasks?page=3&page_size=10', undefined)
   })
+
+  it('сериализует done=true и done=false только когда параметр определён', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(emptyPage), { status: 200 }))
+    await listTasks({ done: false })
+    expect(fetch).toHaveBeenCalledWith('/api/tasks?page=1&page_size=6&done=false', undefined)
+
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(emptyPage), { status: 200 }))
+    await listTasks({ page: 2, pageSize: 10, mine: true, projectId: 42, done: true })
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/tasks?page=2&page_size=10&mine=true&project_id=42&done=true',
+      undefined,
+    )
+
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(emptyPage), { status: 200 }))
+    await listTasks({ done: undefined })
+    expect(fetch).toHaveBeenCalledWith('/api/tasks?page=1&page_size=6', undefined)
+  })
 })
 
 describe('updateTask', () => {

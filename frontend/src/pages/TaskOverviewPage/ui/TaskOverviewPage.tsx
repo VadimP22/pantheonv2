@@ -16,12 +16,19 @@ import { useTask } from '../../../features/Task/hooks/useTask.ts'
 import { useDepositTask } from '../../../features/Task/hooks/useDepositTask.ts'
 import { useUpdateTask } from '../../../features/Task/hooks/useUpdateTask.ts'
 import { TaskProjectLinkAction } from '../../../features/TaskProjectLink/ui/TaskProjectLinkAction.tsx'
+import TaskDeleteAction from '../../../features/Task/ui/TaskDeleteAction.tsx'
 import { useParticipantCount } from '../../../features/Task/hooks/useParticipantCount.ts'
 import { useMyParticipation } from '../../../features/Task/hooks/useMyParticipation.ts'
 import { useToggleParticipation } from '../../../features/Task/hooks/useToggleParticipation.ts'
 import { useTaskStockpile } from '../../../entities/TaskComponents/hooks/useTaskStockpile.ts'
 import { useTaskProject } from '../../../entities/TaskComponents/hooks/useTaskProject.ts'
 import { useItemLocalization } from '../../../features/localization/hooks/useItemLocalization.ts'
+import {
+  describeTaskLoadError,
+  describeTaskMutationError,
+  parseStrictCount,
+  parseTaskId,
+} from '../../../features/Task/lib/taskValidation.ts'
 import { formatCoordinates } from '../../../shared/lib/formatCoordinates.ts'
 import {
   STACK_SIZE,
@@ -33,14 +40,19 @@ import type { TaskDTO } from '../../../shared/generated/dto.ts'
 import styles from './TaskOverviewPage.module.css'
 
 const FORM_ID = 'deposit-task-form'
+const DEPOSIT_COUNT_INPUT_ID = 'task-overview-deposit-count'
+const DEPOSIT_COUNT_ERROR_ID = 'task-overview-deposit-count-error'
+const DEPOSIT_COUNT_ERROR_MESSAGE =
+  'Количество должно быть целым числом от 1 до 1 000 000 000.'
 
 const QUICK_ADD = [64, 128, 256, 512]
 
 export function TaskOverviewPage() {
   const navigate = useNavigate()
   const params = useParams()
-  const id = Number(params.id)
-  const isValidId = Number.isFinite(id) && id > 0
+  const parsedId = parseTaskId(params.id)
+  const id = parsedId ?? 0
+  const isValidId = parsedId != null
 
   const { data: task, isError, error } = useTask(id)
   const handleGoToTasks = useCallback(() => navigate('/tasks'), [navigate])
@@ -49,7 +61,7 @@ export function TaskOverviewPage() {
   const description = !isValidId
     ? 'Некорректный идентификатор задачи.'
     : isError
-      ? `Не удалось загрузить задачу: ${error.message}`
+      ? describeTaskLoadError(error)
       : task
         ? task.description !== ''
           ? task.description
@@ -68,6 +80,7 @@ export function TaskOverviewPage() {
               <AppButton primary onClick={handleGoToEdit}>{'Редактировать'}</AppButton>
               <TaskProjectLinkAction task={task} />
               <ParticipantButton taskId={id} />
+              <TaskDeleteAction task={task} />
               <AppButton onClick={handleGoToTasks}>{'К задачам'}</AppButton>
             </>
           ) : (
@@ -109,7 +122,7 @@ function DoneToggle({ task }: { task: TaskDTO }) {
       </AppButton>
       {isError && (
         <AppText className={styles.error} role="alert">
-          {`Ошибка: ${error?.message}`}
+          {describeTaskMutationError(error, 'update')}
         </AppText>
       )}
     </>
@@ -185,17 +198,18 @@ const DepositBlock = function DepositBlock({
 }) {
   const [countText, setCountText] = useState('1')
   const { mutate, isPending, isError, error } = useDepositTask(id)
-  const parsed = Number(countText)
-  const count = Number.isFinite(parsed) ? Math.floor(parsed) : 0
+  const count = parseStrictCount(countText, 1)
+  const countError = count == null ? DEPOSIT_COUNT_ERROR_MESSAGE : null
   const handleSubmit = useCallback(
     (event: FormEvent) => {
       event.preventDefault()
+      if (count == null) return
       mutate({ count }, { onSuccess: () => setCountText('1') })
     },
     [count, mutate],
   )
   const addToCount = useCallback(
-    (delta: number) => setCountText(String(Math.max(0, count) + delta)),
+    (delta: number) => setCountText(String((count ?? 0) + delta)),
     [count],
   )
 
@@ -232,24 +246,43 @@ const DepositBlock = function DepositBlock({
       </AppTitle>
       <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit}>
         <div className={styles.preview}>
-          <InventorySlotWithItem itemId={task.item_id} count={count} />
+          <InventorySlotWithItem itemId={task.item_id} count={count ?? undefined} />
         </div>
         <div className={styles.field}>
-          <AppText className={styles.label}>{'Количество'}</AppText>
-          <AppNumericInput value={countText} onChange={(e) => setCountText(e.target.value)} />
+          <label className={styles.label} htmlFor={DEPOSIT_COUNT_INPUT_ID}>
+            {'Количество'}
+          </label>
+          <AppNumericInput
+            id={DEPOSIT_COUNT_INPUT_ID}
+            value={countText}
+            onChange={(e) => setCountText(e.target.value)}
+            aria-invalid={countError != null || undefined}
+            aria-describedby={countError != null ? DEPOSIT_COUNT_ERROR_ID : undefined}
+          />
+          {countError != null && (
+            <AppText id={DEPOSIT_COUNT_ERROR_ID} className={styles.error} role="alert">
+              {countError}
+            </AppText>
+          )}
         </div>
         <div className={styles.quickAdd}>
           {QUICK_ADD.map((delta) => (
             <AppButton key={delta} onClick={() => addToCount(delta)}>{`+${delta}`}</AppButton>
           ))}
         </div>
-        <AppText className={styles.caption}>
-          {`${formatItems(count)} = ${formatStacks(Math.floor(count / STACK_SIZE))}`}
-        </AppText>
-        <AppButton primary type="submit" form={FORM_ID} disabled={isPending || count < 1}>
+        {count != null && (
+          <AppText className={styles.caption}>
+            {`${formatItems(count)} = ${formatStacks(Math.floor(count / STACK_SIZE))}`}
+          </AppText>
+        )}
+        <AppButton primary type="submit" form={FORM_ID} disabled={isPending || count == null}>
           {'Внести'}
         </AppButton>
-        {isError && <AppText className={styles.error}>{`Ошибка: ${error?.message}`}</AppText>}
+        {isError && (
+          <AppText className={styles.error} role="alert">
+            {describeTaskMutationError(error, 'deposit')}
+          </AppText>
+        )}
       </form>
     </AppCard>
   )

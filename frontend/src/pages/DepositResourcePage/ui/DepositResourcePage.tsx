@@ -10,63 +10,89 @@ import InventorySlotWithItem from '../../../entities/InventoryComponents/ui/Inve
 import ItemPicker from '../../../features/itemCompletions/ui/ItemPicker.tsx'
 import { useStockpile } from '../../../features/Stockpile/hooks/useStockpile.ts'
 import { useDepositStockpileResource } from '../../../features/Stockpile/hooks/useDepositStockpileResource.ts'
+import { validateQuantity } from '../../../features/Stockpile/lib/quantity.ts'
+import {
+  describeDepositResourceError,
+  describeStockpileLoadError,
+} from '../../../features/Stockpile/lib/stockpileErrors.ts'
 import styles from './DepositResourcePage.module.css'
 
 const FORM_ID = 'deposit-resource-form'
 
-interface DepositItemFieldProps {
-  value: string
-  onChange: (next: string | null) => void
-}
-
-const DepositItemField = memo(function DepositItemField({
-  value,
-  onChange,
-}: DepositItemFieldProps) {
-  return (
-    <div className={styles.field}>
-      <AppText className={styles.label}>{'Предмет'}</AppText>
-      <ItemPicker
-        value={value || null}
-        onChange={onChange}
-        placeholder="Название предмета…"
-      />
-    </div>
-  )
-})
-
 interface DepositResourceFormProps {
   itemId: string
+  countText: string
+  countError: string | null
   onItemChange: (next: string | null) => void
+  onCountChange: (next: string) => void
   onSubmit: (count: number) => void
   errorMessage: string | null
+  isPending: boolean
 }
 
 const DepositResourceForm = memo(function DepositResourceForm({
   itemId,
+  countText,
+  countError,
   onItemChange,
+  onCountChange,
   onSubmit,
   errorMessage,
+  isPending,
 }: DepositResourceFormProps) {
-  const [countText, setCountText] = useState('1')
-  const count = Math.max(1, Math.floor(Number(countText) || 0))
+  const validation = validateQuantity(countText)
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
-    onSubmit(count)
+    if (validation.value == null || isPending) return
+    onSubmit(validation.value)
   }
 
   return (
-    <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit}>
+    <form id={FORM_ID} className={styles.form} onSubmit={handleSubmit} noValidate>
       <div className={styles.preview}>
-        <InventorySlotWithItem itemId={itemId || undefined} count={count} selected={!!itemId} />
+        <InventorySlotWithItem
+          itemId={itemId || undefined}
+          count={validation.value ?? undefined}
+          selected={!!itemId}
+        />
       </div>
-      <DepositItemField value={itemId} onChange={onItemChange} />
       <div className={styles.field}>
-        <AppText className={styles.label}>{'Количество'}</AppText>
-        <AppNumericInput value={countText} onChange={(e) => setCountText(e.target.value)} />
+        <label className={styles.itemLabel}>
+          <span className={styles.label}>{'Предмет'}</span>
+          <ItemPicker
+            value={itemId || null}
+            onChange={onItemChange}
+            placeholder="Название предмета…"
+            disabled={isPending}
+          />
+        </label>
       </div>
-      {errorMessage != null && <AppText className={styles.error}>{errorMessage}</AppText>}
+      <div className={styles.field}>
+        <label htmlFor="deposit-count" className={styles.label}>
+          {'Количество'}
+        </label>
+        <AppNumericInput
+          id="deposit-count"
+          value={countText}
+          onChange={(event) => onCountChange(event.target.value)}
+          min={1}
+          step={1}
+          disabled={isPending}
+          aria-invalid={countError != null}
+          aria-describedby={countError != null ? 'deposit-count-error' : undefined}
+        />
+        {countError != null && (
+          <AppText id="deposit-count-error" role="alert" className={styles.error}>
+            {countError}
+          </AppText>
+        )}
+      </div>
+      {errorMessage != null && (
+        <AppText role="alert" className={styles.error}>
+          {errorMessage}
+        </AppText>
+      )}
     </form>
   )
 })
@@ -75,57 +101,94 @@ export function DepositResourcePage() {
   const navigate = useNavigate()
   const params = useParams()
   const id = Number(params.id)
-  const { data } = useStockpile(id)
-  const { mutate, isPending, isError, error } = useDepositStockpileResource(id)
+  const { data, isError: isStockpileError, error: stockpileError } = useStockpile(id)
+  const {
+    mutate,
+    isPending: isMutating,
+    isError: isMutationError,
+    error: mutationError,
+    reset,
+  } = useDepositStockpileResource(id)
   const [itemId, setItemId] = useState('')
-  const handleItemChange = useCallback((next: string | null) => {
-    setItemId(next ?? '')
-  }, [])
+  const [countText, setCountText] = useState('1')
+  const countValidation = validateQuantity(countText)
+  const handleItemChange = useCallback(
+    (next: string | null) => {
+      setItemId(next ?? '')
+      reset()
+    },
+    [reset],
+  )
+  const handleCountChange = useCallback(
+    (next: string) => {
+      setCountText(next)
+      reset()
+    },
+    [reset],
+  )
+
+  const isValidId = Number.isFinite(id) && id > 0
+  const loaded = isValidId && !isStockpileError && data !== undefined
+  const headerState = !isValidId
+    ? { title: 'Внесение ресурса', description: 'Некорректный идентификатор склада.' }
+    : isStockpileError
+      ? describeStockpileLoadError(stockpileError, id)
+      : data !== undefined
+        ? {
+            title: data.name,
+            description: `Внести ресурс на склад «${data.name}»`,
+          }
+        : { title: 'Внесение ресурса', description: 'Загрузка данных склада…' }
+
+  const isValidForm = itemId.trim() !== '' && countValidation.error == null
+  const errorMessage = isMutationError ? describeDepositResourceError(mutationError) : null
   const handleSubmit = useCallback(
     (count: number) => {
+      if (!isValidForm || isMutating) return
       mutate(
-        { item_id: itemId, count },
+        { item_id: itemId.trim(), count },
         { onSuccess: () => navigate(`/stockpiles/${id}`) },
       )
     },
-    [itemId, id, mutate, navigate],
+    [id, isValidForm, isMutating, itemId, mutate, navigate],
   )
-  const errorMessage = isError ? `Ошибка: ${error?.message}` : null
-
-  const isValidId = Number.isFinite(id) && id > 0
-  const title = data?.name ?? 'Внесение ресурса'
-  const description = !isValidId
-    ? 'Некорректный идентификатор склада.'
-    : data
-      ? `Внести ресурс на склад «${data.name}»`
-      : 'Загрузка данных склада…'
-
-  const isValidForm = !!itemId
 
   return (
     <section>
       <PageHeader
         breadcrumbs="Главная / Склады / Обзор / Внесение ресурса"
-        title={title}
-        description={description}
+        title={headerState.title}
+        description={headerState.description}
         actions={
           <>
-            <AppButton primary type="submit" form={FORM_ID} disabled={isPending || !isValidForm}>
-              {'Внести'}
-            </AppButton>
-            <AppButton onClick={() => navigate(`/stockpiles/${id}`)}>{'Отмена'}</AppButton>
+            {loaded && (
+              <AppButton primary type="submit" form={FORM_ID} disabled={isMutating || !isValidForm}>
+                {'Внести'}
+              </AppButton>
+            )}
+            {loaded ? (
+              <AppButton onClick={() => navigate(`/stockpiles/${id}`)}>{'Отмена'}</AppButton>
+            ) : (
+              <AppButton onClick={() => navigate('/stockpiles')}>{'К складам'}</AppButton>
+            )}
           </>
         }
       />
 
-      <AppCard secondary>
-        <DepositResourceForm
-          itemId={itemId}
-          onItemChange={handleItemChange}
-          onSubmit={handleSubmit}
-          errorMessage={errorMessage}
-        />
-      </AppCard>
+      {loaded && data && (
+        <AppCard secondary>
+          <DepositResourceForm
+            itemId={itemId}
+            countText={countText}
+            countError={countValidation.error}
+            onItemChange={handleItemChange}
+            onCountChange={handleCountChange}
+            onSubmit={handleSubmit}
+            errorMessage={errorMessage}
+            isPending={isMutating}
+          />
+        </AppCard>
+      )}
     </section>
   )
 }
