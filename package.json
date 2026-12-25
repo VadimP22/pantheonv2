@@ -7,6 +7,7 @@
   "scripts": {
     "generate": "node scripts/check-tygo.mjs && npm run generate --prefix frontend",
     "install:ui": "npm install --prefix frontend",
+    "dev": "node scripts/dev.mjs",
     "build:ui": "npm run generate --prefix frontend && npm run build --prefix frontend",
     "copy-dist": "node scripts/copy-dist.mjs",
     "build": "npm run build:ui && npm run copy-dist && go -C backend build -tags ui -o backend.exe .",
