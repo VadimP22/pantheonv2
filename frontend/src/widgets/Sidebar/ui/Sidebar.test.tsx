@@ -100,6 +100,52 @@ describe('Sidebar', () => {
     }
   })
 
+  it.each([
+    '/projects/42/missing',
+    '/tasks/5/foo',
+    '/announcements/foo',
+    '/stockpiles/7/foo',
+    '/projects/42/edit/extra',
+  ])('не активирует раздел на неизвестном вложенном пути %s', (path) => {
+    renderSidebar(path)
+
+    for (const link of screen.getAllByRole('link')) {
+      expect(link).not.toHaveAttribute('aria-current')
+    }
+  })
+
+  it.each([
+    ['/Projects', 'Проекты'],
+    ['/PROJECTS/42', 'Проекты'],
+    ['/Tasks/5/Edit', 'Задачи'],
+    ['/Stockpiles/7/Deposit', 'Склады'],
+    ['/Announcements/Create', 'Объявления'],
+  ])('учитывает регистр пути %s', (path, sectionName) => {
+    renderSidebar(path)
+
+    expect(screen.getByRole('link', { name: sectionName })).toHaveAttribute('aria-current', 'page')
+    const activeLinks = screen
+      .getAllByRole('link')
+      .filter((link) => link.getAttribute('aria-current') === 'page')
+    expect(activeLinks).toHaveLength(1)
+  })
+
+  it.each([
+    ['/projects/42/edit', 'Проекты'],
+    ['/projects/create', 'Проекты'],
+    ['/tasks/5/edit', 'Задачи'],
+    ['/tasks/5/deposit', 'Задачи'],
+    ['/tasks/create', 'Задачи'],
+    ['/stockpiles/7/deposit', 'Склады'],
+    ['/stockpiles/7/deposit/minecraft:stone', 'Склады'],
+    ['/stockpiles/create', 'Склады'],
+    ['/announcements/create', 'Объявления'],
+  ])('оставляет активным известный вложенный маршрут %s', (path, sectionName) => {
+    renderSidebar(path)
+
+    expect(screen.getByRole('link', { name: sectionName })).toHaveAttribute('aria-current', 'page')
+  })
+
   it('выполняет навигацию по клику', async () => {
     const user = userEvent.setup()
     renderSidebar('/')

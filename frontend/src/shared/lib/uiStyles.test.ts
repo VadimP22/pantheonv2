@@ -11,6 +11,9 @@ const appTextButtonCss = readText('../AppTextButton/ui/AppTextButton.module.css'
 const themeSwitcherCss = readText('../../features/theme/ui/AppThemeSwitcher.module.css')
 const sidebarButtonCss = readText('../../entities/SidebarComponents/ui/sidebarButton.module.css')
 const sidebarUserCardCss = readText('../../widgets/Sidebar/ui/SidebarUserCard.module.css')
+const headerSearchBarCss = readText(
+  '../../entities/HeaderComponents/HeaderSearchBar/ui/HeaderSearchBar.module.css',
+)
 const appDropDownCss = readText('../AppDropDown/ui/AppDropDown.module.css')
 const tabSelectorCss = readText('../TabSelector/ui/TabSelector.module.css')
 const appTextInputCss = readText('../AppTextInput/ui/AppTextInput.module.css')
@@ -37,13 +40,14 @@ function expectFocusVisible(css: string, selector: string) {
   expect(body).toMatch(/outline:\s*2px solid var\(--focus-ring(?:-on-dark)?\)/)
 }
 
-describe('контракт focus-visible', () => {
+describe('focusVisibleContract', () => {
   it('объявляет focus-visible кольца для всех общих контролов', () => {
     expectFocusVisible(appButtonCss, '.root:focus-visible')
     expectFocusVisible(appTextButtonCss, '.root:focus-visible')
     expectFocusVisible(themeSwitcherCss, '.root:focus-visible')
     expectFocusVisible(sidebarButtonCss, '.root:focus-visible')
     expectFocusVisible(sidebarUserCardCss, '.logout:focus-visible')
+    expectFocusVisible(headerSearchBarCss, '.root:focus-visible')
     expectFocusVisible(appDropDownCss, '.select:focus-visible')
     expectFocusVisible(tabSelectorCss, '.tab:focus-visible')
     expectFocusVisible(appTextInputCss, '.input:focus-visible')
@@ -60,6 +64,7 @@ describe('контракт focus-visible', () => {
       themeSwitcherCss,
       sidebarButtonCss,
       sidebarUserCardCss,
+      headerSearchBarCss,
       appDropDownCss,
       tabSelectorCss,
       appTextInputCss,
@@ -75,7 +80,7 @@ describe('контракт focus-visible', () => {
   })
 })
 
-describe('контракт disabled и hover', () => {
+describe('disabledAndHoverContract', () => {
   it('AppButton приглушается и не реагирует на hover в disabled', () => {
     const disabled = ruleBody(appButtonCss, '.root:disabled')
     expect(disabled).toContain('opacity')
@@ -93,7 +98,7 @@ describe('контракт disabled и hover', () => {
   })
 })
 
-describe('контракт layout и shared-инпутов', () => {
+describe('layoutAndSharedInputsContract', () => {
   it('PageHeader допускает перенос и сжатие actions', () => {
     expect(ruleBody(pageHeaderCss, '.titleRow')).toMatch(/flex-wrap:\s*wrap/)
     const heading = ruleBody(pageHeaderCss, '.heading')

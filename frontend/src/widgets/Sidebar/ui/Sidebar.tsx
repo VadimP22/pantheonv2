@@ -24,11 +24,32 @@ const sections: { id: SidebarSection; to: string; label: string; icon: IconDefin
 ]
 
 function getActiveSection(pathname: string): SidebarSection | null {
-  if (pathname === '/') return 'overview'
-  if (pathname === '/projects' || pathname.startsWith('/projects/')) return 'projects'
-  if (pathname === '/tasks' || pathname.startsWith('/tasks/')) return 'tasks'
-  if (pathname === '/announcements' || pathname.startsWith('/announcements/')) return 'announcements'
-  if (pathname === '/stockpiles' || pathname.startsWith('/stockpiles/')) return 'stockpiles'
+  const lower = pathname.toLowerCase()
+  const normalized = lower.length > 1 ? lower.replace(/\/+$/, '') : lower
+  if (normalized === '' || normalized === '/') return 'overview'
+  const segments = normalized.split('/').filter((part) => part !== '')
+  const [first, second, third] = segments
+  if (first === 'projects') {
+    if (segments.length === 1 || segments.length === 2) return 'projects'
+    if (segments.length === 3 && third === 'edit') return 'projects'
+    return null
+  }
+  if (first === 'tasks') {
+    if (segments.length === 1 || segments.length === 2) return 'tasks'
+    if (segments.length === 3 && (third === 'edit' || third === 'deposit')) return 'tasks'
+    return null
+  }
+  if (first === 'announcements') {
+    if (segments.length === 1) return 'announcements'
+    if (segments.length === 2 && second === 'create') return 'announcements'
+    return null
+  }
+  if (first === 'stockpiles') {
+    if (segments.length === 1 || segments.length === 2) return 'stockpiles'
+    if (segments.length === 3 && third === 'deposit') return 'stockpiles'
+    if (segments.length === 4 && third === 'deposit') return 'stockpiles'
+    return null
+  }
   return null
 }
 

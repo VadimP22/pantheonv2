@@ -41,4 +41,42 @@ describe('AppPaginator', () => {
     await user.click(screen.getByRole('button', { name: '‹ Назад' }))
     expect(onPageChange).toHaveBeenCalledWith(1)
   })
+
+  it.each([
+    [2, 1, 1],
+    [2, 0, 1],
+    [3, 2, 2],
+  ])('исправляет page=%d при totalPages=%d на %d', (page, totalPages, expected) => {
+    const onPageChange = vi.fn()
+    render(<AppPaginator page={page} totalPages={totalPages} onPageChange={onPageChange} />)
+
+    expect(onPageChange).toHaveBeenCalledTimes(1)
+    expect(onPageChange).toHaveBeenCalledWith(expected)
+  })
+
+  it('не вызывает onPageChange для валидных page и totalPages', () => {
+    for (const [page, totalPages] of [
+      [1, 0],
+      [1, 1],
+      [1, 2],
+      [2, 2],
+    ]) {
+      const onPageChange = vi.fn()
+      const { unmount } = render(
+        <AppPaginator page={page} totalPages={totalPages} onPageChange={onPageChange} />,
+      )
+      expect(onPageChange).not.toHaveBeenCalled()
+      unmount()
+    }
+  })
+
+  it('возвращает null при исправлении out-of-range page', () => {
+    const onPageChange = vi.fn()
+    const { container } = render(
+      <AppPaginator page={2} totalPages={1} onPageChange={onPageChange} />,
+    )
+
+    expect(container.firstChild).toBeNull()
+    expect(onPageChange).toHaveBeenCalledWith(1)
+  })
 })

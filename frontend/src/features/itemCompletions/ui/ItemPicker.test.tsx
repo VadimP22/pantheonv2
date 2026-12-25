@@ -314,6 +314,50 @@ describe('ItemPicker', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument()
   })
 
+  it('не показывает и не выбирает устаревшие placeholder-опции до завершения нового запроса', async () => {
+    let resolveSecond!: (value: { items: string[]; count: number }) => void
+    const secondPromise = new Promise<{ items: string[]; count: number }>((resolve) => {
+      resolveSecond = resolve
+    })
+    getItemCompletionsMock
+      .mockResolvedValueOnce({ items: ['minecraft:stick'], count: 1 })
+      .mockImplementationOnce(() => secondPromise)
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const { onChange } = renderItemPicker()
+    const input = screen.getByRole('combobox')
+    await user.type(input, 'st')
+    await advanceItemPickerDebounce()
+    const staleOption = await screen.findByRole('option', { name: 'minecraft:stick' })
+    expect(input).toHaveAttribute('aria-controls')
+
+    await user.type(input, 'o')
+    await advanceItemPickerDebounce()
+
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    expect(screen.getByText('Поиск…')).toBeInTheDocument()
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+    expect(input).not.toHaveAttribute('aria-activedescendant')
+    expect(input).not.toHaveAttribute('aria-controls')
+
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onChange).not.toHaveBeenCalled()
+    fireEvent.pointerDown(staleOption)
+    expect(onChange).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveSecond({ items: ['minecraft:stone'], count: 1 })
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    const freshOption = screen.getByRole('option', { name: 'minecraft:stone' })
+    expect(freshOption).toBeInTheDocument()
+    expect(input).toHaveAttribute('aria-controls', screen.getByRole('listbox').id)
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onChange).toHaveBeenCalledWith('minecraft:stone')
+  })
+
   it('показывает ошибку и пустой результат', async () => {
     getItemCompletionsMock.mockRejectedValueOnce(new Error('boom'))
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })

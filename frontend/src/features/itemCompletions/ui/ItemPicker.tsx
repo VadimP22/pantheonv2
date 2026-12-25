@@ -100,6 +100,12 @@ export const ItemPicker = memo(function ItemPicker({
   const { data, isPending, isError, isSuccess, isPlaceholderData } = useItemCompletions(trimmedQuery, 10)
   const items = useMemo(() => data?.items ?? [], [data])
   const itemNames = data?.item_names
+  const isPlaceholderDataRef = useRef(isPlaceholderData)
+  isPlaceholderDataRef.current = isPlaceholderData
+  const actionableItems = useMemo(
+    () => (isPlaceholderData || isError ? [] : items),
+    [isPlaceholderData, isError, items],
+  )
 
   useEffect(() => {
     if (previousValueRef.current === value) return
@@ -122,6 +128,7 @@ export const ItemPicker = memo(function ItemPicker({
 
   const selectItem = useCallback(
     (itemId: string) => {
+      if (isPlaceholderDataRef.current) return
       onChange(itemId)
       setDraft(itemId)
       setOpen(false)
@@ -189,27 +196,27 @@ export const ItemPicker = memo(function ItemPicker({
         case 'ArrowDown': {
           if (!open) return
           e.preventDefault()
-          if (items.length === 0) return
+          if (actionableItems.length === 0) return
           setActiveIndex((prev) =>
-            prev >= items.length - 1 ? 0 : prev + 1,
+            prev >= actionableItems.length - 1 ? 0 : prev + 1,
           )
           break
         }
         case 'ArrowUp': {
           if (!open) return
           e.preventDefault()
-          if (items.length === 0) return
+          if (actionableItems.length === 0) return
           setActiveIndex((prev) => {
-            if (prev >= items.length) return items.length - 1
-            return prev <= 0 ? items.length - 1 : prev - 1
+            if (prev >= actionableItems.length) return actionableItems.length - 1
+            return prev <= 0 ? actionableItems.length - 1 : prev - 1
           })
           break
         }
         case 'Enter': {
           if (!open) return
           e.preventDefault()
-          if (activeIndex >= 0 && items.length > activeIndex) {
-            const itemId = items[activeIndex]
+          if (activeIndex >= 0 && actionableItems.length > activeIndex) {
+            const itemId = actionableItems[activeIndex]
             if (itemId != null) selectItem(itemId)
           }
           break
@@ -223,14 +230,18 @@ export const ItemPicker = memo(function ItemPicker({
         }
       }
     },
-    [activeIndex, disabled, items, open, selectItem],
+    [activeIndex, actionableItems, disabled, open, selectItem],
   )
 
   useEffect(() => {
-    if (activeIndex >= items.length) {
+    if (isPlaceholderData && activeIndex !== -1) {
+      setActiveIndex(-1)
+      return
+    }
+    if (activeIndex >= actionableItems.length) {
       setActiveIndex(-1)
     }
-  }, [items, activeIndex])
+  }, [actionableItems, activeIndex, isPlaceholderData])
 
   useEffect(() => {
     if (!open) return
@@ -246,25 +257,26 @@ export const ItemPicker = memo(function ItemPicker({
   }, [open])
 
   const showDropdown = open && trimmedQuery !== '' && !disabled
+  const hasListbox = showDropdown && actionableItems.length > 0
   const activeItemId =
-    showDropdown && activeIndex >= 0 && items.length > activeIndex
-      ? items[activeIndex]
+    hasListbox && activeIndex >= 0 && actionableItems.length > activeIndex
+      ? actionableItems[activeIndex]
       : undefined
   const activeDescendant =
     activeItemId != null ? rowIdFor(baseId, activeItemId) : undefined
 
   let dropdownContent: ReactNode = null
   if (showDropdown) {
-    if (isPending && items.length === 0) {
+    if (isPlaceholderData || (isPending && actionableItems.length === 0)) {
       dropdownContent = <div className={styles.statusLine}>Поиск…</div>
     } else if (isError) {
       dropdownContent = <div className={styles.statusLine}>Не удалось загрузить список</div>
-    } else if (isSuccess && items.length === 0) {
+    } else if (isSuccess && actionableItems.length === 0) {
       dropdownContent = <div className={styles.statusLine}>Ничего не найдено</div>
-    } else if (items.length > 0) {
+    } else if (actionableItems.length > 0) {
       dropdownContent = (
         <div className={styles.dropdown} role="listbox" id={listboxId}>
-          {items.map((itemId, index) => (
+          {actionableItems.map((itemId, index) => (
             <ItemPickerRow
               key={itemId}
               id={rowIdFor(baseId, itemId)}
@@ -292,7 +304,7 @@ export const ItemPicker = memo(function ItemPicker({
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={showDropdown}
-        aria-controls={showDropdown ? listboxId : undefined}
+        aria-controls={hasListbox ? listboxId : undefined}
         aria-activedescendant={activeDescendant}
         aria-invalid={invalid || undefined}
         aria-describedby={invalid ? errorId : undefined}
