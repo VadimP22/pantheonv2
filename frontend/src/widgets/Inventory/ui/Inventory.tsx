@@ -1,5 +1,4 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
-import type { FormEvent } from 'react'
 import AppCard from '../../../shared/AppCard/ui/AppCard.tsx'
 import AppText from '../../../shared/AppText/ui/AppText.tsx'
 import AppTextInput from '../../../shared/AppTextInput/ui/AppTextInput.tsx'
@@ -7,13 +6,9 @@ import AppTitle from '../../../shared/AppTitle/ui/AppTitle.tsx'
 import AppOverflowTitle from '../../../shared/AppOverflowTitle/ui/AppOverflowTitle.tsx'
 import AppButton from '../../../shared/AppButton/ui/AppButton.tsx'
 import AppMinecraftIcon from '../../../shared/AppMinecraftIcon/ui/AppMinecraftIcon.tsx'
-import AppNumericInput from '../../../shared/AppNumericInput/ui/AppNumericInput.tsx'
 import InventorySlotWithItem from '../../../entities/InventoryComponents/ui/InventorySlotWithItem.tsx'
 import { useStockpileResources } from '../../../features/Stockpile/hooks/useStockpileResources.ts'
-import { useWithdrawStockpileResource } from '../../../features/Stockpile/hooks/useWithdrawStockpileResource.ts'
 import { formatItemStacks } from '../../../features/Stockpile/lib/formatItemStacks.ts'
-import { validateQuantity } from '../../../features/Stockpile/lib/quantity.ts'
-import { describeWithdrawResourceError } from '../../../features/Stockpile/lib/stockpileErrors.ts'
 import { useDebounce } from '../../../shared/lib/useDebounce.ts'
 import { useItemLocalization } from '../../../features/localization/hooks/useItemLocalization.ts'
 import type { StockpileResourceDTO } from '../../../shared/generated/dto.ts'
@@ -29,6 +24,7 @@ export interface InventoryProps {
   pageSize?: number
   className?: string
   onDeposit?: (itemId: string) => void
+  onWithdraw?: (itemId: string) => void
 }
 
 interface InventorySearchProps {
@@ -113,79 +109,16 @@ const InventoryGrid = memo(function InventoryGrid({
   )
 })
 
-interface WithdrawControlsProps {
-  stockpileId: number
-  item: InventoryItem
-}
-
-const WithdrawControls = memo(function WithdrawControls({
-  stockpileId,
-  item,
-}: WithdrawControlsProps) {
-  const [countText, setCountText] = useState('1')
-  const validation = validateQuantity(countText)
-  const { mutate, isPending, isError, error, reset } = useWithdrawStockpileResource(stockpileId)
-  const errorMessage = isError ? describeWithdrawResourceError(error) : null
-
-  const handleCountChange = useCallback(
-    (next: string) => {
-      setCountText(next)
-      if (isError) reset()
-    },
-    [isError, reset],
-  )
-
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault()
-    if (validation.value == null || isPending) return
-    mutate(
-      { item_id: item.itemId, count: validation.value },
-      { onSuccess: () => setCountText('1') },
-    )
-  }
-
-  return (
-    <form className={styles.withdrawForm} onSubmit={handleSubmit} noValidate>
-      <label htmlFor="withdraw-count" className={styles.withdrawLabel}>
-        {'Количество для списания'}
-      </label>
-      <AppNumericInput
-        id="withdraw-count"
-        value={countText}
-        onChange={(event) => handleCountChange(event.target.value)}
-        min={1}
-        step={1}
-        disabled={isPending}
-        aria-invalid={validation.error != null}
-        aria-describedby={validation.error != null ? 'withdraw-count-error' : undefined}
-      />
-      {validation.error != null && (
-        <AppText id="withdraw-count-error" role="alert" className={styles.withdrawError}>
-          {validation.error}
-        </AppText>
-      )}
-      {errorMessage != null && (
-        <AppText role="alert" className={styles.withdrawError}>
-          {errorMessage}
-        </AppText>
-      )}
-      <AppButton type="submit" disabled={isPending || validation.error != null}>
-        {'Списать'}
-      </AppButton>
-    </form>
-  )
-})
-
 interface InventoryDetailProps {
-  stockpileId: number
   selectedItem: InventoryItem | null
   onDeposit?: (itemId: string) => void
+  onWithdraw?: (itemId: string) => void
 }
 
 const InventoryDetail = memo(function InventoryDetail({
-  stockpileId,
   selectedItem,
   onDeposit,
+  onWithdraw,
 }: InventoryDetailProps) {
   const { data: localization, isPending: isLocPending } = useItemLocalization(
     selectedItem?.itemId ?? null,
@@ -196,6 +129,9 @@ const InventoryDetail = memo(function InventoryDetail({
   const handleDeposit = useCallback(() => {
     if (selectedItem) onDeposit?.(selectedItem.itemId)
   }, [selectedItem, onDeposit])
+  const handleWithdraw = useCallback(() => {
+    if (selectedItem) onWithdraw?.(selectedItem.itemId)
+  }, [selectedItem, onWithdraw])
 
   return (
     <AppCard className={styles.detail} aria-label="Выбранный предмет">
@@ -213,13 +149,10 @@ const InventoryDetail = memo(function InventoryDetail({
             {formatItemStacks(selectedItem.count)}
           </AppText>
 
-          <WithdrawControls
-            key={selectedItem.itemId}
-            stockpileId={stockpileId}
-            item={selectedItem}
-          />
-
           <div className={styles.detailActions}>
+            <AppButton disabled={!selectedItem} onClick={handleWithdraw}>
+              {'Списать'}
+            </AppButton>
             <AppButton disabled={!selectedItem} onClick={handleDeposit}>
               {'Внести'}
             </AppButton>
@@ -230,7 +163,13 @@ const InventoryDetail = memo(function InventoryDetail({
   )
 })
 
-export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: InventoryProps) {
+export function Inventory({
+  stockpileId,
+  pageSize = 27,
+  className,
+  onDeposit,
+  onWithdraw,
+}: InventoryProps) {
   const fullQuery = useStockpileResources(stockpileId)
   const [trimmedQuery, setTrimmedQuery] = useState('')
   const [page, setPage] = useState(1)
@@ -365,9 +304,9 @@ export function Inventory({ stockpileId, pageSize = 27, className, onDeposit }: 
         )}
       </AppCard>
       <InventoryDetail
-        stockpileId={stockpileId}
         selectedItem={selectedItem}
         onDeposit={onDeposit}
+        onWithdraw={onWithdraw}
       />
     </div>
   )

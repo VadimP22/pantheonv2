@@ -6,11 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ItemLocalizationDTO, StockpileResourceDTO } from '../../../shared/generated/dto.ts'
-import { ApiError } from '../../../shared/api/http.ts'
-import {
-  listStockpileResources,
-  withdrawStockpileResource,
-} from '../../../shared/api/stockpileResources.ts'
+import { listStockpileResources } from '../../../shared/api/stockpileResources.ts'
 import { getItemLocalization } from '../../../shared/api/itemLocalizations.ts'
 import Inventory from './Inventory.tsx'
 
@@ -23,7 +19,6 @@ vi.stubGlobal('ResizeObserver', ResizeObserverStub)
 
 vi.mock('../../../shared/api/stockpileResources.ts', () => ({
   listStockpileResources: vi.fn(),
-  withdrawStockpileResource: vi.fn(),
 }))
 
 vi.mock('../../../shared/api/itemLocalizations.ts', () => ({
@@ -31,7 +26,6 @@ vi.mock('../../../shared/api/itemLocalizations.ts', () => ({
 }))
 
 const listStockpileResourcesMock = vi.mocked(listStockpileResources)
-const withdrawStockpileResourceMock = vi.mocked(withdrawStockpileResource)
 const getItemLocalizationMock = vi.mocked(getItemLocalization)
 
 function makeResource(id: number): StockpileResourceDTO {
@@ -53,16 +47,22 @@ function createDeferred<T>() {
   return { promise, resolve }
 }
 
-function renderInventory(onDeposit = vi.fn()) {
+function renderInventory({
+  onDeposit = vi.fn(),
+  onWithdraw = vi.fn(),
+}: {
+  onDeposit?: (itemId: string) => void
+  onWithdraw?: (itemId: string) => void
+} = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   const { container } = render(
     <QueryClientProvider client={queryClient}>
-      <Inventory stockpileId={1} onDeposit={onDeposit} />
+      <Inventory stockpileId={1} onDeposit={onDeposit} onWithdraw={onWithdraw} />
     </QueryClientProvider>,
   )
-  return { container, onDeposit }
+  return { container, onDeposit, onWithdraw }
 }
 
 function getGrid() {
@@ -89,7 +89,6 @@ beforeEach(() => {
     if (!query) return resources
     return resources.filter((resource) => resource.item_id.includes(query))
   })
-  withdrawStockpileResourceMock.mockResolvedValue(undefined)
   getItemLocalizationMock.mockImplementation(async (lang, itemId) => {
     const localization: ItemLocalizationDTO = {
       id: 1,
@@ -130,7 +129,8 @@ describe('Inventory', () => {
   it('выбирает и снимает выбор слота, не сбрасывает выбор пустым слотом и вызывает onDeposit', async () => {
     const user = userEvent.setup()
     const onDeposit = vi.fn()
-    renderInventory(onDeposit)
+    const onWithdraw = vi.fn()
+    renderInventory({ onDeposit, onWithdraw })
 
     await waitForInitialInventory()
 
@@ -144,6 +144,10 @@ describe('Inventory', () => {
 
     await user.click(screen.getByRole('button', { name: 'Внести' }))
     expect(onDeposit).toHaveBeenCalledWith('minecraft:item_1')
+
+    await user.click(screen.getByRole('button', { name: 'Списать' }))
+    expect(onWithdraw).toHaveBeenCalledWith('minecraft:item_1')
+    expect(screen.queryByLabelText('Количество для списания')).not.toBeInTheDocument()
 
     const searchInput = screen.getByRole('textbox', { name: 'Поиск предмета' })
     fireEvent.change(searchInput, { target: { value: 'item_1' } })
@@ -193,6 +197,7 @@ describe('Inventory', () => {
 
     expect(screen.queryByText('Локализация minecraft:item_1')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Внести' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Списать' })).not.toBeInTheDocument()
   })
 
   it('не перерисовывает грид до истечения debounce и показывает статус поиска', async () => {
@@ -350,124 +355,33 @@ describe('Inventory', () => {
     expect(depositButton).toHaveFocus()
   })
 
-  it('списывает ресурс, обновляет слоты и счётчики после инвалидации', async () => {
+  it('вызывает onWithdraw и onDeposit для выбранного предмета и скрывает кнопки без выбора', async () => {
     const user = userEvent.setup()
-    let current = resources.map((resource) => ({ ...resource }))
-    listStockpileResourcesMock.mockImplementation(async (_id, params) => {
-      const query = params?.query
-      if (!query) return current
-      return current.filter((resource) => resource.item_id.includes(query))
-    })
-    withdrawStockpileResourceMock.mockImplementation(async (_id, input) => {
-      current = current.map((resource) =>
-        resource.item_id === input.item_id
-          ? { ...resource, item_count: resource.item_count - input.count }
-          : resource,
-      )
-    })
-    renderInventory()
+    const onWithdraw = vi.fn()
+    const onDeposit = vi.fn()
+    renderInventory({ onDeposit, onWithdraw })
     await waitForInitialInventory()
 
-    await user.click(
-      within(getGrid()).getByRole('button', { name: 'minecraft:item_1, 10 шт.' }),
-    )
-    await screen.findByText('Локализация minecraft:item_1')
-
-    const countInput = screen.getByLabelText('Количество для списания')
-    await user.clear(countInput)
-    await user.type(countInput, '5')
-    await user.click(screen.getByRole('button', { name: 'Списать' }))
-
-    await waitFor(() => {
-      expect(
-        within(getGrid()).getByRole('button', { name: 'minecraft:item_1, 5 шт.' }),
-      ).toBeInTheDocument()
-    })
-    expect(withdrawStockpileResourceMock).toHaveBeenCalledWith(1, {
-      item_id: 'minecraft:item_1',
-      count: 5,
-    })
-    await waitFor(() => {
-      const counts = screen.getByText(/видов/)
-      expect(counts.textContent?.replace(/\s/g, ' ')).toContain('4 645 предметов')
-    })
-  })
-
-  it('показывает inline-ошибку 409, сохраняя инвентарь неизменным', async () => {
-    const user = userEvent.setup()
-    withdrawStockpileResourceMock.mockRejectedValue(
-      new ApiError('недостаточно ресурсов для списания', 409),
-    )
-    renderInventory()
-    await waitForInitialInventory()
+    expect(screen.queryByRole('button', { name: 'Списать' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Внести' })).not.toBeInTheDocument()
 
     await user.click(
-      within(getGrid()).getByRole('button', { name: 'minecraft:item_1, 10 шт.' }),
+      within(getGrid()).getByRole('button', { name: 'minecraft:item_2, 20 шт.' }),
     )
-    await screen.findByText('Локализация minecraft:item_1')
+    await screen.findByText('Локализация minecraft:item_2')
 
-    const countInput = screen.getByLabelText('Количество для списания')
-    await user.clear(countInput)
-    await user.type(countInput, '100')
-    await user.click(screen.getByRole('button', { name: 'Списать' }))
+    const withdrawButton = screen.getByRole('button', { name: 'Списать' })
+    const depositButton = screen.getByRole('button', { name: 'Внести' })
+    expect(withdrawButton).toBeEnabled()
+    expect(depositButton).toBeEnabled()
+    expect(screen.queryByLabelText('Количество для списания')).not.toBeInTheDocument()
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'недостаточно ресурсов для списания',
-    )
-    expect(
-      within(getGrid()).getByRole('button', { name: 'minecraft:item_1, 10 шт.' }),
-    ).toBeInTheDocument()
-    expect(screen.getByText(/30 видов/).textContent?.replace(/\s/g, ' ')).toContain(
-      '4 650 предметов',
-    )
-  })
+    await user.click(withdrawButton)
+    expect(onWithdraw).toHaveBeenCalledWith('minecraft:item_2')
+    expect(onDeposit).not.toHaveBeenCalled()
 
-  it('блокирует поле и кнопку списания во время запроса', async () => {
-    const user = userEvent.setup()
-    const deferred = createDeferred<void>()
-    withdrawStockpileResourceMock.mockImplementationOnce(() => deferred.promise)
-    renderInventory()
-    await waitForInitialInventory()
-
-    await user.click(
-      within(getGrid()).getByRole('button', { name: 'minecraft:item_1, 10 шт.' }),
-    )
-    await screen.findByText('Локализация minecraft:item_1')
-
-    const countInput = screen.getByLabelText('Количество для списания')
-    const submitButton = screen.getByRole('button', { name: 'Списать' })
-    await user.click(submitButton)
-
-    expect(countInput).toBeDisabled()
-    expect(submitButton).toBeDisabled()
-
-    deferred.resolve(undefined)
-    await waitFor(() => {
-      expect(countInput).not.toBeDisabled()
-      expect(submitButton).not.toBeDisabled()
-    })
-  })
-
-  it('не отправляет списание с невалидным количеством', async () => {
-    const user = userEvent.setup()
-    renderInventory()
-    await waitForInitialInventory()
-
-    await user.click(
-      within(getGrid()).getByRole('button', { name: 'minecraft:item_1, 10 шт.' }),
-    )
-    await screen.findByText('Локализация minecraft:item_1')
-
-    const countInput = screen.getByLabelText('Количество для списания')
-    const submitButton = screen.getByRole('button', { name: 'Списать' })
-
-    for (const value of ['', '0', '-5', '1.9']) {
-      fireEvent.change(countInput, { target: { value } })
-      expect(await screen.findByRole('alert')).toBeInTheDocument()
-      expect(countInput).toHaveAttribute('aria-invalid', 'true')
-      expect(submitButton).toBeDisabled()
-    }
-    expect(withdrawStockpileResourceMock).not.toHaveBeenCalled()
+    await user.click(depositButton)
+    expect(onDeposit).toHaveBeenCalledWith('minecraft:item_2')
   })
 
   it('форматирует стаки в детали выбранного предмета', async () => {

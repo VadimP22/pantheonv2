@@ -19,6 +19,9 @@ const CreateStockpilePage = lazy(() => import('./pages/CreateStockpilePage/ui/Cr
 const StockpileOverviewPage = lazy(() => import('./pages/StockpileOverviewPage/ui/StockpileOverviewPage.tsx'))
 const DepositResourcePage = lazy(() => import('./pages/DepositResourcePage/ui/DepositResourcePage.tsx'))
 const DepositSpecifiedResourcePage = lazy(() => import('./pages/DepositSpecifiedResourcePage/ui/DepositSpecifiedResourcePage.tsx'))
+const WithdrawSpecifiedResourcePage = lazy(
+  () => import('./pages/WithdrawSpecifiedResourcePage/ui/WithdrawSpecifiedResourcePage.tsx'),
+)
 const CreateTaskPage = lazy(() => import('./pages/CreateTaskPage/ui/CreateTaskPage.tsx'))
 const AnnouncementsPage = lazy(() => import('./pages/AnnouncementsPage/ui/AnnouncementsPage.tsx'))
 const CreateAnnouncementPage = lazy(() => import('./pages/CreateAnnouncementPage/ui/CreateAnnouncementPage.tsx'))
@@ -69,6 +72,10 @@ function App() {
           <Route
             path="stockpiles/:id/deposit/:item_id"
             element={withSuspense(<DepositSpecifiedResourcePage />)}
+          />
+          <Route
+            path="stockpiles/:id/withdraw/:item_id"
+            element={withSuspense(<WithdrawSpecifiedResourcePage />)}
           />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

@@ -195,6 +195,31 @@ describe('StockpileOverviewPage', () => {
     })
   })
 
+  it('переходит на страницу списания выбранного ресурса при клике «Списать»', async () => {
+    const user = userEvent.setup()
+    listStockpileResourcesMock.mockResolvedValue([
+      {
+        id: 1,
+        stockpile_id: 7,
+        item_id: 'minecraft:chest',
+        item_count: 5,
+      },
+    ])
+    renderOverview()
+
+    await screen.findByRole('complementary', { name: 'Сведения о складе' })
+    await user.click(
+      await screen.findByRole('button', { name: 'minecraft:chest, 5 шт.' }),
+    )
+    await user.click(await screen.findByRole('button', { name: 'Списать' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pathname')).toHaveTextContent(
+        '/stockpiles/7/withdraw/minecraft:chest',
+      )
+    })
+  })
+
   it('переходит к списку складов при клике «К складам»', async () => {
     const user = userEvent.setup()
     renderOverview()
