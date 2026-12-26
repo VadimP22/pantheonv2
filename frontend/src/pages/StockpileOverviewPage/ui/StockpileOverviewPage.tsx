@@ -19,6 +19,10 @@ export function StockpileOverviewPage() {
     (itemId: string) => navigate(`/stockpiles/${id}/deposit/${itemId}`),
     [navigate, id],
   )
+  const handleWithdraw = useCallback(
+    (itemId: string) => navigate(`/stockpiles/${id}/withdraw/${itemId}`),
+    [navigate, id],
+  )
   const handleCreateDeposit = useCallback(
     () => navigate(`/stockpiles/${id}/deposit`),
     [navigate, id],
@@ -59,7 +63,11 @@ export function StockpileOverviewPage() {
       {loaded && data && (
         <div className={styles.layout}>
           <div className={styles.main}>
-            <Inventory stockpileId={id} onDeposit={handleDeposit} />
+            <Inventory
+              stockpileId={id}
+              onDeposit={handleDeposit}
+              onWithdraw={handleWithdraw}
+            />
           </div>
           <aside className={styles.aside} aria-label="Сведения о складе">
             <StockpileInfoSidebar stockpile={data} />

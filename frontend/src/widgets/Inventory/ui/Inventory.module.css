@@ -1,12 +1,20 @@
 .wrapper {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 24px;
   width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.root {
+  flex-shrink: 0;
 }
 
 .detail {
   width: 288px;
+  flex-shrink: 0;
 }
 
 .detailColumn {
@@ -39,39 +47,17 @@
   margin-top: 2px;
 }
 
-.withdrawForm {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  width: 100%;
-  margin-top: 18px;
-}
-
-.withdrawLabel {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text);
-}
-
-.withdrawError {
-  margin: 0;
-  color: var(--error);
-  font-size: 13px;
-}
-
-.withdrawForm button {
-  width: 100%;
-}
-
 .detailActions {
+  display: flex;
+  gap: 8px;
   margin-top: auto;
   width: 100%;
   padding-top: 18px;
 }
 
 .detailActions button {
-  width: 100%;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .grid {
