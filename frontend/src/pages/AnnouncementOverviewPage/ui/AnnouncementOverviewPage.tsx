@@ -74,22 +74,22 @@ export function AnnouncementOverviewPage() {
         role="group"
         aria-label="Действия с объявлением"
       >
-        {isNotFound ? (
+        <div className={styles.actionsStart}>
+          {announcement != null && isValidId && !isNotFound && (
+            <>
+              <AppButton primary onClick={() => navigate(`/announcements/${id}/edit`)}>
+                {'Редактировать'}
+              </AppButton>
+              <DeleteAnnouncementButton
+                announcement={announcement}
+                onDeleted={() => navigate('/announcements')}
+              />
+            </>
+          )}
+        </div>
+        <div className={styles.actionsEnd}>
           <AppButton onClick={() => navigate('/announcements')}>{'К объявлениям'}</AppButton>
-        ) : announcement != null && isValidId ? (
-          <>
-            <AppButton primary onClick={() => navigate(`/announcements/${id}/edit`)}>
-              {'Редактировать'}
-            </AppButton>
-            <DeleteAnnouncementButton
-              announcement={announcement}
-              onDeleted={() => navigate('/announcements')}
-            />
-            <AppButton onClick={() => navigate('/announcements')}>{'К объявлениям'}</AppButton>
-          </>
-        ) : (
-          <AppButton onClick={() => navigate('/announcements')}>{'К объявлениям'}</AppButton>
-        )}
+        </div>
       </div>
 
       {isValidId && announcement != null && !isAnnouncementError && (
