@@ -42,7 +42,7 @@ HEAD определяются через `git status`/`git log` в текуще�
 - Иконки — `@imumd/mcicons` (Minecraft-стиль).
 - `tygo` — генерация TypeScript-типов из Go-DTO (именно поэтому пакет `dto` держится
   плоским). После изменений в `backend/dto/` обязательно выполнять
-  `npm run generate`. `tygo` должен быть установлен и доступен в `PATH`; корневой
+  `pnpm run generate`. `tygo` должен быть установлен и доступен в `PATH`; корневой
   скрипт `generate` проверяет это через `scripts/check-tygo.mjs`.
 - TanStack Query (серверное/данные-состояние) и Zustand (клиентское/локальное
   состояние) — зависимости установлены и используются: хуки запросов/мутаций
@@ -60,14 +60,16 @@ frontend/    — React SPA (Vite + TypeScript)
 scripts/     — Node-скрипты сборки: check-tygo.mjs, copy-dist.mjs, clean.mjs
 tygo.yaml    — конфигурация генерации TS-типов из Go-DTO
 package.json — корневые скрипты сборки/проверки
+pnpm-workspace.yaml — pnpm workspace (пакет `frontend`)
+pnpm-lock.yaml — единственный lock-файл (в корне)
 docs/        — документация проекта (CODEBASE_REVIEW.md)
 ```
 
 Корневой `.gitignore` покрывает артефакты инструментов и сборки: `.codesearch.db`,
 `.serena`, `.dsh-acl-report`, `.dsh-bundles`, `.npm-cache`, `.pnpm-store`,
-`frontend/src/shared/generated/`, `frontend/dist/`, `backend/backend*`,
-`backend/internal/webui/dist/`, `backend/*.db`, `backend/.data/`, `*.db`. Новые
-артефакты БД/сборки тоже стоит добавлять туда.
+`node_modules/`, `frontend/src/shared/generated/`, `frontend/dist/`,
+`backend/backend*`, `backend/internal/webui/dist/`, `backend/*.db`,
+`backend/.data/`, `*.db`. Новые артефакты БД/сборки тоже стоит добавлять туда.
 
 ## Backend конвенции (Go)
 
@@ -284,7 +286,7 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
   вида `{ all, list(params), detail(id) }`).
 - Сгенерированные из Go-DTO типы лежат в `src/shared/generated/dto.ts` (каталог
   в `.gitignore`) — после чистого клона и после изменений в `backend/dto/` нужен
-  `npm run generate`.
+  `pnpm run generate`.
 
 ### UI-особенности
 
@@ -342,7 +344,7 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
   совместном использовании с `userEvent` при необходимости передаётся
   `advanceTimers` в `userEvent.setup(...)`.
 - Проверка встроенного UI выполняется тестами пакета `internal/webui` под
-  тегом `ui`: `npm run build:ui`, затем `npm run test:ui` (скрипт копирует
+  тегом `ui`: `pnpm run build:ui`, затем `pnpm run test:ui` (скрипт копирует
   `frontend/dist` в `backend/internal/webui/dist` и запускает
   `go -C backend test -tags ui ./...`). В `webui_test.go` проверяется связка
   `security.New` + `NewUIHandler` с сохранением `Cache-Control` статики.
@@ -355,17 +357,17 @@ docs/        — документация проекта (CODEBASE_REVIEW.md)
 **Корень** (`package.json`, Node >= 20.19):
 
 ```sh
-npm run generate    # check-tygo + tygo generate (frontend/src/shared/generated/dto.ts)
-npm run install:ui  # npm install --prefix frontend
-npm run build:ui    # tygo generate + tsc -b && vite build
-npm run copy-dist   # frontend/dist → backend/internal/webui/dist
-npm run build       # build:ui + copy-dist + go build -tags ui -o backend.exe .
-npm run build:api   # go -C backend build ./...
-npm run test        # go -C backend test ./...
-npm run test:ui     # copy-dist + go -C backend test -tags ui ./...
-npm run lint        # go vet + gofmt -l + eslint frontend
-npm run fmt         # go -C backend fmt ./...
-npm run clean       # удалить frontend/dist и backend/internal/webui/dist
+pnpm run generate    # check-tygo + tygo generate (frontend/src/shared/generated/dto.ts)
+pnpm run install:ui  # pnpm install (workspace: зависимости frontend/)
+pnpm run build:ui    # tygo generate + tsc -b && vite build
+pnpm run copy-dist   # frontend/dist → backend/internal/webui/dist
+pnpm run build       # build:ui + copy-dist + go build -tags ui -o backend.exe .
+pnpm run build:api   # go -C backend build ./...
+pnpm run test        # go -C backend test ./...
+pnpm run test:ui     # copy-dist + go -C backend test -tags ui ./...
+pnpm run lint        # go vet + gofmt -l + eslint frontend
+pnpm run fmt         # go -C backend fmt ./...
+pnpm run clean       # удалить frontend/dist и backend/internal/webui/dist
 ```
 
 **Backend** (`backend/`):
@@ -381,17 +383,20 @@ go fmt ./...
 **Frontend** (`frontend/`):
 
 ```sh
-npm run dev
-npm run build     # tsc -b && vite build
-npm run generate  # tygo generate — перегенерировать TS-типы из Go-DTO
-npm run test      # vitest (watch)
-npm run test:run  # vitest run
-npm run lint
-npm run preview
+pnpm run dev
+pnpm run build     # tsc -b && vite build
+pnpm run generate  # tygo generate — перегенерировать TS-типы из Go-DTO
+pnpm run test      # vitest (watch)
+pnpm run test:run  # vitest run
+pnpm run lint
+pnpm run preview
 ```
 
-Пакетный менеджер — **npm**. Команды пакета вызываются через `npm run <script>`;
-для установки зависимостей используется `npm install`. Из корня зависимости
-фронтенда ставятся командой `npm run install:ui` (обёртка над `npm install --prefix frontend`). Артефакты pnpm
-(`pnpm-lock.yaml` и пр.) не используются и не создаются; единственный lock-файл —
-`package-lock.json`.
+Пакетный менеджер — **pnpm** (workspace: `pnpm-workspace.yaml` в корне, пакет
+`frontend`; lock-файл — единственный `pnpm-lock.yaml` в корне, версия закреплена
+в `packageManager`). Команды пакета вызываются через `pnpm run <script>`; для
+установки зависимостей используется `pnpm install` (пакеты берутся из общего
+pnpm-store и хардлинкаются в `node_modules`, поэтому в новых worktree не нужно
+заново скачивать пакеты). Из корня зависимости фронтенда ставятся командой
+`pnpm run install:ui` (обёртка над `pnpm install`). `npm`/`package-lock.json` не
+используются и не создаются.

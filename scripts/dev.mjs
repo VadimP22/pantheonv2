@@ -29,13 +29,13 @@ function runSync(command, args, cwd) {
 }
 
 if (!existsSync(join(frontendDir, "node_modules"))) {
-  process.stderr.write("dev: нет frontend/node_modules. Сначала выполните: npm run install:ui\n")
+  process.stderr.write("dev: нет frontend/node_modules. Сначала выполните: pnpm run install:ui\n")
   process.exit(1)
 }
 
 if (!existsSync(join(frontendDir, "src", "shared", "generated", "dto.ts"))) {
   process.stdout.write("dev: нет сгенерированных DTO — запускаю generate\n")
-  const generated = runSync("npm", ["run", "generate"], rootDir)
+  const generated = runSync("pnpm", ["run", "generate"], rootDir)
   if (generated.status !== 0) {
     process.exit(generated.status ?? 1)
   }
@@ -102,4 +102,4 @@ if (isWindows) {
 }
 
 start("backend", "go", ["run", "."], backendDir)
-start("frontend", "npm", ["run", "dev"], frontendDir)
+start("frontend", "pnpm", ["run", "dev"], frontendDir)

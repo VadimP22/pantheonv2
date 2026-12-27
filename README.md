@@ -87,6 +87,8 @@ frontend/    — React SPA (Vite + TypeScript)
 scripts/     — Node-скрипты сборки: check-tygo.mjs, copy-dist.mjs, clean.mjs
 tygo.yaml    — конфигурация генерации TS-типов из Go-DTO
 package.json — корневые скрипты сборки/проверки
+pnpm-workspace.yaml — pnpm workspace (пакет `frontend`)
+pnpm-lock.yaml — единственный lock-файл (в корне)
 docs/        — документация проекта (CODEBASE_REVIEW.md)
 ```
 
@@ -120,8 +122,8 @@ go run .          # миграции + сидирование ru/admin + HTTP-с
 **Frontend** (из `frontend/`):
 
 ```sh
-npm install
-npm run dev       # dev-сервер Vite, /api проксируется на http://localhost:8080
+pnpm install
+pnpm run dev       # dev-сервер Vite, /api проксируется на http://localhost:8080
 ```
 
 После чистого клона перед dev/build нужны сгенерированные типы (каталог
@@ -129,11 +131,16 @@ npm run dev       # dev-сервер Vite, /api проксируется на ht
 и доступен в `PATH`:
 
 ```sh
-npm run install:ui   # из корня: зависимости frontend/
-npm run generate     # проверка tygo + генерация frontend/src/shared/generated/dto.ts
+pnpm run install:ui   # из корня: зависимости frontend/ (pnpm workspace)
+pnpm run generate     # проверка tygo + генерация frontend/src/shared/generated/dto.ts
 ```
 
-Dev-цикл: два терминала — `go run .` в `backend/` и `npm run dev` во `frontend/`.
+Проект использует pnpm workspace (`pnpm-workspace.yaml`, пакет `frontend`) с
+единственным lock-файлом `pnpm-lock.yaml` в корне. Пакеты кешируются в общем
+pnpm-store и хардлинкаются в `node_modules`, поэтому в новых worktree установка
+`pnpm install` не скачивает пакеты заново.
+
+Dev-цикл: два терминала — `go run .` в `backend/` и `pnpm run dev` во `frontend/`.
 Vite проксирует `/api` на `http://localhost:8080`; Go-бинарник без тега `ui`
 статику не раздаёт.
 
@@ -276,16 +283,16 @@ Vite проксирует `/api` на `http://localhost:8080`; Go-бинарни
 Из корня репозитория:
 
 ```sh
-npm run install:ui   # один раз: зависимости frontend/
-npm run build        # generate → tsc/vite → copy-dist → go build -tags ui
+pnpm run install:ui   # один раз: зависимости frontend/
+pnpm run build        # generate → tsc/vite → copy-dist → go build -tags ui
 ```
 
 Пайплайн скриптов (`package.json`):
 
 - `generate` — `scripts/check-tygo.mjs` (проверяет `tygo` в `PATH`) +
-  `npm run generate --prefix frontend` (`tygo generate --config ../tygo.yaml` из
+  `pnpm --dir frontend run generate` (`tygo generate --config ../tygo.yaml` из
   `backend/`) → `frontend/src/shared/generated/dto.ts`.
-- `build:ui` — `npm run generate --prefix frontend && npm run build --prefix frontend`
+- `build:ui` — `pnpm --dir frontend run generate && pnpm --dir frontend run build`
   (`tsc -b && vite build`) → `frontend/dist`.
 - `copy-dist` — `scripts/copy-dist.mjs`: требует `frontend/dist/index.html` и
   копирует содержимое `frontend/dist` в `backend/internal/webui/dist`.
@@ -294,8 +301,8 @@ npm run build        # generate → tsc/vite → copy-dist → go build -tags ui
 - `build:api` — `go -C backend build ./...` без тега `ui` (frontend не нужен).
 - `test` — `go -C backend test ./...` (без тега `ui`).
 - `test:ui` — `copy-dist` + `go -C backend test -tags ui ./...`; требует заранее
-  собранного `frontend/dist` (например, после `npm run build:ui`).
-- `lint` — `go -C backend vet ./... && gofmt -l backend && npm run lint --prefix frontend`.
+  собранного `frontend/dist` (например, после `pnpm run build:ui`).
+- `lint` — `go -C backend vet ./... && gofmt -l backend && pnpm --dir frontend run lint`.
 - `fmt` — `go -C backend fmt ./...`.
 - `clean` — `scripts/clean.mjs`: удаляет `frontend/dist` и `backend/internal/webui/dist`.
 
@@ -320,18 +327,18 @@ npm run build        # generate → tsc/vite → copy-dist → go build -tags ui
 **Корень:**
 
 ```sh
-npm run generate
-npm run install:ui
-npm run build:ui
-npm run copy-dist
-npm run build
-npm run build:api
-npm run test
-npm run bench
-npm run test:ui
-npm run lint
-npm run fmt
-npm run clean
+pnpm run generate
+pnpm run install:ui
+pnpm run build:ui
+pnpm run copy-dist
+pnpm run build
+pnpm run build:api
+pnpm run test
+pnpm run bench
+pnpm run test:ui
+pnpm run lint
+pnpm run fmt
+pnpm run clean
 ```
 
 **Backend** (`backend/`):
@@ -347,18 +354,18 @@ go fmt ./...
 **Frontend** (`frontend/`):
 
 ```sh
-npm run dev        # dev-сервер
-npm run build      # tsc -b && vite build
-npm run generate   # tygo generate — перегенерировать TS-типы из Go-DTO
-npm run test       # vitest (watch)
-npm run test:run   # vitest run (однократный прогон)
-npm run lint       # eslint
-npm run preview    # vite preview
+pnpm run dev        # dev-сервер
+pnpm run build      # tsc -b && vite build
+pnpm run generate   # tygo generate — перегенерировать TS-типы из Go-DTO
+pnpm run test       # vitest (watch)
+pnpm run test:run   # vitest run (однократный прогон)
+pnpm run lint       # eslint
+pnpm run preview    # vite preview
 ```
 
 ## Тесты
 
-**Backend** (из `backend/` или `npm test` из корня):
+**Backend** (из `backend/` или `pnpm test` из корня):
 
 ```sh
 go test ./...
@@ -373,15 +380,15 @@ in-memory SQLite через `backend/internal/testdb` (`testdb.New(t)`): при�
 по умолчанию выключены. Для тестов встроенного UI:
 
 ```sh
-npm run build:ui   # нужен frontend/dist
-npm run test:ui    # copy-dist + go -C backend test -tags ui ./...
+pnpm run build:ui   # нужен frontend/dist
+pnpm run test:ui    # copy-dist + go -C backend test -tags ui ./...
 ```
 
 **Frontend** (из `frontend/`):
 
 ```sh
-npm run test:run   # один прогон Vitest
-npm run test       # watch-режим Vitest
+pnpm run test:run   # один прогон Vitest
+pnpm run test       # watch-режим Vitest
 ```
 
 Покрыты API-хелперы и ключи запросов (включая авто-`Content-Type` для
@@ -392,7 +399,7 @@ npm run test       # watch-режим Vitest
 ## Бенчмарки и профилирование
 
 Бенчмарки репозиториев и сервисов компилируются вместе с тестами, но при
-обычном `npm test` / `go test ./...` не запускаются. Сиды используют
+обычном `pnpm test` / `go test ./...` не запускаются. Сиды используют
 in-memory SQLite через `backend/internal/benchdb` (`:memory:`,
 `SetMaxOpenConns(1)`, без `foreign_keys`), поэтому бенчмарки не измеряют
 дисковый I/O, WAL и конкурентную нагрузку production-SQLite: абсолютные
@@ -403,10 +410,10 @@ in-memory SQLite через `backend/internal/benchdb` (`:memory:`,
 Запуск всех бенчмарков:
 
 ```sh
-npm run bench
+pnpm run bench
 ```
 
-Эквивалент без npm:
+Эквивалент без pnpm:
 
 ```sh
 go -C backend test -run "^$" -bench=".*" -benchmem ./...

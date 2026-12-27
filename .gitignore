@@ -5,6 +5,7 @@
 .serena
 .npm-cache
 .pnpm-store
+node_modules/
 
 # tygo — сгенерированные типы из Go-DTO
 frontend/src/shared/generated/

@@ -1,21 +1,22 @@
 {
   "name": "pantheonv2",
   "private": true,
+  "packageManager": "pnpm@11.22.0",
   "engines": {
     "node": ">=20.19"
   },
   "scripts": {
-    "generate": "node scripts/check-tygo.mjs && npm run generate --prefix frontend",
-    "install:ui": "npm install --prefix frontend",
+    "generate": "node scripts/check-tygo.mjs && pnpm --dir frontend run generate",
+    "install:ui": "pnpm install",
     "dev": "node scripts/dev.mjs",
-    "build:ui": "npm run generate --prefix frontend && npm run build --prefix frontend",
+    "build:ui": "pnpm --dir frontend run generate && pnpm --dir frontend run build",
     "copy-dist": "node scripts/copy-dist.mjs",
-    "build": "npm run build:ui && npm run copy-dist && go -C backend build -tags ui -o backend.exe .",
+    "build": "pnpm run build:ui && pnpm run copy-dist && go -C backend build -tags ui -o backend.exe .",
     "build:api": "go -C backend build ./...",
     "test": "go -C backend test ./...",
     "bench": "go -C backend test -run '^$' -bench=. -benchmem ./...",
-    "test:ui": "npm run copy-dist && go -C backend test -tags ui ./...",
-    "lint": "go -C backend vet ./... && gofmt -l backend && npm run lint --prefix frontend",
+    "test:ui": "pnpm run copy-dist && go -C backend test -tags ui ./...",
+    "lint": "go -C backend vet ./... && gofmt -l backend && pnpm --dir frontend run lint",
     "clean": "node scripts/clean.mjs",
     "fmt": "go -C backend fmt ./..."
   }
