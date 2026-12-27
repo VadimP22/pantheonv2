@@ -214,7 +214,7 @@ Vite проксирует `/api` на `http://localhost:8080`; Go-бинарни
 | `POST` | `/api/tasks` | Создать задачу |
 | `GET` | `/api/tasks/{id}` | Получить задачу |
 | `PUT` | `/api/tasks/{id}` | Частично обновить задачу |
-| `POST` | `/api/tasks/{id}/deposit` | Внести ресурс в задачу: `{count}` (на целевой склад и в `item_count`) |
+| `POST` | `/api/tasks/{id}/deposit` | Внести ресурс в задачу: `{count}` (на целевой склад и в `item_count`); текущий пользователь автоматически становится участником задачи |
 | `DELETE` | `/api/tasks/{id}` | Мягкое удаление задачи (`deleted = 1`), `204` |
 | `GET` | `/api/tasks/{id}/participants/count` | Количество участников задачи |
 | `GET` | `/api/tasks/{id}/participants/me` | Состоит ли текущий пользователь в участниках |

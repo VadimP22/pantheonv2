@@ -129,6 +129,23 @@ func validateDepositCount(count int64) error {
 	return nil
 }
 
+func parseDepositUserID(userIDs []int64) (int64, error) {
+	if len(userIDs) == 0 {
+		return 0, nil
+	}
+	if len(userIDs) > 1 {
+		return 0, fmt.Errorf("%w: too many user ids", ErrInvalidInput)
+	}
+	if userIDs[0] < 1 {
+		return 0, fmt.Errorf("%w: invalid user", ErrInvalidInput)
+	}
+	return userIDs[0], nil
+}
+
+const queryAddParticipant = `INSERT INTO ` + colParticipantsTable + ` (` + colParticipantsTaskID + `, ` + colParticipantsUserID + `)
+	VALUES (?, ?)
+	ON CONFLICT (` + colParticipantsTaskID + `, ` + colParticipantsUserID + `) WHERE ` + colDeleted + ` = 0 DO NOTHING`
+
 func hasUpdateFields(in model.UpdateTaskInput) bool {
 	return in.Name != nil ||
 		in.Description != nil ||
@@ -631,12 +648,16 @@ func (r *TasksRepository) UpdateAtomic(id int64, in model.UpdateTaskInput) (mode
 	return out, nil
 }
 
-func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
+func (r *TasksRepository) Deposit(id int64, count int64, userIDs ...int64) (model.Task, error) {
 	if err := validateDepositCount(count); err != nil {
 		return model.Task{}, err
 	}
+	userID, err := parseDepositUserID(userIDs)
+	if err != nil {
+		return model.Task{}, err
+	}
 	var out model.Task
-	err := withTx(r.db, func(conn *sql.Conn) error {
+	err = withTx(r.db, func(conn *sql.Conn) error {
 		var isCheckbox int
 		var itemID string
 		var stockpileID sql.NullInt64
@@ -748,6 +769,12 @@ func (r *TasksRepository) Deposit(id int64, count int64) (model.Task, error) {
 		}
 		if n == 0 {
 			return fmt.Errorf("%w: task %d", ErrNotFound, id)
+		}
+
+		if userID > 0 {
+			if _, err := conn.ExecContext(context.Background(), queryAddParticipant, id, userID); err != nil {
+				return fmt.Errorf("tasks: deposit add participant %d: %w", id, err)
+			}
 		}
 
 		if projectID.Valid {

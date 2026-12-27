@@ -50,7 +50,7 @@ func (f *fakeTasksService) Update(id int64, in model.UpdateTaskInput) (model.Tas
 	return f.update(id, in)
 }
 
-func (f *fakeTasksService) Deposit(id int64, count int64) (model.Task, error) {
+func (f *fakeTasksService) Deposit(id int64, count int64, userID ...int64) (model.Task, error) {
 	if f.deposit == nil {
 		panic("unexpected Deposit call")
 	}
@@ -120,13 +120,14 @@ func TestTasksClosedDatabaseErrors(t *testing.T) {
 		{"удаление", http.MethodDelete, "/api/tasks/1", ""},
 	}
 
+	user := authmodel.User{ID: 7, Nickname: "neo"}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			mux, db := newTestMux(t)
 			if err := db.Close(); err != nil {
 				t.Fatalf("закрыть БД: %v", err)
 			}
-			rec := do(t, mux, tc.method, tc.target, tc.body)
+			rec := doAs(t, mux, user, tc.method, tc.target, tc.body)
 			requireErrorResponse(t, rec, http.StatusInternalServerError, "internal error")
 		})
 	}
@@ -189,11 +190,12 @@ func TestTasksHandlerConflictErrors(t *testing.T) {
 		},
 	}
 
+	user := authmodel.User{ID: 7, Nickname: "neo"}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeTasksService{}
 			tc.setup(fake)
-			rec := do(t, newFakeMux(fake), tc.method, tc.target, tc.body)
+			rec := doAs(t, newFakeMux(fake), user, tc.method, tc.target, tc.body)
 			requireErrorResponse(t, rec, http.StatusConflict, "Конфликт при изменении задачи")
 		})
 	}

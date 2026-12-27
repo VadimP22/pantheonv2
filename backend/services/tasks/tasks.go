@@ -150,15 +150,31 @@ func (s *TasksService) Delete(id int64) error {
 	return nil
 }
 
-func (s *TasksService) Deposit(id int64, count int64) (model.Task, error) {
+func (s *TasksService) Deposit(id int64, count int64, userIDs ...int64) (model.Task, error) {
 	if count < 1 || count > model.MaxItemCount {
 		return model.Task{}, fmt.Errorf("tasks: deposit count %d: %w", count, ErrInvalidInput)
 	}
-	res, err := s.repo.Deposit(id, count)
+	if _, err := parseDepositUserID(userIDs); err != nil {
+		return model.Task{}, err
+	}
+	res, err := s.repo.Deposit(id, count, userIDs...)
 	if err != nil {
 		return model.Task{}, fmt.Errorf("tasks: deposit %d: %w", id, mapRepoError(err))
 	}
 	return res, nil
+}
+
+func parseDepositUserID(userIDs []int64) (int64, error) {
+	if len(userIDs) == 0 {
+		return 0, nil
+	}
+	if len(userIDs) > 1 {
+		return 0, fmt.Errorf("%w: too many user ids", ErrInvalidInput)
+	}
+	if userIDs[0] < 1 {
+		return 0, fmt.Errorf("%w: invalid user", ErrInvalidInput)
+	}
+	return userIDs[0], nil
 }
 
 func (s *TasksService) Update(id int64, in model.UpdateTaskInput) (model.Task, error) {

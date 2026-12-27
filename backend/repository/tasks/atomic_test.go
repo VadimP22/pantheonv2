@@ -380,6 +380,124 @@ func TestDepositAtomicTrimmedKeyAndRollback(t *testing.T) {
 	})
 }
 
+func TestDepositAutoAddsParticipant(t *testing.T) {
+	t.Run("добавляет участника идемпотентно", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+
+		if _, err := r.Deposit(taskID, 4, 42); err != nil {
+			t.Fatalf("Deposit: %v", err)
+		}
+		if _, err := r.Deposit(taskID, 2, 42); err != nil {
+			t.Fatalf("повторный Deposit: %v", err)
+		}
+
+		var active int
+		if err := db.QueryRow(
+			"SELECT COUNT(*) FROM task_participants WHERE task_id = ? AND user_id = ? AND deleted = 0", taskID, 42,
+		).Scan(&active); err != nil {
+			t.Fatalf("посчитать участников: %v", err)
+		}
+		if active != 1 {
+			t.Fatalf("активных участников = %d, ожидается 1", active)
+		}
+	})
+
+	t.Run("повторное вступление после выхода", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		if _, err := db.Exec(
+			"INSERT INTO task_participants (task_id, user_id, deleted) VALUES (?, ?, 1)", taskID, 42,
+		); err != nil {
+			t.Fatalf("засеять удалённого участника: %v", err)
+		}
+
+		if _, err := r.Deposit(taskID, 1, 42); err != nil {
+			t.Fatalf("Deposit: %v", err)
+		}
+
+		var active, total int
+		if err := db.QueryRow(
+			"SELECT COUNT(*), (SELECT COUNT(*) FROM task_participants WHERE task_id = ?) FROM task_participants WHERE task_id = ? AND user_id = ? AND deleted = 0",
+			taskID, taskID, 42,
+		).Scan(&active, &total); err != nil {
+			t.Fatalf("посчитать участников: %v", err)
+		}
+		if active != 1 || total != 2 {
+			t.Fatalf("активных=%d всего=%d, ожидается 1/2", active, total)
+		}
+	})
+
+	t.Run("разные пользователи становятся участниками", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+
+		if _, err := r.Deposit(taskID, 1, 42); err != nil {
+			t.Fatalf("Deposit 42: %v", err)
+		}
+		if _, err := r.Deposit(taskID, 1, 43); err != nil {
+			t.Fatalf("Deposit 43: %v", err)
+		}
+
+		var active int
+		if err := db.QueryRow(
+			"SELECT COUNT(*) FROM task_participants WHERE task_id = ? AND deleted = 0", taskID,
+		).Scan(&active); err != nil {
+			t.Fatalf("посчитать участников: %v", err)
+		}
+		if active != 2 {
+			t.Fatalf("активных участников = %d, ожидается 2", active)
+		}
+	})
+
+	t.Run("ошибка откатывает участие", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+		projectID := seedProject(t, db, "проект")
+		linkTaskToProject(t, db, projectID, taskID)
+		if _, err := db.Exec(
+			`CREATE TRIGGER fail_project_update BEFORE UPDATE ON projects
+			 BEGIN SELECT RAISE(ABORT, 'boom'); END`,
+		); err != nil {
+			t.Fatalf("создать триггер: %v", err)
+		}
+
+		if _, err := r.Deposit(taskID, 4, 42); err == nil {
+			t.Fatal("ожидалась ошибка транзакции")
+		}
+
+		var participants, resources int
+		if err := db.QueryRow("SELECT COUNT(*) FROM task_participants WHERE task_id = ?", taskID).Scan(&participants); err != nil {
+			t.Fatalf("посчитать участников: %v", err)
+		}
+		if err := db.QueryRow("SELECT COUNT(*) FROM stockpile_resources WHERE stockpile_id = ?", sp).Scan(&resources); err != nil {
+			t.Fatalf("посчитать ресурсы: %v", err)
+		}
+		if participants != 0 || resources != 0 {
+			t.Fatalf("после отката участников=%d ресурсов=%d, ожидается 0/0", participants, resources)
+		}
+	})
+
+	t.Run("некорректный пользователь", func(t *testing.T) {
+		r, db := newRepo(t)
+		seedLocalization(t, db, "minecraft:stick", "Палка")
+		sp := seedStockpile(t, db, "склад")
+		taskID := seedRawResourceTask(t, db, "minecraft:stick", sp)
+
+		if _, err := r.Deposit(taskID, 1, 0); !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("ожидалась ErrInvalidInput, получено %v", err)
+		}
+	})
+}
+
 func TestDepositAtomicValidationErrors(t *testing.T) {
 	r, db := newRepo(t)
 	seedLocalization(t, db, "minecraft:stick", "Палка")

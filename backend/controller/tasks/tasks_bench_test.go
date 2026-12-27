@@ -157,6 +157,7 @@ func BenchmarkTasksCRUD(b *testing.B) {
 		},
 	}
 	mux := newFakeMux(fake)
+	user := authmodel.User{ID: 7, Nickname: "neo"}
 
 	cases := []struct {
 		name       string
@@ -176,7 +177,7 @@ func BenchmarkTasksCRUD(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				rec := benchTasksDo(b, mux, tc.method, tc.target, tc.body, nil, tc.wantStatus)
+				rec := benchTasksDo(b, mux, tc.method, tc.target, tc.body, &user, tc.wantStatus)
 				benchTasksResponseSink = rec.Body.Bytes()
 				benchTasksStatusSink = rec.Code
 			}

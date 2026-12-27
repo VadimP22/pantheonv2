@@ -67,7 +67,7 @@ func TestSoftDeleteTaskController(t *testing.T) {
 	if err != nil {
 		t.Fatalf("id задачи: %v", err)
 	}
-	depositRec := do(t, mux, http.MethodPost, "/api/tasks/"+itoa(taskID)+"/deposit", `{"count":1}`)
+	depositRec := doAs(t, mux, user, http.MethodPost, "/api/tasks/"+itoa(taskID)+"/deposit", `{"count":1}`)
 	if depositRec.Code != http.StatusNotFound {
 		t.Fatalf("Deposit в удалённый склад = %d, ожидается 404", depositRec.Code)
 	}

@@ -625,6 +625,50 @@ func TestDepositHappy(t *testing.T) {
 	}
 }
 
+func TestDepositAutoJoinsParticipant(t *testing.T) {
+	e := newEnv(t)
+	seedItem(t, e.db, "minecraft:stick")
+	sp := seedStockpile(t, e.db)
+	id := createResource(t, e, sp)
+
+	got, err := e.svc.Deposit(id, 7, 5)
+	if err != nil {
+		t.Fatalf("Deposit: %v", err)
+	}
+	if got.ItemCount != 7 {
+		t.Fatalf("ItemCount = %d, ожидается 7", got.ItemCount)
+	}
+	if _, err := e.svc.Deposit(id, 3, 5); err != nil {
+		t.Fatalf("повторный Deposit: %v", err)
+	}
+	if _, err := e.svc.Deposit(id, 1, 6); err != nil {
+		t.Fatalf("Deposit другим пользователем: %v", err)
+	}
+
+	var userFive int
+	if err := e.db.QueryRow(
+		"SELECT COUNT(*) FROM task_participants WHERE task_id = ? AND user_id = ? AND deleted = 0", id, 5,
+	).Scan(&userFive); err != nil {
+		t.Fatalf("посчитать участника 5: %v", err)
+	}
+	if userFive != 1 {
+		t.Fatalf("участие пользователя 5 = %d, ожидается 1", userFive)
+	}
+	var active int
+	if err := e.db.QueryRow(
+		"SELECT COUNT(*) FROM task_participants WHERE task_id = ? AND deleted = 0", id,
+	).Scan(&active); err != nil {
+		t.Fatalf("посчитать участников: %v", err)
+	}
+	if active != 2 {
+		t.Fatalf("активных участников = %d, ожидается 2", active)
+	}
+
+	if _, err := e.svc.Deposit(id, 1, 0); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("Deposit с userID=0: ожидалась ErrInvalidInput, получено %v", err)
+	}
+}
+
 func TestListPage(t *testing.T) {
 	e := newEnv(t)
 	seedItem(t, e.db, "minecraft:stick")

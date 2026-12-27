@@ -382,6 +382,8 @@ describe('инвалидация mutation-хуков', () => {
       taskKeys.allPages(),
       taskKeys.taskLink(),
       taskKeys.editProject(),
+      ['participants', 'me', 5],
+      ['participants', 'count', 5],
       projectKeys.lists(),
       projectKeys.detail(42),
       projectKeys.taskLink(),
@@ -400,6 +402,8 @@ describe('инвалидация mutation-хуков', () => {
       taskKeys.allPages(),
       taskKeys.taskLink(),
       taskKeys.editProject(),
+      ['participants', 'me', 5],
+      ['participants', 'count', 5],
     ])
   })
 

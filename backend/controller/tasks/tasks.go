@@ -35,7 +35,7 @@ type tasksService interface {
 	GetByID(id int64) (model.Task, error)
 	ListPage(limit, offset int, userID int64, mine bool, projectID *int64, done *bool) (model.TaskPage, error)
 	Update(id int64, in model.UpdateTaskInput) (model.Task, error)
-	Deposit(id int64, count int64) (model.Task, error)
+	Deposit(id int64, count int64, userID ...int64) (model.Task, error)
 	Delete(id int64) error
 }
 
@@ -290,7 +290,13 @@ func (c *TasksController) handleDeposit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	m, err := c.svc.Deposit(id, in.Count)
+	user, ok := lib.UserFromContext(r.Context())
+	if !ok {
+		lib.WriteError(w, http.StatusUnauthorized, errors.New("не авторизован"))
+		return
+	}
+
+	m, err := c.svc.Deposit(id, in.Count, user.ID)
 	if err != nil {
 		writeServiceError(w, err)
 		return

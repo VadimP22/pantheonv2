@@ -771,6 +771,7 @@ func TestTasksUpdateProjectID(t *testing.T) {
 
 func TestTasksDeposit(t *testing.T) {
 	mux, db := newTestMux(t)
+	user := authmodel.User{ID: 11, Nickname: "neo"}
 	stockID := insertStockpile(t, db)
 	insertItem(t, db, "minecraft:stone", "Камень")
 
@@ -782,7 +783,7 @@ func TestTasksDeposit(t *testing.T) {
 	base := "/api/tasks/" + itoa(id) + "/deposit"
 
 	t.Run("пополнение", func(t *testing.T) {
-		rec := do(t, mux, http.MethodPost, base, `{"count":5}`)
+		rec := doAs(t, mux, user, http.MethodPost, base, `{"count":5}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
 		}
@@ -800,10 +801,44 @@ func TestTasksDeposit(t *testing.T) {
 		if resourceCount != 5 {
 			t.Fatalf("ресурс склада = %d, ожидается 5", resourceCount)
 		}
+
+		var participants int
+		if err := db.QueryRow(
+			`SELECT COUNT(*) FROM task_participants WHERE task_id = ? AND user_id = ? AND deleted = 0`,
+			id, user.ID).Scan(&participants); err != nil {
+			t.Fatalf("посчитать участников: %v", err)
+		}
+		if participants != 1 {
+			t.Fatalf("участников = %d, ожидается 1", participants)
+		}
+	})
+
+	t.Run("повторное пополнение не дублирует участника", func(t *testing.T) {
+		rec := doAs(t, mux, user, http.MethodPost, base, `{"count":2}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusOK)
+		}
+		var participants int
+		if err := db.QueryRow(
+			`SELECT COUNT(*) FROM task_participants WHERE task_id = ? AND user_id = ? AND deleted = 0`,
+			id, user.ID).Scan(&participants); err != nil {
+			t.Fatalf("посчитать участников: %v", err)
+		}
+		if participants != 1 {
+			t.Fatalf("участников = %d, ожидается 1", participants)
+		}
+	})
+
+	t.Run("без пользователя", func(t *testing.T) {
+		rec := do(t, mux, http.MethodPost, base, `{"count":1}`)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusUnauthorized)
+		}
+		requireErrorMessage(t, rec, "не авторизован")
 	})
 
 	t.Run("нулевое количество", func(t *testing.T) {
-		rec := do(t, mux, http.MethodPost, base, `{"count":0}`)
+		rec := doAs(t, mux, user, http.MethodPost, base, `{"count":0}`)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
@@ -811,14 +846,14 @@ func TestTasksDeposit(t *testing.T) {
 
 	t.Run("checkbox-задача", func(t *testing.T) {
 		checkboxID := createCheckbox(t, mux, db)
-		rec := do(t, mux, http.MethodPost, "/api/tasks/"+itoa(checkboxID)+"/deposit", `{"count":1}`)
+		rec := doAs(t, mux, user, http.MethodPost, "/api/tasks/"+itoa(checkboxID)+"/deposit", `{"count":1}`)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
 	})
 
 	t.Run("задача не найдена", func(t *testing.T) {
-		rec := do(t, mux, http.MethodPost, "/api/tasks/999/deposit", `{"count":1}`)
+		rec := doAs(t, mux, user, http.MethodPost, "/api/tasks/999/deposit", `{"count":1}`)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
@@ -832,14 +867,14 @@ func TestTasksDeposit(t *testing.T) {
 		); err != nil {
 			t.Fatalf("подготовить задачу: %v", err)
 		}
-		rec := do(t, mux, http.MethodPost, "/api/tasks/"+itoa(legacyID)+"/deposit", `{"count":1}`)
+		rec := doAs(t, mux, user, http.MethodPost, "/api/tasks/"+itoa(legacyID)+"/deposit", `{"count":1}`)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusNotFound)
 		}
 	})
 
 	t.Run("битый json", func(t *testing.T) {
-		rec := do(t, mux, http.MethodPost, base, `{`)
+		rec := doAs(t, mux, user, http.MethodPost, base, `{`)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается %d", rec.Code, http.StatusBadRequest)
 		}
@@ -1016,7 +1051,7 @@ func TestTasksErrorResponses(t *testing.T) {
 			{http.MethodPost, "/api/tasks/999/deposit", `{"count":1}`},
 		}
 		for _, tc := range checks {
-			rec := do(t, mux, tc.method, tc.target, tc.body)
+			rec := doAs(t, mux, user, tc.method, tc.target, tc.body)
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("%s %s: статус = %d, ожидается 404", tc.method, tc.target, rec.Code)
 			}
@@ -1025,7 +1060,7 @@ func TestTasksErrorResponses(t *testing.T) {
 	})
 
 	t.Run("некорректные данные", func(t *testing.T) {
-		rec := do(t, mux, http.MethodPost, "/api/tasks/"+itoa(id)+"/deposit", `{"count":0}`)
+		rec := doAs(t, mux, user, http.MethodPost, "/api/tasks/"+itoa(id)+"/deposit", `{"count":0}`)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("статус = %d, ожидается 400", rec.Code)
 		}
